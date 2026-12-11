@@ -1,27 +1,18 @@
-name: Create GitHub Release
+name: Auto GitHub Release
 
 on:
   push:
-    tags:
-      - 'v*'
-      - 'preview-*'
+    branches:
+      - master
+    paths:
+      - 'manifest.json'
   workflow_dispatch:
-    inputs:
-      tag:
-        description: 'Имя тега релиза (например, preview-1.0.1 или v1.0.2)'
-        required: true
-        type: string
-      prerelease:
-        description: 'Пометить как Pre-release'
-        required: false
-        default: true
-        type: boolean
 
 permissions:
   contents: write
 
 concurrency:
-  group: github-release-${{ github.ref }}
+  group: github-release
   cancel-in-progress: false
 
 jobs:
@@ -30,50 +21,53 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Check manifest version
+        id: check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION="$(node -p "String(require('./manifest.json').version || '').trim()")"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Version '${VERSION}' does not match x.x.x — skipping release."
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          TAG="v${VERSION}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "asset_name=tasktags-extension-${TAG}.zip" >> "$GITHUB_OUTPUT"
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release ${TAG} already exists — skipping."
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "New release version detected: ${TAG}"
+          echo "should_release=true" >> "$GITHUB_OUTPUT"
+
       - uses: actions/setup-node@v4
+        if: steps.check.outputs.should_release == 'true'
         with:
           node-version: 22
           cache: npm
 
-      - run: npm ci
-      - run: npm run typecheck
-      - run: npm test
-
-      - name: Determine release metadata
-        id: meta
-        shell: bash
+      - name: Install dependencies and verify
+        if: steps.check.outputs.should_release == 'true'
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            TAG="${{ inputs.tag }}"
-            IS_PRERELEASE="${{ inputs.prerelease }}"
-          else
-            TAG="${GITHUB_REF_NAME}"
-            if [[ "$TAG" == preview-* ]] || [[ "$TAG" == *-* ]]; then
-              IS_PRERELEASE="true"
-            else
-              IS_PRERELEASE="false"
-            fi
-          fi
-
-          # Extract a valid Chrome manifest version (up to 4 dot-separated integers)
-          CLEAN_VER="$(echo "$TAG" | sed -E 's/^(preview-|v)//; s/-.*$//')"
-          if [[ ! "$CLEAN_VER" =~ ^[0-9]+(\.[0-9]+){0,3}$ ]]; then
-            CLEAN_VER="$(node -p "require('./manifest.json').version")"
-          fi
-
-          ASSET_NAME="tasktags-extension-${TAG}.zip"
-          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "version=${CLEAN_VER}" >> "$GITHUB_OUTPUT"
-          echo "prerelease=${IS_PRERELEASE}" >> "$GITHUB_OUTPUT"
-          echo "asset_name=${ASSET_NAME}" >> "$GITHUB_OUTPUT"
-          echo "Tag=${TAG}, Version=${CLEAN_VER}, Prerelease=${IS_PRERELEASE}, Asset=${ASSET_NAME}"
+          npm ci
+          npm run typecheck
+          npm test
 
       - name: Build GitHub Release ZIP (with fixed Extension ID)
+        if: steps.check.outputs.should_release == 'true'
         env:
           GTT_OAUTH_CLIENT_ID: ${{ secrets.GTT_OAUTH_CLIENT_ID }}
           GTT_EXTENSION_KEY: ${{ vars.GTT_EXTENSION_KEY }}
-          GTT_VERSION: ${{ steps.meta.outputs.version }}
-          GTT_ZIP_NAME: ${{ steps.meta.outputs.asset_name }}
+          GTT_VERSION: ${{ steps.check.outputs.version }}
+          GTT_ZIP_NAME: ${{ steps.check.outputs.asset_name }}
         run: |
           if [ -z "$GTT_OAUTH_CLIENT_ID" ]; then
             echo "::error::Missing secret GTT_OAUTH_CLIENT_ID"
@@ -85,13 +79,12 @@ jobs:
           fi
           npm run package:github
 
-      - name: Create or update GitHub Release
+      - name: Publish GitHub Release
+        if: steps.check.outputs.should_release == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ steps.meta.outputs.tag }}
-          VERSION: ${{ steps.meta.outputs.version }}
-          IS_PRERELEASE: ${{ steps.meta.outputs.prerelease }}
-          ASSET_NAME: ${{ steps.meta.outputs.asset_name }}
+          TAG: ${{ steps.check.outputs.tag }}
+          ASSET_NAME: ${{ steps.check.outputs.asset_name }}
           EXTENSION_ID: ${{ vars.CWS_EXTENSION_ID }}
         run: |
           BODY_FILE="$(mktemp)"
@@ -99,7 +92,7 @@ jobs:
             const fs = require("node:fs");
             const { TAG, ASSET_NAME, EXTENSION_ID } = process.env;
             const lines = [
-              `## TaskTags Extension (${TAG})`,
+              `## TaskTags Extension ${TAG}`,
               "",
               "### Установка вручную (без Chrome Web Store)",
               `1. Скачай и **распакуй** архив \`${ASSET_NAME}\` в любую постоянную папку (не удаляй её после установки).`,
@@ -119,26 +112,15 @@ jobs:
             fs.writeFileSync(process.argv[1], lines.join("\n") + "\n", "utf8");
           ' "$BODY_FILE"
 
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "Release ${TAG} already exists — uploading updated asset..."
-            gh release upload "$TAG" "release/${ASSET_NAME}" --clobber
-          else
-            EXTRA_ARGS=()
-            if [ "$IS_PRERELEASE" = "true" ]; then
-              EXTRA_ARGS+=(--prerelease)
-            fi
-            if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-              EXTRA_ARGS+=(--target "${{ github.ref_name }}")
-            fi
-            gh release create "$TAG" "release/${ASSET_NAME}" \
-              --title "TaskTags Extension ${TAG}" \
-              --notes-file "$BODY_FILE" \
-              "${EXTRA_ARGS[@]}"
-          fi
+          gh release create "$TAG" "release/${ASSET_NAME}" \
+            --target "${{ github.sha }}" \
+            --title "TaskTags Extension ${TAG}" \
+            --notes-file "$BODY_FILE"
           rm -f "$BODY_FILE"
 
       - name: Upload release archive artifact
+        if: steps.check.outputs.should_release == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ steps.meta.outputs.asset_name }}
-          path: release/${{ steps.meta.outputs.asset_name }}
+          name: ${{ steps.check.outputs.asset_name }}
+          path: release/${{ steps.check.outputs.asset_name }}
