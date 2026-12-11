@@ -120,6 +120,12 @@ function copyStaticAssets() {
     manifest.version = normalizedVersion;
   }
 
+  if (!isProd && process.env.GTT_EXTENSION_KEY) {
+    manifest.key = process.env.GTT_EXTENSION_KEY.replace(/-----BEGIN PUBLIC KEY-----/g, '')
+      .replace(/-----END PUBLIC KEY-----/g, '')
+      .replace(/\s+/g, '');
+  }
+
   // Chrome Web Store injects its own signing key; strip any local development key in production builds
   if (isProd && 'key' in manifest) {
     delete manifest.key;
