@@ -1,0 +1,92 @@
+export type TaskStatus = 'needsAction' | 'completed';
+
+export interface GoogleTaskList {
+  id: string;
+  title: string;
+  updated?: string;
+}
+
+export interface GoogleTaskRaw {
+  id: string;
+  title?: string;
+  notes?: string;
+  status: TaskStatus;
+  due?: string;
+  completed?: string;
+  parent?: string;
+  position?: string;
+  updated?: string;
+  deleted?: boolean;
+  hidden?: boolean;
+  webViewLink?: string;
+}
+
+export interface TaskItem {
+  id: string;
+  listId: string;
+  listTitle: string;
+  title: string;
+  /** Raw notes stored in Google Tasks. */
+  notes: string;
+  /** Notes rendered in UI (parent tasks have `:tags:...` stripped; subtasks keep raw text). */
+  displayNotes: string;
+  /** Parsed deduplicated tags (only populated for parent tasks; empty for subtasks). */
+  tags: string[];
+  status: TaskStatus;
+  due?: string;
+  completed?: string;
+  parent?: string;
+  position: string;
+  updated?: string;
+  /** Hydrated via native DOM bridge because Google Tasks API v1 does not expose `starred`. */
+  starred: boolean;
+  webViewLink?: string;
+}
+
+export interface TaskTreeNode {
+  task: TaskItem;
+  subtasks: TaskItem[];
+}
+
+export interface TaskActionCapabilities {
+  canToggleComplete: boolean;
+  canSetDueDate: boolean;
+  canOpenNativeDateTime: boolean;
+  canToggleStar: boolean;
+  canAddSubtask: boolean;
+  canDelete: boolean;
+  /** Reserved for v2 extensibility; disabled in v1 per specification. */
+  canEditTitle: boolean;
+  canEditNotes: boolean;
+  canEditTags: boolean;
+}
+
+export const V1_TASK_CAPABILITIES: Readonly<TaskActionCapabilities> = Object.freeze({
+  canToggleComplete: true,
+  canSetDueDate: true,
+  canOpenNativeDateTime: true,
+  canToggleStar: true,
+  canAddSubtask: true,
+  canDelete: true,
+  canEditTitle: false,
+  canEditNotes: false,
+  canEditTags: false,
+});
+
+export type ExtensionTab = 'search' | 'tags' | null;
+
+export interface TagColumnGroup {
+  tag: string;
+  nodes: TaskTreeNode[];
+}
+
+export interface SearchMatchResult {
+  node: TaskTreeNode;
+  matchedInSubtask: boolean;
+}
+
+export interface TaskSnapshot {
+  lists: GoogleTaskList[];
+  tasks: TaskItem[];
+  lastSyncedAt: number;
+}
