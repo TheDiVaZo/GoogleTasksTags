@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Privacy Policy — Google Tasks — Task Tags</title>
+    <link rel="icon" type="image/png" href="./icon.png" />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div class="container">
+      <header class="topbar">
+        <a class="brand" href="./">
+          <img src="./icon.png" alt="Google Tasks — Task Tags icon" />
+          <span>Google Tasks — Task Tags</span>
+        </a>
+        <nav class="nav" aria-label="Primary navigation">
+          <a href="./">Home</a>
+          <a href="./privacy.html">Privacy Policy</a>
+          <a href="./terms.html">Terms of Service</a>
+        </nav>
+      </header>
+
+      <main class="doc-card">
+        <h1>Privacy Policy</h1>
+        <p class="meta">Effective Date: December 12, 2026</p>
+
+        <p>
+          <strong>Google Tasks — Task Tags</strong> is a Chrome browser extension that adds
+          tag-based grouping and full-text search directly into the Google Tasks web interface
+          (<code>https://tasks.google.com/</code> and the full-screen Google Tasks view inside
+          Google Calendar).
+        </p>
+
+        <h2>1. Data Accessed</h2>
+        <p>
+          To provide its core functionality, the extension requests access to your Google Tasks data
+          using Google OAuth 2.0 via <code>chrome.identity</code> with the following scope:
+        </p>
+        <ul>
+          <li>
+            <code>https://www.googleapis.com/auth/tasks</code> — to read your task lists, tasks, and
+            subtasks, parse <code>:tags:...</code> metadata from task descriptions, and apply
+            changes you initiate (marking tasks complete/incomplete, updating due dates, adding
+            subtasks, and deleting tasks).
+          </li>
+        </ul>
+
+        <h2>2. Data Storage and Retention</h2>
+        <ul>
+          <li>
+            <strong>No external servers:</strong> The extension communicates exclusively with the
+            official Google Tasks REST API (<code>https://tasks.googleapis.com/</code>). It does not
+            operate any backend server and never sends your tasks, OAuth tokens, or personal
+            information to the developer or any third party.
+          </li>
+          <li>
+            <strong>No persistent local storage:</strong> The extension does not store your tasks,
+            descriptions, tags, or OAuth tokens in <code>localStorage</code>,
+            <code>sessionStorage</code>, <code>IndexedDB</code>, <code>chrome.storage</code>, or
+            cookies. Task data is held strictly in transient browser tab memory while the Google
+            Tasks page is open and is cleared when the tab is closed or refreshed.
+          </li>
+        </ul>
+
+        <h2>3. Data Sharing, Selling, and Tracking</h2>
+        <ul>
+          <li>The extension does <strong>not</strong> collect analytics, telemetry, crash reports, or browsing history.</li>
+          <li>The extension does <strong>not</strong> sell, rent, transfer, or share user data with any third parties.</li>
+          <li>The extension does <strong>not</strong> display advertisements or use user data for advertising, profiling, or creditworthiness purposes.</li>
+        </ul>
+
+        <h2>4. Google API Services User Data Policy Compliance</h2>
+        <p>
+          Google Tasks — Task Tags' use and transfer to any other app of information received from
+          Google APIs adheres to the
+          <a
+            href="https://developers.google.com/terms/api-services-user-data-policy"
+            rel="noopener noreferrer"
+          >
+            Google API Services User Data Policy
+          </a>
+          , including the <strong>Limited Use</strong> requirements.
+        </p>
+
+        <h2>5. Revoking Access</h2>
+        <p>You can revoke the extension's access to your Google Tasks at any time by:</p>
+        <ol>
+          <li>Removing the extension from Chrome (<code>chrome://extensions/</code>), and/or</li>
+          <li>
+            Revoking access in your
+            <a href="https://myaccount.google.com/permissions" rel="noopener noreferrer">
+              Google Account Third-Party Access settings
+            </a>
+            .
+          </li>
+        </ol>
+
+        <h2>6. Contact</h2>
+        <p>
+          If you have any questions about this Privacy Policy, please open an issue in the project
+          repository:
+          <a href="https://github.com/TheDiVaZo/GoogleTasksTags/issues" rel="noopener noreferrer">
+            https://github.com/TheDiVaZo/GoogleTasksTags/issues
+          </a>
+        </p>
+      </main>
+
+      <footer class="footer">
+        <span>Google Tasks — Task Tags</span>
+        <div class="footer-links">
+          <a href="./">Home</a>
+          <a href="./terms.html">Terms of Service</a>
+          <a href="https://github.com/TheDiVaZo/GoogleTasksTags" rel="noopener noreferrer">GitHub</a>
+        </div>
+      </footer>
+    </div>
+  </body>
+</html>

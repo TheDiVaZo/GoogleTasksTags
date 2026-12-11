@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Google Tasks — Task Tags</title>
+    <meta
+      name="description"
+      content="Chrome extension adding tag-based grouping and full-text search with highlighting directly into the Google Tasks web interface."
+    />
+    <link rel="icon" type="image/png" href="./icon.png" />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div class="container">
+      <header class="topbar">
+        <a class="brand" href="./">
+          <img src="./icon.png" alt="Google Tasks — Task Tags icon" />
+          <span>Google Tasks — Task Tags</span>
+        </a>
+        <nav class="nav" aria-label="Primary navigation">
+          <a href="./privacy.html">Privacy Policy</a>
+          <a href="./terms.html">Terms of Service</a>
+          <a href="https://github.com/TheDiVaZo/GoogleTasksTags" rel="noopener noreferrer">GitHub</a>
+        </nav>
+      </header>
+
+      <main>
+        <section class="hero">
+          <div class="hero-head">
+            <img src="./icon.png" alt="Google Tasks — Task Tags logo" />
+            <div>
+              <h1>Google Tasks — Task Tags</h1>
+              <p class="meta">Chrome Extension for Google Tasks &amp; Google Calendar Tasks</p>
+            </div>
+          </div>
+          <p class="lead">
+            Organize your Google Tasks with tags right inside task descriptions
+            (<span class="code-chip">:tags:priority-high,work</span>), view tasks grouped into tag
+            columns, and search across all titles, descriptions, tags, and subtasks with instant
+            visual highlighting.
+          </p>
+          <div class="actions">
+            <a
+              class="btn btn-primary"
+              href="https://chromewebstore.google.com/detail/abdbnhnbjobgpidknehjkllichbeikip"
+              rel="noopener noreferrer"
+            >
+              Chrome Web Store
+            </a>
+            <a
+              class="btn"
+              href="https://github.com/TheDiVaZo/GoogleTasksTags/releases"
+              rel="noopener noreferrer"
+            >
+              GitHub Releases
+            </a>
+            <a class="btn" href="./privacy.html">Privacy Policy</a>
+          </div>
+        </section>
+
+        <section class="grid" aria-label="Key features">
+          <article class="card">
+            <h3>Tasks by Tags</h3>
+            <p>
+              Displays a horizontal multi-column board matching Google Tasks' native layout — one
+              column per unique tag. Multi-tag tasks stay synchronized across every column.
+            </p>
+          </article>
+          <article class="card">
+            <h3>Full-Text Filter &amp; Highlighting</h3>
+            <p>
+              Case-insensitive search across task titles, notes, tags, and subtasks with yellow
+              highlighting. Subtask matches expand and show the full parent task.
+            </p>
+          </article>
+          <article class="card">
+            <h3>Direct Google Tasks Sync</h3>
+            <p>
+              Connects exclusively to the official Google Tasks API v1 via Google OAuth 2.0. No
+              third-party servers, no analytics, and no persistent local storage of your tasks.
+            </p>
+          </article>
+        </section>
+
+        <section class="doc-card">
+          <h2>How Google Data Is Used</h2>
+          <p>
+            Google Tasks — Task Tags requests the
+            <span class="code-chip">https://www.googleapis.com/auth/tasks</span> OAuth scope solely
+            to read your Google Tasks lists, parse <span class="code-chip">:tags:...</span> labels
+            from task descriptions, and apply actions you initiate (completing tasks, setting due
+            dates, adding subtasks, and deleting tasks).
+          </p>
+          <p>
+            All requests go directly from your browser to Google's official API. Read our
+            <a href="./privacy.html">Privacy Policy</a> and
+            <a href="./terms.html">Terms of Service</a> for complete details.
+          </p>
+        </section>
+      </main>
+
+      <footer class="footer">
+        <span>Google Tasks — Task Tags (Unofficial independent open-source extension)</span>
+        <div class="footer-links">
+          <a href="./privacy.html">Privacy Policy</a>
+          <a href="./terms.html">Terms of Service</a>
+          <a href="https://github.com/TheDiVaZo/GoogleTasksTags" rel="noopener noreferrer">Source Code</a>
+        </div>
+      </footer>
+    </div>
+  </body>
+</html>
