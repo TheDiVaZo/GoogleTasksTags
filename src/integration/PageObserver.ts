@@ -1,11 +1,11 @@
 export function isTasksRoute(url: URL = new URL(window.location.href)): boolean {
-  if (url.hostname === 'tasks.google.com') {
-    return !url.pathname.startsWith('/embed');
+  if (url.hostname !== 'tasks.google.com') {
+    return false;
   }
-  if (url.hostname === 'calendar.google.com') {
-    return /\/calendar\/(?:u\/\d+\/)?r\/tasks(?:\/|$|\?)/.test(url.pathname);
+  if (url.pathname.startsWith('/embed/fullscreen')) {
+    return true;
   }
-  return false;
+  return !url.pathname.startsWith('/embed');
 }
 
 /**
