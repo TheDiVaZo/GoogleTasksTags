@@ -1,0 +1,56 @@
+import type { BackgroundRequest, BackgroundResponse } from '../shared/messages';
+import { AuthError, getAuthToken } from './auth';
+import { GoogleTasksApiClient } from './googleTasksApi';
+
+const apiClient = new GoogleTasksApiClient();
+
+async function handleRequest(message: BackgroundRequest): Promise<BackgroundResponse> {
+  try {
+    switch (message.type) {
+      case 'AUTH_CHECK': {
+        await getAuthToken(false);
+        return { ok: true, data: { authenticated: true } };
+      }
+      case 'AUTH_SIGN_IN': {
+        await getAuthToken(true);
+        return { ok: true, data: { authenticated: true } };
+      }
+      case 'FETCH_ALL_TASKS': {
+        const data = await apiClient.fetchAllTasks();
+        return { ok: true, data };
+      }
+      case 'PATCH_TASK': {
+        const updated = await apiClient.patchTask(message.listId, message.taskId, message.patch);
+        return { ok: true, data: updated };
+      }
+      case 'CREATE_SUBTASK': {
+        const created = await apiClient.createSubtask(
+          message.listId,
+          message.parentTaskId,
+          message.title,
+          message.notes,
+          message.due,
+        );
+        return { ok: true, data: created };
+      }
+      case 'DELETE_TASK': {
+        await apiClient.deleteTask(message.listId, message.taskId);
+        return { ok: true, data: { deleted: true } };
+      }
+      default: {
+        return { ok: false, error: 'Неизвестный тип запроса', code: 'API_ERROR' };
+      }
+    }
+  } catch (error) {
+    if (error instanceof AuthError) {
+      return { ok: false, error: error.message, code: error.code };
+    }
+    const detail = error instanceof Error ? error.message : String(error);
+    return { ok: false, error: detail, code: 'API_ERROR' };
+  }
+}
+
+chrome.runtime.onMessage.addListener((message: BackgroundRequest, _sender, sendResponse) => {
+  handleRequest(message).then(sendResponse);
+  return true;
+});

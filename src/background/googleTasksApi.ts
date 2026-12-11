@@ -1,0 +1,179 @@
+import type { AllTasksPayload } from '../shared/messages';
+import type { GoogleTaskList, GoogleTaskRaw, TaskStatus } from '../shared/types';
+import { getAuthToken, invalidateAuthToken } from './auth';
+
+const TASKS_API_BASE = 'https://tasks.googleapis.com/tasks/v1';
+
+interface TaskListsResponse {
+  items?: GoogleTaskList[];
+  nextPageToken?: string;
+}
+
+interface TasksResponse {
+  items?: GoogleTaskRaw[];
+  nextPageToken?: string;
+}
+
+export class GoogleTasksApiClient {
+  private async request<T>(
+    path: string,
+    init: RequestInit = {},
+    interactive = false,
+  ): Promise<T> {
+    let token = await getAuthToken(interactive);
+
+    const execute = (accessToken: string) =>
+      fetch(`${TASKS_API_BASE}${path}`, {
+        ...init,
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+          ...(init.headers ?? {}),
+        },
+      });
+
+    let response = await execute(token);
+
+    if (response.status === 401) {
+      await invalidateAuthToken(token);
+      token = await getAuthToken(interactive);
+      response = await execute(token);
+    }
+
+    if (!response.ok) {
+      let detail = `${response.status} ${response.statusText}`;
+      try {
+        const body = (await response.json()) as { error?: { message?: string } };
+        if (body.error?.message) {
+          detail = `${response.status}: ${body.error.message}`;
+        }
+      } catch {
+        // Ignore non-JSON error payloads
+      }
+      throw new Error(`Google Tasks API error (${detail})`);
+    }
+
+    if (response.status === 204) {
+      return undefined as T;
+    }
+
+    const text = await response.text();
+    if (!text) {
+      return undefined as T;
+    }
+    return JSON.parse(text) as T;
+  }
+
+  async listTaskLists(): Promise<GoogleTaskList[]> {
+    const lists: GoogleTaskList[] = [];
+    let pageToken: string | undefined;
+
+    do {
+      const params = new URLSearchParams({ maxResults: '100' });
+      if (pageToken) {
+        params.set('pageToken', pageToken);
+      }
+      const data = await this.request<TaskListsResponse>(`/users/@me/lists?${params.toString()}`);
+      if (data.items) {
+        lists.push(...data.items);
+      }
+      pageToken = data.nextPageToken;
+    } while (pageToken);
+
+    return lists;
+  }
+
+  async listTasks(listId: string): Promise<GoogleTaskRaw[]> {
+    const tasks: GoogleTaskRaw[] = [];
+    let pageToken: string | undefined;
+
+    do {
+      const params = new URLSearchParams({
+        maxResults: '100',
+        showCompleted: 'true',
+        showHidden: 'false',
+        showDeleted: 'false',
+      });
+      if (pageToken) {
+        params.set('pageToken', pageToken);
+      }
+      const data = await this.request<TasksResponse>(
+        `/lists/${encodeURIComponent(listId)}/tasks?${params.toString()}`,
+      );
+      if (data.items) {
+        for (const item of data.items) {
+          if (!item.deleted && !item.hidden) {
+            tasks.push(item);
+          }
+        }
+      }
+      pageToken = data.nextPageToken;
+    } while (pageToken);
+
+    return tasks;
+  }
+
+  async fetchAllTasks(): Promise<AllTasksPayload> {
+    const lists = await this.listTaskLists();
+    const entries = await Promise.all(
+      lists.map(async (list) => [list.id, await this.listTasks(list.id)] as const),
+    );
+    const tasksByList: Record<string, GoogleTaskRaw[]> = {};
+    for (const [listId, items] of entries) {
+      tasksByList[listId] = items;
+    }
+    return { lists, tasksByList };
+  }
+
+  async patchTask(
+    listId: string,
+    taskId: string,
+    patch: {
+      status?: TaskStatus;
+      due?: string | null;
+      completed?: string | null;
+      title?: string;
+      notes?: string;
+    },
+  ): Promise<GoogleTaskRaw> {
+    return this.request<GoogleTaskRaw>(
+      `/lists/${encodeURIComponent(listId)}/tasks/${encodeURIComponent(taskId)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(patch),
+      },
+    );
+  }
+
+  async createSubtask(
+    listId: string,
+    parentTaskId: string,
+    title: string,
+    notes?: string,
+    due?: string,
+  ): Promise<GoogleTaskRaw> {
+    const params = new URLSearchParams({ parent: parentTaskId });
+    const body: Record<string, string> = { title };
+    if (notes) {
+      body.notes = notes;
+    }
+    if (due) {
+      body.due = due;
+    }
+
+    return this.request<GoogleTaskRaw>(
+      `/lists/${encodeURIComponent(listId)}/tasks?${params.toString()}`,
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      },
+    );
+  }
+
+  async deleteTask(listId: string, taskId: string): Promise<void> {
+    await this.request<void>(
+      `/lists/${encodeURIComponent(listId)}/tasks/${encodeURIComponent(taskId)}`,
+      { method: 'DELETE' },
+    );
+  }
+}
