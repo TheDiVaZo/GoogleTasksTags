@@ -1,6 +1,6 @@
 {
   "name": "google-tasks-tags",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Chrome extension (Manifest V3) adding tags, search, and tag-based grouping to Google Tasks.",
   "scripts": {
     "build": "node scripts/build.mjs",
