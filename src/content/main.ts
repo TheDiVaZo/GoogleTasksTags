@@ -1,0 +1,354 @@
+import { RepositoryError, TaskRepository } from '../data/TaskRepository';
+import { TaskService } from '../data/TaskService';
+import { TaskStore } from '../data/TaskStore';
+import { DomBridge } from '../integration/DomBridge';
+import { Navigation } from '../integration/Navigation';
+import { PageObserver } from '../integration/PageObserver';
+import { ThemeAdapter } from '../integration/ThemeAdapter';
+import type { ExtensionTab } from '../shared/types';
+import { createAuthBanner } from '../ui/AuthBanner';
+import { SearchView } from '../ui/SearchView';
+import { TagsView } from '../ui/TagsView';
+
+type AppState =
+  | { status: 'ready' }
+  | { status: 'loading' }
+  | { status: 'auth_required'; message: string }
+  | { status: 'config_error'; message: string }
+  | { status: 'api_error'; message: string };
+
+class GoogleTasksTagsApp {
+  private readonly store = new TaskStore();
+  private readonly domBridge = new DomBridge();
+  private readonly themeAdapter = new ThemeAdapter();
+  private readonly repository = new TaskRepository(this.store, this.domBridge);
+  private readonly taskService: TaskService;
+  private readonly navigation: Navigation;
+  private readonly pageObserver: PageObserver;
+
+  private readonly searchView: SearchView;
+  private readonly tagsView: TagsView;
+
+  private rootEl: HTMLElement | null = null;
+  private viewSlotEl: HTMLElement | null = null;
+  private loadingBarEl: HTMLElement | null = null;
+  private hiddenNativeElements: HTMLElement[] = [];
+
+  private detachRootTheme: (() => void) | null = null;
+  private stopNativeObserver: (() => void) | null = null;
+  private unsubscribeStore: (() => void) | null = null;
+  private toastEl: HTMLElement | null = null;
+  private toastTimer: number | null = null;
+
+  private appState: AppState = { status: 'ready' };
+  private isRouteMounted = false;
+  private hasLoadedOnce = false;
+  private nativeChangedWhileAway = false;
+
+  constructor() {
+    this.navigation = new Navigation((tab) => {
+      this.handleTabChange(tab);
+    }, this.themeAdapter);
+
+    this.taskService = new TaskService(this.repository, this.store, this.domBridge, () => {
+      // Return to native view before delegating to Google Tasks' native date/time dialog
+      this.navigation.setActiveTab(null, true);
+    });
+
+    const handleNotify = (message: string, tone: 'info' | 'error' = 'info') => {
+      this.showToast(message, tone);
+    };
+    const handleRefresh = () => {
+      void this.loadTasks(true);
+    };
+
+    this.searchView = new SearchView({
+      store: this.store,
+      taskService: this.taskService,
+      onRefresh: handleRefresh,
+      onNotify: handleNotify,
+    });
+
+    this.tagsView = new TagsView({
+      store: this.store,
+      taskService: this.taskService,
+      onRefresh: handleRefresh,
+      onNotify: handleNotify,
+    });
+
+    this.pageObserver = new PageObserver((active) => {
+      if (active) {
+        this.mountOnTasksPage();
+      } else {
+        this.unmountFromPage();
+      }
+    });
+  }
+
+  start(): void {
+    this.pageObserver.start();
+  }
+
+  private mountOnTasksPage(): void {
+    if (this.isRouteMounted) {
+      return;
+    }
+    this.isRouteMounted = true;
+
+    this.navigation.start();
+
+    this.unsubscribeStore = this.store.subscribe(() => {
+      this.renderActiveView();
+    });
+
+    this.stopNativeObserver = this.domBridge.observeNativeChanges(
+      () => {
+        this.nativeChangedWhileAway = true;
+      },
+      () => this.navigation.getActiveTab() !== null,
+    );
+
+    window.addEventListener('focus', this.handleWindowFocus);
+  }
+
+  private unmountFromPage(): void {
+    if (!this.isRouteMounted) {
+      return;
+    }
+    this.isRouteMounted = false;
+
+    window.removeEventListener('focus', this.handleWindowFocus);
+    this.stopNativeObserver?.();
+    this.stopNativeObserver = null;
+
+    this.unsubscribeStore?.();
+    this.unsubscribeStore = null;
+
+    this.navigation.setActiveTab(null, false);
+    this.navigation.stop();
+    this.teardownOverlay();
+  }
+
+  private readonly handleWindowFocus = (): void => {
+    if (this.navigation.getActiveTab() !== null && this.hasLoadedOnce) {
+      void this.loadTasks(false);
+    }
+  };
+
+  private handleTabChange(tab: ExtensionTab): void {
+    if (tab === null) {
+      this.hideCustomWorkspace();
+      return;
+    }
+
+    this.showCustomWorkspace();
+
+    if (!this.hasLoadedOnce || this.nativeChangedWhileAway) {
+      this.nativeChangedWhileAway = false;
+      void this.loadTasks(false);
+    } else {
+      this.repository.syncStarredFromDom();
+      this.renderActiveView();
+    }
+
+    if (tab === 'search') {
+      requestAnimationFrame(() => {
+        this.searchView.focusInput();
+      });
+    }
+  }
+
+  private ensureOverlayContainer(): HTMLElement | null {
+    if (this.rootEl?.isConnected) {
+      return this.rootEl;
+    }
+
+    const mainWorkspace = this.navigation.findMainWorkspace();
+    if (!mainWorkspace) {
+      return null;
+    }
+
+    const root = document.createElement('div');
+    root.className = 'gtt-root';
+
+    const loadingBar = document.createElement('div');
+    loadingBar.className = 'gtt-loading-bar';
+    loadingBar.hidden = true;
+    root.appendChild(loadingBar);
+
+    const viewSlot = document.createElement('div');
+    viewSlot.className = 'gtt-view-slot';
+    root.appendChild(viewSlot);
+
+    mainWorkspace.appendChild(root);
+
+    this.rootEl = root;
+    this.loadingBarEl = loadingBar;
+    this.viewSlotEl = viewSlot;
+    this.detachRootTheme = this.themeAdapter.attach(root);
+
+    return root;
+  }
+
+  private showCustomWorkspace(): void {
+    const root = this.ensureOverlayContainer();
+    if (!root || !root.parentElement) {
+      return;
+    }
+
+    const parent = root.parentElement;
+    this.hiddenNativeElements = [];
+
+    for (const child of Array.from(parent.children)) {
+      if (child === root || !(child instanceof HTMLElement)) {
+        continue;
+      }
+      if (!child.classList.contains('gtt-native-hidden')) {
+        child.classList.add('gtt-native-hidden');
+        this.hiddenNativeElements.push(child);
+      }
+    }
+
+    root.hidden = false;
+    this.themeAdapter.syncAll();
+    this.renderActiveView();
+  }
+
+  private hideCustomWorkspace(): void {
+    for (const el of this.hiddenNativeElements) {
+      el.classList.remove('gtt-native-hidden');
+    }
+    this.hiddenNativeElements = [];
+
+    if (this.rootEl) {
+      this.rootEl.hidden = true;
+    }
+  }
+
+  private teardownOverlay(): void {
+    this.hideCustomWorkspace();
+    this.detachRootTheme?.();
+    this.detachRootTheme = null;
+    this.rootEl?.remove();
+    this.rootEl = null;
+    this.viewSlotEl = null;
+    this.loadingBarEl = null;
+  }
+
+  private async loadTasks(showLoadingToast: boolean): Promise<void> {
+    if (this.loadingBarEl) {
+      this.loadingBarEl.hidden = false;
+    }
+    if (!this.hasLoadedOnce) {
+      this.appState = { status: 'loading' };
+      this.renderActiveView();
+    }
+
+    try {
+      await this.repository.refreshAll();
+      this.hasLoadedOnce = true;
+      this.appState = { status: 'ready' };
+      if (showLoadingToast) {
+        this.showToast('Задачи синхронизированы с Google Tasks', 'info');
+      }
+    } catch (error) {
+      if (error instanceof RepositoryError) {
+        if (error.code === 'AUTH_REQUIRED') {
+          this.appState = { status: 'auth_required', message: error.message };
+        } else if (error.code === 'CONFIG_ERROR') {
+          this.appState = { status: 'config_error', message: error.message };
+        } else {
+          this.appState = { status: 'api_error', message: error.message };
+        }
+      } else {
+        this.appState = {
+          status: 'api_error',
+          message: error instanceof Error ? error.message : 'Ошибка загрузки задач.',
+        };
+      }
+    } finally {
+      if (this.loadingBarEl) {
+        this.loadingBarEl.hidden = true;
+      }
+      this.renderActiveView();
+    }
+  }
+
+  private async handleSignIn(): Promise<void> {
+    try {
+      await this.repository.signIn();
+      await this.loadTasks(false);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Не удалось выполнить вход.';
+      this.showToast(msg, 'error');
+    }
+  }
+
+  private renderActiveView(): void {
+    const tab = this.navigation.getActiveTab();
+    if (tab === null || !this.viewSlotEl) {
+      return;
+    }
+
+    if (
+      this.appState.status === 'auth_required' ||
+      this.appState.status === 'config_error' ||
+      this.appState.status === 'api_error'
+    ) {
+      const banner = createAuthBanner({
+        mode: this.appState.status,
+        message: this.appState.message,
+        onSignIn: () => {
+          void this.handleSignIn();
+        },
+        onRetry: () => {
+          void this.loadTasks(false);
+        },
+      });
+      this.viewSlotEl.replaceChildren(banner);
+      return;
+    }
+
+    if (tab === 'search') {
+      this.searchView.update();
+      if (this.viewSlotEl.firstElementChild !== this.searchView.getElement()) {
+        this.viewSlotEl.replaceChildren(this.searchView.getElement());
+      }
+    } else if (tab === 'tags') {
+      this.tagsView.update();
+      if (this.viewSlotEl.firstElementChild !== this.tagsView.getElement()) {
+        this.viewSlotEl.replaceChildren(this.tagsView.getElement());
+      }
+    }
+  }
+
+  private showToast(message: string, tone: 'info' | 'error' = 'info'): void {
+    if (this.toastTimer !== null) {
+      window.clearTimeout(this.toastTimer);
+    }
+    this.toastEl?.remove();
+
+    const toast = document.createElement('div');
+    toast.className = tone === 'error' ? 'gtt-toast gtt-toast-error' : 'gtt-toast';
+    toast.setAttribute('role', 'status');
+    toast.textContent = message;
+    document.body.appendChild(toast);
+    this.toastEl = toast;
+
+    this.toastTimer = window.setTimeout(() => {
+      toast.remove();
+      if (this.toastEl === toast) {
+        this.toastEl = null;
+      }
+    }, 4500);
+  }
+}
+
+// Prevent duplicate bootstrapping if content script is evaluated more than once
+const GLOBAL_FLAG = '__gttExtensionInitialized';
+const globalWindow = window as unknown as Record<string, unknown>;
+if (!globalWindow[GLOBAL_FLAG]) {
+  globalWindow[GLOBAL_FLAG] = true;
+  const app = new GoogleTasksTagsApp();
+  app.start();
+}
