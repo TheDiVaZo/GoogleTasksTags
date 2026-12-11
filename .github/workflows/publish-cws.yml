@@ -1,0 +1,70 @@
+name: Publish to Chrome Web Store
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Версия расширения (например, 1.0.1). Пусто — берётся из manifest.json'
+        required: false
+        type: string
+      upload_only:
+        description: 'Только загрузить черновик без отправки на публикацию'
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: chrome-web-store-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
+      - name: Determine release version
+        id: meta
+        shell: bash
+        run: |
+          if [ -n "${{ inputs.version }}" ]; then
+            echo "version=${{ inputs.version }}" >> "$GITHUB_OUTPUT"
+          elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            echo "version=${GITHUB_REF#refs/tags/v}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build production Chrome Web Store ZIP
+        env:
+          GTT_OAUTH_CLIENT_ID: ${{ secrets.GTT_OAUTH_CLIENT_ID }}
+          GTT_VERSION: ${{ steps.meta.outputs.version }}
+        run: npm run package
+
+      - name: Upload ZIP artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: google-tasks-tags-cws-zip
+          path: release/google-tasks-tags.zip
+          retention-days: 14
+
+      - name: Upload and publish via Chrome Web Store API v2
+        env:
+          CWS_SERVICE_ACCOUNT_JSON: ${{ secrets.CWS_SERVICE_ACCOUNT_JSON }}
+          CWS_PUBLISHER_ID: ${{ vars.CWS_PUBLISHER_ID }}
+          CWS_EXTENSION_ID: ${{ vars.CWS_EXTENSION_ID }}
+          CWS_ZIP_PATH: release/google-tasks-tags.zip
+          CWS_UPLOAD_ONLY: ${{ inputs.upload_only && 'true' || 'false' }}
+        run: node scripts/publish-cws.mjs
