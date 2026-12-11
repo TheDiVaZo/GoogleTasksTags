@@ -32,7 +32,7 @@ class GoogleTasksTagsApp {
   private rootEl: HTMLElement | null = null;
   private viewSlotEl: HTMLElement | null = null;
   private loadingBarEl: HTMLElement | null = null;
-  private hiddenNativeElements: HTMLElement[] = [];
+  private workspaceParentEl: HTMLElement | null = null;
 
   private detachRootTheme: (() => void) | null = null;
   private stopNativeObserver: (() => void) | null = null;
@@ -159,17 +159,22 @@ class GoogleTasksTagsApp {
   }
 
   private ensureOverlayContainer(): HTMLElement | null {
-    if (this.rootEl?.isConnected) {
+    const mainWorkspace = this.navigation.findMainWorkspace();
+    if (this.rootEl?.isConnected && (!mainWorkspace || this.rootEl.parentElement === mainWorkspace)) {
       return this.rootEl;
     }
 
-    const mainWorkspace = this.navigation.findMainWorkspace();
+    if (this.rootEl) {
+      this.teardownOverlay();
+    }
+
     if (!mainWorkspace) {
       return null;
     }
 
     const root = document.createElement('div');
     root.className = 'gtt-root';
+    root.hidden = true;
 
     const loadingBar = document.createElement('div');
     loadingBar.className = 'gtt-loading-bar';
@@ -183,6 +188,7 @@ class GoogleTasksTagsApp {
     mainWorkspace.appendChild(root);
 
     this.rootEl = root;
+    this.workspaceParentEl = mainWorkspace;
     this.loadingBarEl = loadingBar;
     this.viewSlotEl = viewSlot;
     this.detachRootTheme = this.themeAdapter.attach(root);
@@ -196,29 +202,18 @@ class GoogleTasksTagsApp {
       return;
     }
 
-    const parent = root.parentElement;
-    this.hiddenNativeElements = [];
-
-    for (const child of Array.from(parent.children)) {
-      if (child === root || !(child instanceof HTMLElement)) {
-        continue;
-      }
-      if (!child.classList.contains('gtt-native-hidden')) {
-        child.classList.add('gtt-native-hidden');
-        this.hiddenNativeElements.push(child);
-      }
-    }
-
+    this.workspaceParentEl = root.parentElement;
+    this.workspaceParentEl.classList.add('gtt-workspace-custom-active');
     root.hidden = false;
     this.themeAdapter.syncAll();
     this.renderActiveView();
   }
 
   private hideCustomWorkspace(): void {
-    for (const el of this.hiddenNativeElements) {
-      el.classList.remove('gtt-native-hidden');
-    }
-    this.hiddenNativeElements = [];
+    this.workspaceParentEl?.classList.remove('gtt-workspace-custom-active');
+    document.querySelectorAll('.gtt-workspace-custom-active').forEach((el) => {
+      el.classList.remove('gtt-workspace-custom-active');
+    });
 
     if (this.rootEl) {
       this.rootEl.hidden = true;
@@ -231,6 +226,7 @@ class GoogleTasksTagsApp {
     this.detachRootTheme = null;
     this.rootEl?.remove();
     this.rootEl = null;
+    this.workspaceParentEl = null;
     this.viewSlotEl = null;
     this.loadingBarEl = null;
   }

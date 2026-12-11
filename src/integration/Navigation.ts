@@ -8,6 +8,7 @@ const ALL_TASKS_LABELS = new Set(['все задачи', 'all tasks']);
 interface NavAnchor {
   anchorRow: HTMLElement;
   anchorButton: HTMLElement;
+  anchorLabel: HTMLElement;
   sidebarContainer: HTMLElement;
 }
 
@@ -21,9 +22,16 @@ export class Navigation {
   private observer: MutationObserver | null = null;
   private sidebarClickAbort: AbortController | null = null;
   private attachedSidebar: HTMLElement | null = null;
-  private searchNavBtn: HTMLButtonElement | null = null;
-  private tagsNavBtn: HTMLButtonElement | null = null;
+  private navListEl: HTMLElement | null = null;
+  private searchNavBtn: HTMLElement | null = null;
+  private tagsNavBtn: HTMLElement | null = null;
   private themeDetachers: Array<() => void> = [];
+  private remountRafId: number | null = null;
+  private pendingNativeSwitch: {
+    target: HTMLElement;
+    previous: HTMLElement;
+    timerId: number;
+  } | null = null;
   private started = false;
 
   constructor(
@@ -39,11 +47,17 @@ export class Navigation {
     this.ensureMounted();
 
     this.observer = new MutationObserver(() => {
+      this.checkPendingNativeSwitch();
       if (!this.isNavMounted()) {
         this.ensureMounted();
       }
     });
-    this.observer.observe(document.body, { childList: true, subtree: true });
+    this.observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['style', 'hidden', 'aria-hidden', 'aria-current'],
+    });
   }
 
   stop(): void {
@@ -53,28 +67,43 @@ export class Navigation {
     this.started = false;
     this.observer?.disconnect();
     this.observer = null;
+    if (this.remountRafId !== null) {
+      window.cancelAnimationFrame(this.remountRafId);
+      this.remountRafId = null;
+    }
+    this.clearPendingNativeSwitch();
     this.sidebarClickAbort?.abort();
     this.sidebarClickAbort = null;
+    this.setNativeActiveDimmed(false);
     this.attachedSidebar = null;
 
     this.detachNavThemes();
-    document.querySelectorAll('[data-gtt-nav-item]').forEach((el) => el.remove());
+    this.navListEl?.remove();
+    this.navListEl = null;
+    document.querySelectorAll('[data-gtt-nav-list], [data-gtt-nav-item]').forEach((el) => el.remove());
     this.searchNavBtn = null;
     this.tagsNavBtn = null;
-    this.setNativeActiveDimmed(false);
   }
 
   getActiveTab(): ExtensionTab {
     return this.activeTab;
   }
 
-  setActiveTab(tab: ExtensionTab, notify = true): void {
+  setActiveTab(tab: ExtensionTab, notify = true, deferUndim = false): void {
     if (this.activeTab === tab) {
       return;
     }
+    if (tab !== null) {
+      this.clearPendingNativeSwitch();
+    }
     this.activeTab = tab;
     this.updateButtonStates();
-    this.setNativeActiveDimmed(tab !== null);
+    if (tab !== null) {
+      this.setNativeActiveDimmed(true);
+    } else if (!deferUndim) {
+      this.clearPendingNativeSwitch();
+      this.setNativeActiveDimmed(false);
+    }
     if (notify) {
       this.onTabChange(tab);
     }
@@ -84,15 +113,22 @@ export class Navigation {
    * Locates the native main workspace element that hosts Google Tasks boards.
    */
   findMainWorkspace(): HTMLElement | null {
-    const mains = document.querySelectorAll<HTMLElement>('main, [role="main"]');
+    const mains = Array.from(document.querySelectorAll<HTMLElement>('main, [role="main"]'));
+    let visibleMain: HTMLElement | null = null;
     for (const main of mains) {
       if (main.closest('.gtt-root')) {
         continue;
       }
+      if (!this.isElementVisible(main)) {
+        continue;
+      }
       const rect = main.getBoundingClientRect();
       if (rect.width > 200 && rect.height > 150) {
-        return main;
+        visibleMain = main;
       }
+    }
+    if (visibleMain) {
+      return visibleMain;
     }
 
     // Fallback: locate sibling next to sidebar container
@@ -103,6 +139,9 @@ export class Navigation {
         const siblings = Array.from(parent.children) as HTMLElement[];
         for (const sibling of siblings) {
           if (sibling === current || sibling.contains(this.attachedSidebar)) {
+            continue;
+          }
+          if (!this.isElementVisible(sibling)) {
             continue;
           }
           const rect = sibling.getBoundingClientRect();
@@ -117,53 +156,141 @@ export class Navigation {
     return null;
   }
 
-  private isNavMounted(): boolean {
-    return Boolean(
-      this.searchNavBtn?.isConnected &&
-        this.tagsNavBtn?.isConnected &&
-        document.querySelector('[data-gtt-nav-item="search"]') &&
-        document.querySelector('[data-gtt-nav-item="tags"]'),
-    );
+  private isElementVisible(el: HTMLElement): boolean {
+    if (!el.isConnected) {
+      return false;
+    }
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) {
+      return false;
+    }
+    const style = window.getComputedStyle(el);
+    return style.display !== 'none' && style.visibility !== 'hidden';
   }
 
-  private ensureMounted(): void {
+  private isNavMounted(): boolean {
+    if (
+      !this.navListEl?.isConnected ||
+      !this.searchNavBtn?.isConnected ||
+      !this.tagsNavBtn?.isConnected
+    ) {
+      return false;
+    }
+
+    if (!this.isElementVisible(this.navListEl)) {
+      return false;
+    }
+
+    // Detect Google Wiz (c-wiz) view swaps where a newer visible navigation drawer
+    // has been mounted while the previous one is still transitioning out.
+    const visibleNavs = Array.from(
+      document.querySelectorAll<HTMLElement>('nav, [role="navigation"]'),
+    ).filter((nav) => !nav.closest('.gtt-root') && this.isElementVisible(nav));
+
+    const latestVisibleNav = visibleNavs.at(-1);
+    if (latestVisibleNav && !latestVisibleNav.contains(this.navListEl)) {
+      return false;
+    }
+
+    return true;
+  }
+
+  private ensureMounted(retryCount = 0): void {
     if (this.isNavMounted()) {
       return;
     }
 
     const anchor = this.findNavAnchor();
     if (!anchor) {
+      if (retryCount < 6 && this.remountRafId === null) {
+        this.remountRafId = window.requestAnimationFrame(() => {
+          this.remountRafId = null;
+          this.ensureMounted(retryCount + 1);
+        });
+      }
       return;
+    }
+
+    if (this.remountRafId !== null) {
+      window.cancelAnimationFrame(this.remountRafId);
+      this.remountRafId = null;
     }
 
     // Remove any stale duplicates before inserting cleanly
     this.detachNavThemes();
-    document.querySelectorAll('[data-gtt-nav-item]').forEach((el) => el.remove());
+    this.navListEl?.remove();
+    document.querySelectorAll('[data-gtt-nav-list], [data-gtt-nav-item]').forEach((el) => el.remove());
 
-    const metrics = window.getComputedStyle(anchor.anchorButton);
-
-    const searchBtn = this.createNavItem('search', 'Фильтр задач', Icons.filterSearch(20), metrics);
-    const tagsBtn = this.createNavItem('tags', 'Задачи по тегам', Icons.labelTag(20), metrics);
-
-    const parent = anchor.anchorRow.parentElement;
-    if (!parent) {
+    const nativeList = anchor.anchorRow.parentElement;
+    if (!nativeList) {
       return;
     }
 
-    anchor.anchorRow.insertAdjacentElement('afterend', tagsBtn);
-    anchor.anchorRow.insertAdjacentElement('afterend', searchBtn);
+    const useListItem = nativeList.tagName === 'UL' || nativeList.getAttribute('role') === 'menu';
+    const navList = document.createElement(useListItem ? 'ul' : 'div');
+    navList.className = 'gtt-nav-list';
+    navList.dataset.gttNavList = 'true';
+    if (useListItem) {
+      navList.setAttribute('role', 'menu');
+    }
+
+    const searchBtn = this.createNavItem(
+      'search',
+      'Фильтр задач',
+      Icons.filterSearch(20),
+      anchor,
+      useListItem,
+    );
+    const tagsBtn = this.createNavItem(
+      'tags',
+      'Задачи по тегам',
+      Icons.labelTag(20),
+      anchor,
+      useListItem,
+    );
+
+    navList.appendChild(searchBtn);
+    navList.appendChild(tagsBtn);
+
+    // Mount OUTSIDE Google's Wiz/Incremental-DOM managed <ul role="menu"> wrapper so
+    // switching between "Все задачи" and "Помеченные" never deletes our custom tabs.
+    if (useListItem) {
+      const nativeListStyle = window.getComputedStyle(nativeList);
+      const bottomPad = Math.round(parseFloat(nativeListStyle.paddingBottom) || 0);
+      if (bottomPad > 0) {
+        navList.style.marginTop = `-${bottomPad}px`;
+        navList.style.paddingBottom = `${bottomPad}px`;
+      }
+      if (nativeListStyle.paddingLeft && nativeListStyle.paddingLeft !== '0px') {
+        navList.style.paddingLeft = nativeListStyle.paddingLeft;
+      }
+      if (nativeListStyle.paddingRight && nativeListStyle.paddingRight !== '0px') {
+        navList.style.paddingRight = nativeListStyle.paddingRight;
+      }
+
+      const nativeWrapper = nativeList.parentElement;
+      const insertionAnchor =
+        nativeWrapper &&
+        nativeWrapper !== anchor.sidebarContainer &&
+        nativeWrapper.childElementCount === 1
+          ? nativeWrapper
+          : nativeList;
+      insertionAnchor.insertAdjacentElement('afterend', navList);
+    } else {
+      anchor.anchorRow.insertAdjacentElement('afterend', navList);
+    }
 
     if (this.themeAdapter) {
       this.themeDetachers.push(this.themeAdapter.attach(searchBtn));
       this.themeDetachers.push(this.themeAdapter.attach(tagsBtn));
     }
 
+    this.navListEl = navList;
     this.searchNavBtn = searchBtn;
     this.tagsNavBtn = tagsBtn;
-    this.updateButtonStates();
-    this.setNativeActiveDimmed(this.activeTab !== null);
-
     this.bindSidebarNativeClicks(anchor.sidebarContainer);
+    this.updateButtonStates();
+    this.setNativeActiveDimmed(this.activeTab !== null || this.pendingNativeSwitch !== null);
   }
 
   private detachNavThemes(): void {
@@ -177,26 +304,67 @@ export class Navigation {
     tab: 'search' | 'tags',
     label: string,
     icon: SVGSVGElement,
-    referenceMetrics: CSSStyleDeclaration,
-  ): HTMLButtonElement {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'gtt-nav-item';
-    btn.dataset.gttNavItem = tab;
-    btn.setAttribute('aria-label', label);
+    anchor: NavAnchor,
+    useListItem: boolean,
+  ): HTMLElement {
+    const el: HTMLElement = useListItem
+      ? document.createElement('li')
+      : document.createElement('button');
+    if (!useListItem) {
+      (el as HTMLButtonElement).type = 'button';
+    } else {
+      el.setAttribute('role', 'menuitem');
+      el.tabIndex = 0;
+    }
+    el.className = 'gtt-nav-item';
+    el.dataset.gttNavItem = tab;
+    el.setAttribute('aria-label', label);
 
-    // Mirror host font and sizing metrics so tabs match native Google Tasks items seamlessly
-    if (referenceMetrics.fontFamily) {
-      btn.style.fontFamily = referenceMetrics.fontFamily;
+    const rowStyle = window.getComputedStyle(anchor.anchorButton);
+    const labelStyle = window.getComputedStyle(anchor.anchorLabel);
+    const rowRect = anchor.anchorButton.getBoundingClientRect();
+    const labelRect = anchor.anchorLabel.getBoundingClientRect();
+    const nativeIcon = anchor.anchorButton.querySelector<HTMLElement>('i, svg');
+    const iconRect = nativeIcon?.getBoundingClientRect();
+
+    // Match exact height and pill shape of native sibling
+    if (rowRect.height >= 24) {
+      el.style.height = `${Math.round(rowRect.height)}px`;
+      el.style.minHeight = `${Math.round(rowRect.height)}px`;
     }
-    if (referenceMetrics.fontSize) {
-      btn.style.fontSize = referenceMetrics.fontSize;
+    if (rowStyle.borderRadius && rowStyle.borderRadius !== '0px') {
+      el.style.borderRadius = rowStyle.borderRadius;
     }
-    if (referenceMetrics.height && parseFloat(referenceMetrics.height) >= 28) {
-      btn.style.minHeight = referenceMetrics.height;
+
+    // Match exact horizontal icon alignment and icon-to-label gap
+    if (iconRect && iconRect.width > 0 && rowRect.width > 0) {
+      const leadingOffset = Math.max(0, Math.round(iconRect.left - rowRect.left));
+      el.style.paddingLeft = `${leadingOffset}px`;
+      const iconGap = Math.round(labelRect.left - iconRect.right);
+      if (iconGap >= 4 && iconGap <= 36) {
+        el.style.gap = `${iconGap}px`;
+      }
+    } else if (rowStyle.paddingLeft) {
+      el.style.paddingLeft = rowStyle.paddingLeft;
     }
-    if (referenceMetrics.borderRadius && referenceMetrics.borderRadius !== '0px') {
-      btn.style.borderRadius = referenceMetrics.borderRadius;
+    if (rowStyle.paddingRight) {
+      el.style.paddingRight = rowStyle.paddingRight;
+    }
+
+    // Match exact typography from the native label text element (not outer <li>).
+    // Do NOT copy inline fontWeight: if the anchor ("Помеченные") is currently active,
+    // its computed font-weight is 500; CSS controls 400 (idle) vs 500 (active).
+    if (labelStyle.fontFamily) {
+      el.style.fontFamily = labelStyle.fontFamily;
+    }
+    if (labelStyle.fontSize) {
+      el.style.fontSize = labelStyle.fontSize;
+    }
+    if (labelStyle.lineHeight) {
+      el.style.lineHeight = labelStyle.lineHeight;
+    }
+    if (labelStyle.letterSpacing) {
+      el.style.letterSpacing = labelStyle.letterSpacing;
     }
 
     const iconSlot = document.createElement('span');
@@ -207,33 +375,88 @@ export class Navigation {
     labelSlot.className = 'gtt-nav-label';
     labelSlot.textContent = label;
 
-    btn.appendChild(iconSlot);
-    btn.appendChild(labelSlot);
+    el.appendChild(iconSlot);
+    el.appendChild(labelSlot);
 
-    btn.addEventListener('click', (event) => {
+    const activate = (event: Event) => {
       event.preventDefault();
       event.stopPropagation();
       this.setActiveTab(tab, true);
-    });
+    };
 
-    return btn;
+    el.addEventListener('click', activate);
+    if (useListItem) {
+      el.addEventListener('keydown', (event: KeyboardEvent) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          activate(event);
+        }
+      });
+    }
+
+    return el;
   }
 
   private updateButtonStates(): void {
     if (this.searchNavBtn) {
       const active = this.activeTab === 'search';
       this.searchNavBtn.classList.toggle('gtt-nav-item-active', active);
-      this.searchNavBtn.setAttribute('aria-current', active ? 'page' : 'false');
+      this.searchNavBtn.setAttribute('aria-current', active ? 'true' : 'false');
     }
     if (this.tagsNavBtn) {
       const active = this.activeTab === 'tags';
       this.tagsNavBtn.classList.toggle('gtt-nav-item-active', active);
-      this.tagsNavBtn.setAttribute('aria-current', active ? 'page' : 'false');
+      this.tagsNavBtn.setAttribute('aria-current', active ? 'true' : 'false');
     }
   }
 
   private setNativeActiveDimmed(dimmed: boolean): void {
-    this.attachedSidebar?.classList.toggle('gtt-sidebar-custom-active', dimmed);
+    if (!dimmed) {
+      document.querySelectorAll('.gtt-sidebar-custom-active').forEach((el) => {
+        el.classList.remove('gtt-sidebar-custom-active');
+      });
+      document.querySelectorAll<HTMLElement>('[data-gtt-dimmed-star]').forEach((icon) => {
+        delete icon.dataset.gttDimmedStar;
+      });
+      return;
+    }
+
+    this.attachedSidebar?.classList.add('gtt-sidebar-custom-active');
+    if (this.attachedSidebar) {
+      const icons = this.attachedSidebar.querySelectorAll<HTMLElement>(
+        '[aria-current="true"]:not([data-gtt-nav-item]) i.google-material-icons',
+      );
+      for (const icon of icons) {
+        if ((icon.textContent ?? '').trim() === 'star') {
+          icon.dataset.gttDimmedStar = 'true';
+        }
+      }
+    }
+  }
+
+  private clearPendingNativeSwitch(): void {
+    if (!this.pendingNativeSwitch) {
+      return;
+    }
+    window.clearTimeout(this.pendingNativeSwitch.timerId);
+    this.pendingNativeSwitch = null;
+  }
+
+  private checkPendingNativeSwitch(): void {
+    if (!this.pendingNativeSwitch) {
+      return;
+    }
+    const { target, previous } = this.pendingNativeSwitch;
+    const switched =
+      !target.isConnected ||
+      !previous.isConnected ||
+      target.getAttribute('aria-current') === 'true' ||
+      previous.getAttribute('aria-current') !== 'true';
+    if (switched) {
+      this.clearPendingNativeSwitch();
+      if (this.activeTab === null) {
+        this.setNativeActiveDimmed(false);
+      }
+    }
   }
 
   private bindSidebarNativeClicks(sidebar: HTMLElement): void {
@@ -249,15 +472,41 @@ export class Navigation {
       'click',
       (event) => {
         const target = event.target as Element | null;
-        if (!target || target.closest('[data-gtt-nav-item]')) {
+        if (!target || target.closest('[data-gtt-nav-item]') || target.closest('[data-gtt-nav-list]')) {
           return;
         }
         // User clicked a native Google Tasks sidebar item ("Все задачи", "Помеченные", or a list)
-        const clickedNavItem = target.closest(
+        const clickedNavItem = target.closest<HTMLElement>(
           'button, a, [role="button"], [role="tab"], [role="listitem"], [role="menuitem"], li, [role="checkbox"]',
         );
         if (clickedNavItem && this.activeTab !== null) {
-          this.setActiveTab(null, true);
+          const previousCurrent = sidebar.querySelector<HTMLElement>(
+            '[aria-current="true"]:not([data-gtt-nav-item])',
+          );
+          const switchingToDifferentNativeTab =
+            clickedNavItem.getAttribute('aria-current') === 'false' &&
+            previousCurrent !== null &&
+            previousCurrent !== clickedNavItem;
+
+          if (switchingToDifferentNativeTab) {
+            // Keep the previously active native item dimmed until Google moves aria-current="true"
+            // onto the newly clicked item so the stale tab never flashes blue.
+            this.clearPendingNativeSwitch();
+            const timerId = window.setTimeout(() => {
+              this.clearPendingNativeSwitch();
+              if (this.activeTab === null) {
+                this.setNativeActiveDimmed(false);
+              }
+            }, 350);
+            this.pendingNativeSwitch = {
+              target: clickedNavItem,
+              previous: previousCurrent,
+              timerId,
+            };
+            this.setActiveTab(null, true, true);
+          } else {
+            this.setActiveTab(null, true, false);
+          }
         }
       },
       { capture: true, signal: this.sidebarClickAbort.signal },
@@ -273,29 +522,63 @@ export class Navigation {
   }
 
   private findSidebarItemByLabels(labels: ReadonlySet<string>): NavAnchor | null {
-    const candidates = document.querySelectorAll<HTMLElement>(
-      '[role="button"], [role="tab"], [role="menuitem"], [role="listitem"], button, a, li, div',
-    );
+    const visibleNavs = Array.from(
+      document.querySelectorAll<HTMLElement>('nav, [role="navigation"]'),
+    ).filter((nav) => !nav.closest('.gtt-root') && this.isElementVisible(nav));
+    const searchRoot: HTMLElement | null = visibleNavs.at(-1) ?? document.body;
+
+    if (!searchRoot) {
+      return null;
+    }
+
+    const matchedLeaves: HTMLElement[] = [];
+
+    // 1. Match exact text nodes (works even when the parent button contains icon ligatures or count badges)
+    const walker = document.createTreeWalker(searchRoot, NodeFilter.SHOW_TEXT);
+    let node = walker.nextNode();
+    while (node) {
+      const text = (node.nodeValue ?? '').trim().toLowerCase();
+      if (labels.has(text)) {
+        const parentEl = node.parentElement;
+        if (
+          parentEl &&
+          !parentEl.closest('.gtt-root') &&
+          !parentEl.closest('[data-gtt-nav-item]') &&
+          !parentEl.closest('[data-gtt-nav-list]')
+        ) {
+          matchedLeaves.push(parentEl);
+        }
+      }
+      node = walker.nextNode();
+    }
+
+    // 2. Also match elements with matching aria-label
+    const ariaCandidates = searchRoot.querySelectorAll<HTMLElement>('[aria-label]');
+    for (const el of ariaCandidates) {
+      if (el.closest('.gtt-root') || el.closest('[data-gtt-nav-item]') || el.closest('[data-gtt-nav-list]')) {
+        continue;
+      }
+      const label = (el.getAttribute('aria-label') ?? '').trim().toLowerCase();
+      if (labels.has(label)) {
+        matchedLeaves.push(el);
+      }
+    }
 
     let bestMatch: HTMLElement | null = null;
     let bestArea = Number.POSITIVE_INFINITY;
 
-    for (const el of candidates) {
-      if (el.closest('.gtt-root') || el.hasAttribute('data-gtt-nav-item')) {
+    for (const el of matchedLeaves) {
+      if (!this.isElementVisible(el)) {
         continue;
       }
-      const text = (el.textContent ?? '').trim().toLowerCase();
-      if (!labels.has(text)) {
-        continue;
-      }
-
       const rect = el.getBoundingClientRect();
       if (
-        rect.width < 40 ||
-        rect.width > 360 ||
-        rect.height < 16 ||
-        rect.height > 64 ||
-        rect.left > 340
+        rect.width < 20 ||
+        rect.width > 380 ||
+        rect.height < 12 ||
+        rect.height > 72 ||
+        rect.left > 360 ||
+        rect.top < 0
       ) {
         continue;
       }
@@ -314,20 +597,26 @@ export class Navigation {
     // Climb to the interactive row button/listitem that represents the full clickable nav pill
     const anchorButton =
       bestMatch.closest<HTMLElement>(
-        '[role="button"], [role="tab"], [role="menuitem"], button, a',
+        '[role="button"], [role="tab"], [role="menuitem"], [role="treeitem"], [role="option"], button, a',
       ) ?? bestMatch;
 
     let anchorRow = anchorButton;
     const parentEl = anchorButton.parentElement;
     if (
       parentEl &&
-      (parentEl.tagName === 'LI' || parentEl.getAttribute('role') === 'listitem')
+      (parentEl.tagName === 'LI' ||
+        parentEl.getAttribute('role') === 'listitem' ||
+        parentEl.getAttribute('role') === 'treeitem' ||
+        parentEl.childElementCount === 1)
     ) {
-      anchorRow = parentEl;
+      const parentRect = parentEl.getBoundingClientRect();
+      if (parentRect.height > 0 && parentRect.height <= 72 && parentRect.width <= 380) {
+        anchorRow = parentEl;
+      }
     }
 
     const sidebarContainer =
-      anchorRow.closest<HTMLElement>('nav, [role="navigation"], aside') ??
+      anchorRow.closest<HTMLElement>('nav, [role="navigation"], aside, [role="complementary"]') ??
       anchorRow.parentElement?.parentElement ??
       anchorRow.parentElement;
 
@@ -338,6 +627,7 @@ export class Navigation {
     return {
       anchorRow,
       anchorButton,
+      anchorLabel: bestMatch,
       sidebarContainer,
     };
   }
