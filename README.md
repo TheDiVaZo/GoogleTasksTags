@@ -87,6 +87,28 @@ npm test
 4. **Синхронизация**: отметьте выполнение / установите дату / добавьте подзадачу / удалите задачу в одной колонке — изменение должно мгновенно отразиться во всех колонках и сохраниться после перезагрузки страницы (F5).
 5. **«Фильтр задач»**: проверьте пустой запрос (все задачи), поиск по названию, описанию, тегу, подзадаче (родительская задача отображается целиком со всеми подзадачами), жёлтую подсветку совпадений и поведение прокрутки колонки при большом списке задач.
 
+## Автодеплой в Chrome Web Store (GitHub Actions + API v2)
+
+В репозитории настроены два workflow:
+- `.github/workflows/ci.yml` — проверка типов, тестов и сборки ZIP на каждый push/PR.
+- `.github/workflows/publish-cws.yml` — сборка production ZIP и автоматическая загрузка/публикация через **Chrome Web Store API v2** по тегу `v*` (например, `v1.0.1`) или кнопке **Run workflow** в GitHub Actions.
+
+Необходимые настройки в **GitHub → Settings → Secrets and variables → Actions**:
+- **Secrets**:
+  - `GTT_OAUTH_CLIENT_ID` — OAuth 2.0 Client ID (тип Chrome Extension) для Google Tasks API.
+  - `CWS_SERVICE_ACCOUNT_JSON` — JSON-ключ сервисного аккаунта Google Cloud, привязанного в Chrome Web Store Developer Dashboard (в одну строку или как есть).
+- **Variables**:
+  - `CWS_PUBLISHER_ID` — Publisher ID (UUID из раздела *Account* в Chrome Web Store Developer Dashboard).
+  - `CWS_EXTENSION_ID` — 32-символьный ID расширения в Chrome Web Store.
+
+Локальная сборка ZIP для первичной ручной загрузки:
+
+```powershell
+$env:GTT_OAUTH_CLIENT_ID="YOUR_ID.apps.googleusercontent.com"; npm run package
+```
+
+Архив создаётся по пути `release/google-tasks-tags.zip`.
+
 ## Технические ограничения
 
 - **Помеченные (`starred`)**: Google Tasks API v1 не поддерживает чтение/изменение статуса «Помеченные». Расширение использует `DomBridge` для работы со звёздочками через нативный DOM (требуется, чтобы список задачи был отображён в стандартном интерфейсе).
