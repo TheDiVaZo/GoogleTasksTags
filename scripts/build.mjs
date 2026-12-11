@@ -8,6 +8,7 @@ const iconsDir = resolve(distDir, 'icons');
 const sourceIconsDir = resolve(rootDir, 'assets', 'icons');
 const isWatch = process.argv.includes('--watch');
 const isProd = process.argv.includes('--prod');
+const keepKey = process.argv.includes('--keep-key');
 
 function copyStaticAssets() {
   mkdirSync(iconsDir, { recursive: true });
@@ -29,14 +30,14 @@ function copyStaticAssets() {
     manifest.version = normalizedVersion;
   }
 
-  if (!isProd && process.env.GTT_EXTENSION_KEY) {
+  if ((!isProd || keepKey) && process.env.GTT_EXTENSION_KEY) {
     manifest.key = process.env.GTT_EXTENSION_KEY.replace(/-----BEGIN PUBLIC KEY-----/g, '')
       .replace(/-----END PUBLIC KEY-----/g, '')
       .replace(/\s+/g, '');
   }
 
-  // Chrome Web Store injects its own signing key; strip any local development key in production builds
-  if (isProd && 'key' in manifest) {
+  // Chrome Web Store injects its own signing key; strip any key in CWS production builds
+  if (isProd && !keepKey && 'key' in manifest) {
     delete manifest.key;
   }
 

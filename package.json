@@ -6,6 +6,7 @@
     "build": "node scripts/build.mjs",
     "build:prod": "node scripts/build.mjs --prod",
     "package": "node scripts/package.mjs",
+    "package:github": "node scripts/package.mjs --with-key",
     "watch": "node scripts/build.mjs --watch",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",

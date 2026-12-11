@@ -5,9 +5,24 @@ import { resolve } from 'node:path';
 const rootDir = resolve(import.meta.dirname, '..');
 const distDir = resolve(rootDir, 'dist');
 const releaseDir = resolve(rootDir, 'release');
-const zipPath = resolve(releaseDir, 'google-tasks-tags.zip');
+const withKey = process.argv.includes('--with-key');
+const zipName =
+  process.env.GTT_ZIP_NAME?.trim() ||
+  (withKey ? 'tasktags-extension.zip' : 'google-tasks-tags.zip');
+const zipPath = resolve(releaseDir, zipName);
 
-execFileSync(process.execPath, [resolve(import.meta.dirname, 'build.mjs'), '--prod'], {
+if (withKey && !process.env.GTT_EXTENSION_KEY?.trim()) {
+  throw new Error(
+    'GTT_EXTENSION_KEY is required when packaging with --with-key so unpacked installs keep the Chrome Web Store Extension ID.',
+  );
+}
+
+const buildArgs = [resolve(import.meta.dirname, 'build.mjs'), '--prod'];
+if (withKey) {
+  buildArgs.push('--keep-key');
+}
+
+execFileSync(process.execPath, buildArgs, {
   stdio: 'inherit',
   env: process.env,
 });
