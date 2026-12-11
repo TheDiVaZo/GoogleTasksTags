@@ -1,5 +1,5 @@
 import { build, context } from 'esbuild';
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { deflateSync } from 'node:zlib';
 
@@ -7,6 +7,7 @@ const rootDir = resolve(import.meta.dirname, '..');
 const distDir = resolve(rootDir, 'dist');
 const iconsDir = resolve(distDir, 'icons');
 const isWatch = process.argv.includes('--watch');
+const isProd = process.argv.includes('--prod');
 
 function crc32(buffer) {
   let crc = 0xffffffff;
@@ -44,7 +45,6 @@ function createTagIconPng(size) {
     for (let x = 0; x < size; x += 1) {
       const px = rowStart + 1 + x * 4;
 
-      // Signed distance to rounded square background
       const dx = Math.abs(x + 0.5 - cx) - (radius - corner);
       const dy = Math.abs(y + 0.5 - cy) - (radius - corner);
       const dist =
@@ -59,27 +59,21 @@ function createTagIconPng(size) {
       }
 
       const alpha = dist < -0.5 ? 255 : Math.round((0.5 - dist) * 255);
-
-      // Normalized coordinates [-1, 1] for inner white tag symbol
       const nx = (x + 0.5 - cx) / radius;
       const ny = (y + 0.5 - cy) / radius;
 
-      // Rotated 45-degree tag badge shape
       const u = (nx + ny) * 0.7071;
       const v = (-nx + ny) * 0.7071;
       const inTagBody = u >= -0.45 && u <= 0.48 && Math.abs(v) <= 0.32 && u + Math.abs(v) <= 0.62;
       const holeDist = Math.hypot(nx + 0.22, ny + 0.22);
       const inHole = holeDist <= 0.11;
 
-      const isGlyph = inTagBody && !inHole;
-
-      if (isGlyph) {
+      if (inTagBody && !inHole) {
         raw[px] = 255;
         raw[px + 1] = 255;
         raw[px + 2] = 255;
         raw[px + 3] = alpha;
       } else {
-        // Google Blue (#1a73e8)
         raw[px] = 26;
         raw[px + 1] = 115;
         raw[px + 2] = 232;
@@ -91,8 +85,8 @@ function createTagIconPng(size) {
   const ihdr = Buffer.alloc(13);
   ihdr.writeUInt32BE(size, 0);
   ihdr.writeUInt32BE(size, 4);
-  ihdr[8] = 8; // bit depth
-  ihdr[9] = 6; // RGBA
+  ihdr[8] = 8;
+  ihdr[9] = 6;
   ihdr[10] = 0;
   ihdr[11] = 0;
   ihdr[12] = 0;
@@ -113,7 +107,22 @@ function copyStaticAssets() {
   const manifest = JSON.parse(manifestRaw);
 
   if (process.env.GTT_OAUTH_CLIENT_ID) {
-    manifest.oauth2.client_id = process.env.GTT_OAUTH_CLIENT_ID;
+    manifest.oauth2.client_id = process.env.GTT_OAUTH_CLIENT_ID.trim();
+  }
+
+  if (process.env.GTT_VERSION) {
+    const normalizedVersion = process.env.GTT_VERSION.trim().replace(/^v/, '');
+    if (!/^\d+(\.\d+){0,3}$/.test(normalizedVersion)) {
+      throw new Error(
+        `Invalid Chrome extension version "${normalizedVersion}". Expected up to 4 dot-separated integers (e.g. 1.0.1).`,
+      );
+    }
+    manifest.version = normalizedVersion;
+  }
+
+  // Chrome Web Store injects its own signing key; strip any local development key in production builds
+  if (isProd && 'key' in manifest) {
+    delete manifest.key;
   }
 
   writeFileSync(resolve(distDir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
@@ -126,7 +135,8 @@ function copyStaticAssets() {
 
 const commonOptions = {
   bundle: true,
-  sourcemap: true,
+  sourcemap: !isProd,
+  minify: isProd,
   target: 'chrome120',
   logLevel: 'info',
 };
@@ -147,6 +157,9 @@ const configs = [
 ];
 
 async function run() {
+  if (isProd) {
+    rmSync(distDir, { recursive: true, force: true });
+  }
   mkdirSync(distDir, { recursive: true });
   copyStaticAssets();
 

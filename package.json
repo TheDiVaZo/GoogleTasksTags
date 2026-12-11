@@ -4,6 +4,8 @@
   "description": "Chrome extension (Manifest V3) adding tags, search, and tag-based grouping to Google Tasks.",
   "scripts": {
     "build": "node scripts/build.mjs",
+    "build:prod": "node scripts/build.mjs --prod",
+    "package": "node scripts/package.mjs",
     "watch": "node scripts/build.mjs --watch",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
