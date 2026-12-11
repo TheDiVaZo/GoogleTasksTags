@@ -1,8 +1,8 @@
-# Privacy Policy — Google Tasks — Task Tags
+# Privacy Policy — TaskTags Extension
 
 **Effective Date:** December 12, 2026
 
-**Google Tasks — Task Tags** is a Chrome browser extension that adds tag-based grouping and full-text search directly into the Google Tasks web interface (`https://tasks.google.com/` and the full-screen Google Tasks view inside Google Calendar).
+**TaskTags Extension** is a Chrome browser extension that adds tag-based grouping and full-text search directly into the Google Tasks web interface (`https://tasks.google.com/` and the full-screen Google Tasks view inside Google Calendar).
 
 ## 1. Data Accessed
 
@@ -23,7 +23,7 @@ To provide its core functionality, the extension requests access to your Google 
 
 ## 4. Google API Services User Data Policy Compliance
 
-Google Tasks — Task Tags' use and transfer to any other app of information received from Google APIs adheres to the [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy), including the **Limited Use** requirements.
+TaskTags Extension's use and transfer to any other app of information received from Google APIs adheres to the [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy), including the **Limited Use** requirements.
 
 ## 5. Revoking Access
 

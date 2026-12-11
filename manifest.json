@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "Google Tasks — Task Tags",
+  "name": "TaskTags Extension",
   "version": "1.0.0",
   "description": "Классификация задач Google Tasks по тегам, поиск по задачам и подзадачам, группировка по тегам.",
   "permissions": [

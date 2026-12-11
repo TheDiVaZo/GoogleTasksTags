@@ -1,16 +1,16 @@
-# Terms of Service — Google Tasks — Task Tags
+# Terms of Service — TaskTags Extension
 
 **Effective Date:** December 12, 2026
 
-By installing or using the **Google Tasks — Task Tags** Chrome extension ("the Extension"), you agree to these Terms of Service.
+By installing or using the **TaskTags Extension** Chrome extension ("the Extension"), you agree to these Terms of Service.
 
 ## 1. Description of Service
 
-Google Tasks — Task Tags is a free, open-source Chrome extension that enhances the Google Tasks web interface with tag-based grouping and full-text search. The Extension interacts directly with the official Google Tasks API on your behalf using your Google account permissions.
+TaskTags Extension is a free, open-source Chrome extension that enhances the Google Tasks web interface with tag-based grouping and full-text search. The Extension interacts directly with the official Google Tasks API on your behalf using your Google account permissions.
 
 ## 2. Independent Project
 
-Google Tasks — Task Tags is an independent, unofficial tool and is not affiliated with, endorsed by, or sponsored by Google LLC. "Google" and "Google Tasks" are trademarks of Google LLC.
+TaskTags Extension is an independent, unofficial tool and is not affiliated with, endorsed by, or sponsored by Google LLC. "Google" and "Google Tasks" are trademarks of Google LLC.
 
 ## 3. User Responsibilities
 

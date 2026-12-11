@@ -1,4 +1,4 @@
-# Google Tasks — Task Tags
+# TaskTags Extension
 
 Расширение для Google Chrome (Manifest V3, TypeScript), добавляющее систему тегов, поиск по задачам/подзадачам с подсветкой и группировку задач по тегам непосредственно в веб-интерфейс Google Tasks (`tasks.google.com` и `calendar.google.com/calendar/*/r/tasks`).
 
