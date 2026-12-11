@@ -1,0 +1,87 @@
+import { describe, expect, it } from 'vitest';
+import { TaskGroupingService } from '../domain/TaskGroupingService';
+import type { TaskItem, TaskTreeNode } from '../shared/types';
+
+function makeNode(
+  id: string,
+  title: string,
+  tags: string[],
+  subtasks: TaskItem[] = [],
+): TaskTreeNode {
+  return {
+    task: {
+      id,
+      listId: 'list-1',
+      listTitle: 'Tasks',
+      title,
+      notes: '',
+      displayNotes: '',
+      tags,
+      status: 'needsAction',
+      position: '0001',
+      starred: false,
+    },
+    subtasks,
+  };
+}
+
+describe('TaskGroupingService', () => {
+  const service = new TaskGroupingService();
+
+  it('groups tasks matching section 5.3 specification example', () => {
+    const nodes: TaskTreeNode[] = [
+      makeNode('1', 'Реализовать авторизацию', ['priority-one', 'work']),
+      makeNode('2', 'Изучить Kotlin Coroutines', ['education']),
+      makeNode('3', 'Исправить ошибку сервера', ['priority-one', 'work']),
+      makeNode('4', 'Прочитать книгу', ['education', 'personal']),
+      makeNode('5', 'Купить продукты', ['personal']),
+      makeNode('6', 'Задача без тегов', []),
+    ];
+
+    const groups = service.groupByTags(nodes);
+
+    expect(groups.map((g) => g.tag)).toEqual(['priority-one', 'work', 'education', 'personal']);
+    expect(groups[0]?.nodes.map((n) => n.task.title)).toEqual([
+      'Реализовать авторизацию',
+      'Исправить ошибку сервера',
+    ]);
+    expect(groups[1]?.nodes.map((n) => n.task.title)).toEqual([
+      'Реализовать авторизацию',
+      'Исправить ошибку сервера',
+    ]);
+    expect(groups[2]?.nodes.map((n) => n.task.title)).toEqual([
+      'Изучить Kotlin Coroutines',
+      'Прочитать книгу',
+    ]);
+    expect(groups[3]?.nodes.map((n) => n.task.title)).toEqual([
+      'Прочитать книгу',
+      'Купить продукты',
+    ]);
+  });
+
+  it('ignores duplicate tags on the same task and never duplicates a task within a column', () => {
+    const nodes: TaskTreeNode[] = [makeNode('1', 'Task', ['work', 'work'])];
+    const groups = service.groupByTags(nodes);
+    expect(groups).toHaveLength(1);
+    expect(groups[0]?.nodes).toHaveLength(1);
+  });
+
+  it('ignores tags present only on subtasks', () => {
+    const subtaskWithTag: TaskItem = {
+      id: 'sub-1',
+      listId: 'list-1',
+      listTitle: 'Tasks',
+      title: 'Subtask',
+      notes: ':tags:should_be_ignored',
+      displayNotes: ':tags:should_be_ignored',
+      tags: [],
+      status: 'needsAction',
+      parent: 'parent-1',
+      position: '0001',
+      starred: false,
+    };
+    const nodes: TaskTreeNode[] = [makeNode('parent-1', 'Parent without tags', [], [subtaskWithTag])];
+
+    expect(service.groupByTags(nodes)).toEqual([]);
+  });
+});
