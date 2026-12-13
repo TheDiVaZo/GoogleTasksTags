@@ -1,6 +1,6 @@
 import { RepositoryError, TaskRepository } from '../data/TaskRepository';
 import { TaskService } from '../data/TaskService';
-import { TaskStore } from '../data/TaskStore';
+import { type NativeTaskLookup, TaskStore } from '../data/TaskStore';
 import { DomBridge } from '../integration/DomBridge';
 import { NativeTagRenderer } from '../integration/NativeTagRenderer';
 import { Navigation } from '../integration/Navigation';
@@ -9,6 +9,7 @@ import { ThemeAdapter } from '../integration/ThemeAdapter';
 import type { ExtensionTab, TagFilterItem } from '../shared/types';
 import { createAuthBanner } from '../ui/AuthBanner';
 import { SearchView } from '../ui/SearchView';
+import { closeActiveTagPicker } from '../ui/TagPicker';
 import { TagsView } from '../ui/TagsView';
 
 type AppState =
@@ -55,6 +56,9 @@ class GoogleTasksTagsApp {
         this.syncSidebarTags();
       },
       getFallbackTagsByTaskId: (taskId) => this.store.getTaskTagsById(taskId),
+      getAvailableTags: () => this.getKnownTags(),
+      onAddTag: (lookup, tag) => this.handleNativeTagMutation(lookup, 'add', tag),
+      onRemoveTag: (lookup, tag) => this.handleNativeTagMutation(lookup, 'remove', tag),
     });
 
     this.navigation = new Navigation(
@@ -217,6 +221,76 @@ class GoogleTasksTagsApp {
     this.navigation.setTagFilterItems(items);
   }
 
+  private getKnownTags(): string[] {
+    const tags = new Set<string>();
+    for (const tag of this.store.getAllTagCounts().keys()) {
+      tags.add(tag);
+    }
+    for (const tag of this.domTagCounts.keys()) {
+      tags.add(tag);
+    }
+    for (const tag of this.store.getHiddenTags()) {
+      tags.add(tag);
+    }
+    return Array.from(tags).sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+  }
+
+  private async handleNativeTagMutation(
+    lookup: NativeTaskLookup,
+    mode: 'add' | 'remove',
+    tag: string,
+  ): Promise<boolean> {
+    let task = this.store.findNativeTask(lookup);
+
+    if (!task || this.nativeChangedWhileAway) {
+      try {
+        await this.repository.refreshAll();
+        this.hasLoadedOnce = true;
+        this.nativeChangedWhileAway = false;
+        this.appState = { status: 'ready' };
+      } catch (error) {
+        if (error instanceof RepositoryError && error.code === 'AUTH_REQUIRED') {
+          try {
+            await this.repository.signIn();
+            await this.repository.refreshAll();
+            this.hasLoadedOnce = true;
+            this.nativeChangedWhileAway = false;
+            this.appState = { status: 'ready' };
+          } catch (signInError) {
+            const msg =
+              signInError instanceof Error
+                ? signInError.message
+                : 'Не удалось войти в Google Tasks для изменения тегов.';
+            this.showToast(msg, 'error');
+            return false;
+          }
+        } else {
+          const msg =
+            error instanceof Error ? error.message : 'Не удалось синхронизировать задачи.';
+          this.showToast(msg, 'error');
+          return false;
+        }
+      }
+      task = this.store.findNativeTask(lookup);
+    }
+
+    if (!task) {
+      this.showToast('Не удалось найти задачу для обновления тегов.', 'error');
+      return false;
+    }
+
+    const res =
+      mode === 'add'
+        ? await this.taskService.addTag(task, tag)
+        : await this.taskService.removeTag(task, tag);
+
+    if (res.message) {
+      this.showToast(res.message, res.ok ? 'info' : 'error');
+    }
+
+    return res.ok;
+  }
+
   private readonly handleWindowFocus = (): void => {
     if (this.navigation.getActiveTab() !== null && this.hasLoadedOnce) {
       void this.loadTasks(false);
@@ -224,6 +298,7 @@ class GoogleTasksTagsApp {
   };
 
   private handleTabChange(tab: ExtensionTab): void {
+    closeActiveTagPicker();
     if (tab === null) {
       this.hideCustomWorkspace();
       this.nativeTagRenderer.scheduleSync();

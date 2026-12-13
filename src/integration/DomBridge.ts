@@ -163,7 +163,7 @@ export class DomBridge {
     const isExtensionNode = (node: Node): boolean =>
       node instanceof Element &&
       node.matches(
-        '[data-gtt-native-tags], [data-gtt-nav-list], [data-gtt-nav-item], [data-gtt-tags-section], .gtt-root',
+        '[data-gtt-native-tags], [data-gtt-tag-picker], [data-gtt-nav-list], [data-gtt-nav-item], [data-gtt-tags-section], .gtt-root',
       );
 
     const observer = new MutationObserver((mutations) => {
@@ -171,7 +171,7 @@ export class DomBridge {
         const target = mutation.target as Element | null;
         if (
           target?.closest?.(
-            '.gtt-root, [data-gtt-nav-item], [data-gtt-nav-list], [data-gtt-tags-section], [data-gtt-native-tags]',
+            '.gtt-root, [data-gtt-nav-item], [data-gtt-nav-list], [data-gtt-tags-section], [data-gtt-native-tags], [data-gtt-tag-picker]',
           )
         ) {
           continue;

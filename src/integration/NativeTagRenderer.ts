@@ -1,11 +1,26 @@
+import type { NativeTaskLookup } from '../data/TaskStore';
 import { TagParser } from '../domain/TagParser';
+import { Icons } from '../ui/icons';
+import {
+  closeActiveTagPicker,
+  getActiveTagPickerKey,
+  openTagPickerPopup,
+  syncActiveTagPickerTheme,
+} from '../ui/TagPicker';
 import type { ThemeAdapter } from './ThemeAdapter';
 
 const TITLE_FIELD_PATTERN = /название|title/i;
 const NOTES_FIELD_PATTERN = /описан|информац|detail|note|desc/i;
+const OPTIMISTIC_OVERRIDE_TTL_MS = 15_000;
+
+interface PendingTagOverride {
+  tags: string[];
+  baseRawNotes: string;
+  expiresAt: number;
+}
 
 function isOwnTagNode(node: Node): boolean {
-  return node instanceof Element && node.matches('[data-gtt-native-tags]');
+  return node instanceof Element && node.matches('[data-gtt-native-tags], [data-gtt-tag-picker]');
 }
 
 function isOnlyOwnTagMutation(mutation: MutationRecord): boolean {
@@ -32,13 +47,16 @@ function isOnlyOwnTagMutation(mutation: MutationRecord): boolean {
 export interface NativeTagRendererOptions {
   onDomTagsChange?: (counts: Map<string, number>) => void;
   getFallbackTagsByTaskId?: (taskId: string) => string[] | null;
+  getAvailableTags?: () => string[];
+  onAddTag?: (lookup: NativeTaskLookup, tag: string) => Promise<boolean>;
+  onRemoveTag?: (lookup: NativeTaskLookup, tag: string) => Promise<boolean>;
 }
 
 /**
- * Renders visual `.gtt-tag-chip` badges on native Google Tasks cards in both
- * "Все задачи" (`A2loib`) and "Помеченные" (`dtz5Jf` / `Vc4gZd`) views,
+ * Renders interactive `.gtt-tag-chip` badges and add-tag controls on native Google Tasks cards
+ * in both "Все задачи" (`A2loib`) and "Помеченные" (`dtz5Jf` / `Vc4gZd`) views,
  * hides tasks (and their subtasks) whose tags are disabled in the sidebar "Теги" section,
- * and reports DOM-discovered tags without altering Google's raw task description text.
+ * and reports DOM-discovered tags without altering Google's raw task description DOM directly.
  */
 export class NativeTagRenderer {
   private observer: MutationObserver | null = null;
@@ -48,6 +66,7 @@ export class NativeTagRenderer {
   private started = false;
   private hiddenTags = new Set<string>();
   private lastDomTagsSignature = '';
+  private readonly pendingTagOverrides = new Map<string, PendingTagOverride>();
 
   constructor(
     private readonly themeAdapter: ThemeAdapter,
@@ -76,7 +95,7 @@ export class NativeTagRenderer {
           mutation.target instanceof Element ? mutation.target : mutation.target.parentElement;
         if (
           target?.closest(
-            '.gtt-root, [data-gtt-nav-list], [data-gtt-nav-item], [data-gtt-tags-section], [data-gtt-native-tags]',
+            '.gtt-root, [data-gtt-nav-list], [data-gtt-nav-item], [data-gtt-tags-section], [data-gtt-native-tags], [data-gtt-tag-picker]',
           )
         ) {
           continue;
@@ -123,8 +142,15 @@ export class NativeTagRenderer {
       this.rafId = null;
     }
 
+    closeActiveTagPicker();
+    this.pendingTagOverrides.clear();
     this.lastDomTagsSignature = '';
-    document.querySelectorAll('[data-gtt-native-tags]').forEach((el) => el.remove());
+    document.querySelectorAll('[data-gtt-native-tags], [data-gtt-tag-picker]').forEach((el) => {
+      el.remove();
+    });
+    document.querySelectorAll<HTMLElement>('[data-gtt-picker-open]').forEach((el) => {
+      delete el.dataset.gttPickerOpen;
+    });
     document.querySelectorAll('.gtt-native-task-hidden').forEach((el) => {
       el.classList.remove('gtt-native-task-hidden');
     });
@@ -135,6 +161,18 @@ export class NativeTagRenderer {
     if (this.started) {
       this.syncAll();
     }
+  }
+
+  hasPendingOverride(taskId: string): boolean {
+    const override = this.pendingTagOverrides.get(taskId);
+    if (!override) {
+      return false;
+    }
+    if (Date.now() > override.expiresAt) {
+      this.pendingTagOverrides.delete(taskId);
+      return false;
+    }
+    return true;
   }
 
   scheduleSync(): void {
@@ -152,7 +190,7 @@ export class NativeTagRenderer {
     if (!(target instanceof HTMLTextAreaElement)) {
       return;
     }
-    if (target.closest('.gtt-root')) {
+    if (target.closest('.gtt-root, [data-gtt-tag-picker]')) {
       return;
     }
     if (target.closest('[data-task-id]')) {
@@ -165,6 +203,7 @@ export class NativeTagRenderer {
       el.classList.toggle('gtt-theme-dark', this.isDarkTheme);
       el.classList.toggle('gtt-theme-light', !this.isDarkTheme);
     });
+    syncActiveTagPickerTheme(this.isDarkTheme);
   }
 
   private syncAll(): void {
@@ -193,6 +232,12 @@ export class NativeTagRenderer {
 
     for (const taskEl of parentTasks) {
       const taskId = taskEl.getAttribute('data-task-id')?.trim() ?? '';
+      const isEditing = this.isActivelyEditingTask(taskEl);
+
+      if (isEditing && taskId && getActiveTagPickerKey() === `native:${taskId}`) {
+        closeActiveTagPicker();
+      }
+
       const tags = this.syncParentTaskElement(taskEl, taskId);
 
       if (tags.length > 0) {
@@ -206,7 +251,7 @@ export class NativeTagRenderer {
       const shouldHide =
         this.hiddenTags.size > 0 &&
         tags.some((tag) => this.hiddenTags.has(tag)) &&
-        !this.isActivelyEditingTask(taskEl);
+        !isEditing;
 
       this.setTaskHidden(taskEl, shouldHide);
       if (shouldHide && taskId) {
@@ -232,8 +277,21 @@ export class NativeTagRenderer {
     }
   }
 
-  private syncParentTaskElement(taskEl: HTMLElement, taskId: string): string[] {
+  private resolveTagsForElement(taskEl: HTMLElement, taskId: string): {
+    tags: string[];
+    rawNotes: string;
+  } {
     const rawNotes = this.extractDescriptionText(taskEl);
+    const override = taskId ? this.pendingTagOverrides.get(taskId) : undefined;
+
+    if (override) {
+      if (Date.now() > override.expiresAt || rawNotes !== override.baseRawNotes) {
+        this.pendingTagOverrides.delete(taskId);
+      } else {
+        return { tags: override.tags, rawNotes };
+      }
+    }
+
     let { tags } = TagParser.parse(rawNotes);
 
     if (tags.length === 0 && !rawNotes.trim() && taskId && this.options.getFallbackTagsByTaskId) {
@@ -243,7 +301,14 @@ export class NativeTagRenderer {
       }
     }
 
-    if (tags.length === 0) {
+    return { tags, rawNotes };
+  }
+
+  private syncParentTaskElement(taskEl: HTMLElement, taskId: string): string[] {
+    const { tags } = this.resolveTagsForElement(taskEl, taskId);
+    const canEditTags = Boolean(taskId && (this.options.onAddTag || this.options.onRemoveTag));
+
+    if (tags.length === 0 && !canEditTags) {
       this.removeTagsContainer(taskEl);
       return [];
     }
@@ -253,12 +318,13 @@ export class NativeTagRenderer {
       return tags;
     }
 
-    const tagsKey = tags.join('\0');
+    const tagsKey = `${tags.join('\0')}|${canEditTags ? '1' : '0'}`;
     const existing = taskEl.querySelector<HTMLElement>('[data-gtt-native-tags]');
 
     if (existing && existing.parentElement === mount.parent && existing.dataset.gttTagsKey === tagsKey) {
       existing.classList.toggle('gtt-theme-dark', this.isDarkTheme);
       existing.classList.toggle('gtt-theme-light', !this.isDarkTheme);
+      existing.classList.toggle('gtt-native-tags-empty', tags.length === 0);
       return tags;
     }
 
@@ -266,6 +332,9 @@ export class NativeTagRenderer {
     container.className = this.isDarkTheme
       ? 'gtt-native-tags gtt-theme-dark'
       : 'gtt-native-tags gtt-theme-light';
+    if (tags.length === 0) {
+      container.classList.add('gtt-native-tags-empty');
+    }
     container.dataset.gttNativeTags = 'true';
     container.dataset.gttTagsKey = tagsKey;
 
@@ -273,9 +342,59 @@ export class NativeTagRenderer {
     for (const tag of tags) {
       const chip = document.createElement('span');
       chip.className = 'gtt-tag-chip';
-      chip.textContent = tag;
+
+      const chipLabel = document.createElement('span');
+      chipLabel.className = 'gtt-tag-chip-label';
+      chipLabel.textContent = tag;
+      chip.appendChild(chipLabel);
+
+      if (taskId && this.options.onRemoveTag) {
+        const removeBtn = document.createElement('button');
+        removeBtn.type = 'button';
+        removeBtn.className = 'gtt-tag-remove-btn';
+        removeBtn.title = `Удалить тег «${tag}»`;
+        removeBtn.setAttribute('aria-label', `Удалить тег ${tag}`);
+        removeBtn.appendChild(Icons.close(12));
+
+        const blockNativeFocus = (event: Event): void => {
+          event.preventDefault();
+          event.stopPropagation();
+        };
+        removeBtn.addEventListener('pointerdown', blockNativeFocus);
+        removeBtn.addEventListener('mousedown', blockNativeFocus);
+        removeBtn.addEventListener('click', (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          void this.handleRemoveTag(taskEl, taskId, tag);
+        });
+        chip.appendChild(removeBtn);
+      }
+
       fragment.appendChild(chip);
     }
+
+    if (taskId && this.options.onAddTag) {
+      const addBtn = document.createElement('button');
+      addBtn.type = 'button';
+      addBtn.className = 'gtt-tag-add-btn';
+      addBtn.title = 'Добавить тег';
+      addBtn.setAttribute('aria-label', 'Добавить тег');
+      addBtn.appendChild(Icons.plus(13));
+
+      const blockNativeFocus = (event: Event): void => {
+        event.preventDefault();
+        event.stopPropagation();
+      };
+      addBtn.addEventListener('pointerdown', blockNativeFocus);
+      addBtn.addEventListener('mousedown', blockNativeFocus);
+      addBtn.addEventListener('click', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        this.openTagPickerForNativeTask(taskEl, container, addBtn, taskId);
+      });
+      fragment.appendChild(addBtn);
+    }
+
     container.replaceChildren(fragment);
 
     if (mount.afterElement && mount.afterElement.parentElement === mount.parent) {
@@ -287,6 +406,167 @@ export class NativeTagRenderer {
     }
 
     return tags;
+  }
+
+  private openTagPickerForNativeTask(
+    taskEl: HTMLElement,
+    tagsContainer: HTMLElement,
+    triggerBtn: HTMLElement,
+    taskId: string,
+  ): void {
+    const { tags: currentTags } = this.resolveTagsForElement(taskEl, taskId);
+    const availableTags = this.options.getAvailableTags?.() ?? [];
+
+    const handle = openTagPickerPopup({
+      anchorKey: `native:${taskId}`,
+      anchorEl: tagsContainer,
+      triggerEl: triggerBtn,
+      currentTags,
+      availableTags,
+      isDark: this.isDarkTheme,
+      onSelectTag: async (tag) => {
+        await this.handleAddTag(taskEl, taskId, tag);
+      },
+      onClose: () => {
+        delete taskEl.dataset.gttPickerOpen;
+      },
+    });
+
+    if (handle) {
+      taskEl.dataset.gttPickerOpen = 'true';
+    } else {
+      delete taskEl.dataset.gttPickerOpen;
+    }
+  }
+
+  private async handleAddTag(taskEl: HTMLElement, taskId: string, tag: string): Promise<void> {
+    if (!this.options.onAddTag) {
+      return;
+    }
+    const { tags: currentTags, rawNotes } = this.resolveTagsForElement(taskEl, taskId);
+    if (currentTags.includes(tag)) {
+      return;
+    }
+
+    const lookup = this.buildTaskLookup(taskEl, taskId, rawNotes);
+    const previousOverride = this.pendingTagOverrides.get(taskId);
+    const baseRawNotes = previousOverride ? previousOverride.baseRawNotes : rawNotes;
+    const optimisticTags = [...currentTags, tag];
+
+    this.pendingTagOverrides.set(taskId, {
+      tags: optimisticTags,
+      baseRawNotes,
+      expiresAt: Date.now() + OPTIMISTIC_OVERRIDE_TTL_MS,
+    });
+    this.syncAll();
+
+    const ok = await this.options.onAddTag(lookup, tag);
+    if (!ok) {
+      if (previousOverride) {
+        this.pendingTagOverrides.set(taskId, previousOverride);
+      } else {
+        this.pendingTagOverrides.delete(taskId);
+      }
+      this.syncAll();
+    }
+  }
+
+  private async handleRemoveTag(taskEl: HTMLElement, taskId: string, tag: string): Promise<void> {
+    if (!this.options.onRemoveTag) {
+      return;
+    }
+    const { tags: currentTags, rawNotes } = this.resolveTagsForElement(taskEl, taskId);
+    if (!currentTags.includes(tag)) {
+      return;
+    }
+
+    const lookup = this.buildTaskLookup(taskEl, taskId, rawNotes);
+    const previousOverride = this.pendingTagOverrides.get(taskId);
+    const baseRawNotes = previousOverride ? previousOverride.baseRawNotes : rawNotes;
+    const optimisticTags = currentTags.filter((item) => item !== tag);
+
+    this.pendingTagOverrides.set(taskId, {
+      tags: optimisticTags,
+      baseRawNotes,
+      expiresAt: Date.now() + OPTIMISTIC_OVERRIDE_TTL_MS,
+    });
+    this.syncAll();
+
+    const ok = await this.options.onRemoveTag(lookup, tag);
+    if (!ok) {
+      if (previousOverride) {
+        this.pendingTagOverrides.set(taskId, previousOverride);
+      } else {
+        this.pendingTagOverrides.delete(taskId);
+      }
+      this.syncAll();
+    }
+  }
+
+  private buildTaskLookup(
+    taskEl: HTMLElement,
+    domTaskId: string,
+    rawNotes: string,
+  ): NativeTaskLookup {
+    const title = this.extractTitleText(taskEl);
+    const { domListId, listTitle } = this.extractListContext(taskEl);
+    return {
+      domTaskId,
+      domListId,
+      listTitle,
+      title,
+      rawNotes,
+    };
+  }
+
+  private extractTitleText(taskEl: HTMLElement): string {
+    // 1. "Все задачи" layout (`[jsname="GYcwYe"]`)
+    const titleGroup = taskEl.querySelector<HTMLElement>('[jsname="GYcwYe"]');
+    if (titleGroup) {
+      const rendered = titleGroup.getAttribute('data-rendered-value');
+      if (rendered !== null) {
+        return rendered.trim();
+      }
+      const blob = titleGroup.querySelector<HTMLElement>('[jsname="ok3btb"]');
+      if (blob) {
+        return (blob.textContent ?? '').trim();
+      }
+    }
+
+    // 2. "Помеченные" layout (`.tpCEjc`)
+    const starredTitle = taskEl.querySelector<HTMLElement>('.tpCEjc');
+    if (starredTitle) {
+      return (starredTitle.textContent ?? '').trim();
+    }
+
+    return '';
+  }
+
+  private extractListContext(taskEl: HTMLElement): { domListId?: string; listTitle?: string } {
+    // 1. "Все задачи" column card (`.bRcSk[data-task-list-id]`)
+    const column = taskEl.closest<HTMLElement>('.bRcSk[data-task-list-id]');
+    if (column) {
+      const domListId = column.getAttribute('data-task-list-id')?.trim() || undefined;
+      const headerWithTitle = column.querySelector<HTMLElement>('[data-title]');
+      const listTitle =
+        headerWithTitle?.getAttribute('data-title')?.trim() ||
+        column.querySelector<HTMLElement>('h2')?.textContent?.trim() ||
+        undefined;
+      return { domListId, listTitle };
+    }
+
+    // 2. Fallback: nearest ancestor with non-empty data-task-list-id (skipping outer `.N6pmG[data-task-list-id=""]`)
+    let cursor: HTMLElement | null = taskEl.parentElement;
+    while (cursor) {
+      const id = cursor.getAttribute('data-task-list-id')?.trim();
+      if (id) {
+        const listTitle = cursor.querySelector<HTMLElement>('[data-title]')?.getAttribute('data-title')?.trim();
+        return { domListId: id, listTitle: listTitle || undefined };
+      }
+      cursor = cursor.parentElement;
+    }
+
+    return {};
   }
 
   private setTaskHidden(taskEl: HTMLElement, hidden: boolean): void {
@@ -312,6 +592,7 @@ export class NativeTagRenderer {
     if (
       active instanceof HTMLElement &&
       taskEl.contains(active) &&
+      !active.closest('[data-gtt-tag-picker]') &&
       active.matches('textarea, input, [contenteditable="true"]')
     ) {
       return true;
@@ -320,7 +601,10 @@ export class NativeTagRenderer {
   }
 
   private removeTagsContainer(taskEl: HTMLElement): void {
-    taskEl.querySelectorAll('[data-gtt-native-tags]').forEach((el) => el.remove());
+    taskEl.querySelectorAll('[data-gtt-native-tags], [data-gtt-tag-picker]').forEach((el) => {
+      el.remove();
+    });
+    delete taskEl.dataset.gttPickerOpen;
   }
 
   private isSubtaskElement(taskEl: HTMLElement): boolean {
