@@ -93,11 +93,14 @@
             TaskTags Extension requests the
             <span class="code-chip">https://www.googleapis.com/auth/tasks</span> OAuth scope solely
             to read your Google Tasks lists, parse <span class="code-chip">:tags:...</span> labels
-            from task descriptions, and apply actions you initiate (completing tasks, setting due
-            dates, adding subtasks, and deleting tasks).
+            from task descriptions, and apply actions you initiate (editing tags, moving tasks
+            between lists, creating task lists, completing tasks, setting due dates, adding
+            subtasks, and deleting tasks).
           </p>
           <p>
-            All requests go directly from your browser to Google's official API. Read our
+            All requests go directly from your browser to Google's official API. Extension UI
+            preferences are stored locally via Chrome's <code>storage</code> API; task content and
+            OAuth tokens are never persisted. Read our
             <a href="./privacy.html">Privacy Policy</a> and
             <a href="./terms.html">Terms of Service</a> for complete details.
           </p>

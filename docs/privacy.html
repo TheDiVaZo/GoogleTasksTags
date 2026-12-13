@@ -23,13 +23,13 @@
 
       <main class="doc-card">
         <h1>Privacy Policy</h1>
-        <p class="meta">Effective Date: December 12, 2026</p>
+        <p class="meta">Effective Date: December 13, 2026</p>
 
         <p>
-          <strong>TaskTags Extension</strong> is a Chrome browser extension that adds
-          tag-based grouping and full-text search directly into the Google Tasks web interface
-          (<code>https://tasks.google.com/</code> and the full-screen Google Tasks view inside
-          Google Calendar).
+          <strong>TaskTags Extension</strong> is a Chrome browser extension that adds tag
+          management, tag-based grouping, task counters, and full-text search directly into the
+          Google Tasks web interface (<code>https://tasks.google.com/</code> and the full-screen
+          Google Tasks view inside Google Calendar).
         </p>
 
         <h2>1. Data Accessed</h2>
@@ -41,25 +41,50 @@
           <li>
             <code>https://www.googleapis.com/auth/tasks</code> — to read your task lists, tasks, and
             subtasks, parse <code>:tags:...</code> metadata from task descriptions, and apply
-            changes you initiate (marking tasks complete/incomplete, updating due dates, adding
-            subtasks, and deleting tasks).
+            changes you initiate (adding or removing tags, moving tasks between lists, creating task
+            lists, marking tasks complete/incomplete, updating due dates, adding subtasks, and
+            deleting tasks).
           </li>
         </ul>
+        <p>
+          In addition, when the interface language is set to <strong>Auto</strong>, the extension
+          inspects the host Google Tasks page language (<code>?hl=</code> parameter or
+          <code>&lt;html lang&gt;</code>) and browser UI language
+          (<code>chrome.i18n.getUILanguage()</code> / <code>navigator.languages</code>) locally in
+          your browser solely to select the display language (defaulting to English).
+        </p>
 
         <h2>2. Data Storage and Retention</h2>
         <ul>
           <li>
             <strong>No external servers:</strong> The extension communicates exclusively with the
             official Google Tasks REST API (<code>https://tasks.googleapis.com/</code>). It does not
-            operate any backend server and never sends your tasks, OAuth tokens, or personal
-            information to the developer or any third party.
+            operate any backend server and never sends your tasks, OAuth tokens, preferences, or
+            personal information to the developer or any third party.
           </li>
           <li>
-            <strong>No persistent local storage:</strong> The extension does not store your tasks,
-            descriptions, tags, or OAuth tokens in <code>localStorage</code>,
-            <code>sessionStorage</code>, <code>IndexedDB</code>, <code>chrome.storage</code>, or
-            cookies. Task data is held strictly in transient browser tab memory while the Google
-            Tasks page is open and is cleared when the tab is closed or refreshed.
+            <strong>No persistent storage of task content or tokens:</strong> The extension does
+            <strong>not</strong> store your tasks, titles, descriptions, due dates, subtasks, task
+            lists, or OAuth tokens in <code>localStorage</code>, <code>sessionStorage</code>,
+            <code>IndexedDB</code>, <code>chrome.storage</code>, or cookies. Task data is held
+            strictly in transient browser tab memory while the Google Tasks page is open and is
+            cleared when the tab is closed or refreshed.
+          </li>
+          <li>
+            <strong>Extension settings in <code>chrome.storage</code>:</strong> Using Chrome's
+            <code>storage</code> permission, the extension saves your UI preferences (such as
+            interface language, visibility toggles for tabs/toolbars/counters, list badge display
+            options, and tag column sorting) in <code>chrome.storage.sync</code> (falling back to
+            <code>chrome.storage.local</code> if sync is unavailable) so settings persist and sync
+            across browsers signed in to your Chrome profile.
+          </li>
+          <li>
+            <strong>Optional hidden-tag filter state:</strong> By default, sidebar tag visibility
+            filters are kept only in memory. If you explicitly enable
+            <strong>"Remember hidden tags"</strong> in the extension settings, the names of tags you
+            hide in the sidebar are stored in <code>chrome.storage.sync</code> (or
+            <code>chrome.storage.local</code> fallback) to preserve your filter across page reloads.
+            Disabling this option immediately deletes the saved hidden-tag list from Chrome storage.
           </li>
         </ul>
 
@@ -83,10 +108,21 @@
           , including the <strong>Limited Use</strong> requirements.
         </p>
 
-        <h2>5. Revoking Access</h2>
-        <p>You can revoke the extension's access to your Google Tasks at any time by:</p>
+        <h2>5. Revoking Access and Clearing Stored Data</h2>
+        <p>
+          You can revoke the extension's access to your Google Tasks and delete stored settings at
+          any time by:
+        </p>
         <ol>
-          <li>Removing the extension from Chrome (<code>chrome://extensions/</code>), and/or</li>
+          <li>
+            Clicking <strong>Reset</strong> in the extension popup (or disabling
+            <strong>"Remember hidden tags"</strong> to immediately erase saved hidden-tag names),
+          </li>
+          <li>
+            Removing the extension from Chrome (<code>chrome://extensions/</code>), which
+            automatically deletes all <code>chrome.storage</code> data associated with the
+            extension, and/or
+          </li>
           <li>
             Revoking access in your
             <a href="https://myaccount.google.com/permissions" rel="noopener noreferrer">
