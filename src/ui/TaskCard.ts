@@ -1,4 +1,5 @@
 import type { TaskService } from '../data/TaskService';
+import { t } from '../i18n/i18n';
 import type {
   GoogleTaskList,
   TaskActionCapabilities,
@@ -19,6 +20,7 @@ export interface TaskCardProps {
   highlightQuery: string;
   forceExpandSubtasks: boolean;
   showListBadge: boolean;
+  showListBadgeIcon?: boolean;
   availableTags: string[];
   availableLists: GoogleTaskList[];
   taskService: TaskService;
@@ -85,7 +87,14 @@ export class TaskCard {
     onRequestAddTag?: (triggerBtn: HTMLElement, anchorEl: HTMLElement) => void,
     onRequestChangeList?: (triggerBtn: HTMLElement, anchorEl: HTMLElement) => void,
   ): HTMLElement {
-    const { capabilities, highlightQuery, showListBadge, taskService, onNotify } = this.props;
+    const {
+      capabilities,
+      highlightQuery,
+      showListBadge,
+      showListBadgeIcon = true,
+      taskService,
+      onNotify,
+    } = this.props;
     const isCompleted = task.status === 'completed';
 
     const row = document.createElement('div');
@@ -99,12 +108,10 @@ export class TaskCard {
       const checkBtn = document.createElement('button');
       checkBtn.type = 'button';
       checkBtn.className = isCompleted ? 'gtt-check-btn gtt-checked' : 'gtt-check-btn';
-      checkBtn.setAttribute(
-        'aria-label',
-        isCompleted ? 'Отметить как невыполненную' : 'Отметить как выполненную',
-      );
+      const checkLabel = isCompleted ? t('task.check.uncomplete') : t('task.check.complete');
+      checkBtn.setAttribute('aria-label', checkLabel);
       checkBtn.setAttribute('aria-pressed', String(isCompleted));
-      checkBtn.title = isCompleted ? 'Отметить как невыполненную' : 'Отметить как выполненную';
+      checkBtn.title = checkLabel;
       checkBtn.appendChild(isCompleted ? Icons.checkboxChecked(18) : Icons.checkboxUnchecked(18));
       checkBtn.addEventListener('click', async () => {
         const res = await taskService.toggleComplete(task);
@@ -121,7 +128,7 @@ export class TaskCard {
 
     const titleEl = document.createElement('div');
     titleEl.className = 'gtt-task-title';
-    titleEl.appendChild(renderHighlightedText(task.title || '(Без названия)', highlightQuery));
+    titleEl.appendChild(renderHighlightedText(task.title || t('task.untitled'), highlightQuery));
     content.appendChild(titleEl);
 
     const descriptionText = isSubtask ? task.notes : task.displayNotes;
@@ -146,7 +153,7 @@ export class TaskCard {
       } else if (formattedDue.isToday && !isCompleted) {
         dueBtn.classList.add('gtt-due-today');
       }
-      dueBtn.title = 'Изменить срок или дату';
+      dueBtn.title = t('task.due.edit_title');
       dueBtn.appendChild(Icons.calendar(14));
       const dueLabel = document.createElement('span');
       dueLabel.textContent = formattedDue.label;
@@ -162,14 +169,16 @@ export class TaskCard {
 
     // Source list badge (parent tasks only, always present before tag chips, opens ListPicker)
     if (!isSubtask && showListBadge) {
-      const listTitle = task.listTitle || 'Список';
+      const listTitle = task.listTitle || t('task.default_list');
       const listBadge = document.createElement('button');
       listBadge.type = 'button';
       listBadge.className = 'gtt-list-badge';
-      listBadge.title = 'Сменить список задачи';
-      listBadge.setAttribute('aria-label', `Список: ${listTitle}. Нажмите, чтобы сменить список`);
+      listBadge.title = t('task.list_badge.title');
+      listBadge.setAttribute('aria-label', t('task.list_badge.aria', { title: listTitle }));
 
-      listBadge.appendChild(Icons.list(13));
+      if (showListBadgeIcon) {
+        listBadge.appendChild(Icons.list(13));
+      }
       const listBadgeLabel = document.createElement('span');
       listBadgeLabel.className = 'gtt-list-badge-label';
       listBadgeLabel.textContent = listTitle;
@@ -199,8 +208,8 @@ export class TaskCard {
         const removeBtn = document.createElement('button');
         removeBtn.type = 'button';
         removeBtn.className = 'gtt-tag-remove-btn';
-        removeBtn.title = `Удалить тег «${tag}»`;
-        removeBtn.setAttribute('aria-label', `Удалить тег ${tag}`);
+        removeBtn.title = t('task.tag.remove_title', { tag });
+        removeBtn.setAttribute('aria-label', t('task.tag.remove_aria', { tag }));
         removeBtn.appendChild(Icons.close(12));
         removeBtn.addEventListener('click', async (event) => {
           event.stopPropagation();
@@ -218,8 +227,8 @@ export class TaskCard {
         addTagBtn = document.createElement('button');
         addTagBtn.type = 'button';
         addTagBtn.className = 'gtt-tag-add-btn';
-        addTagBtn.title = 'Добавить тег';
-        addTagBtn.setAttribute('aria-label', 'Добавить тег');
+        addTagBtn.title = t('task.tag.add');
+        addTagBtn.setAttribute('aria-label', t('task.tag.add'));
         addTagBtn.appendChild(Icons.plus(13));
         addTagBtn.addEventListener('click', (event) => {
           event.stopPropagation();
@@ -246,8 +255,8 @@ export class TaskCard {
       const dueActionBtn = document.createElement('button');
       dueActionBtn.type = 'button';
       dueActionBtn.className = 'gtt-icon-btn';
-      dueActionBtn.title = 'Установить срок / дату';
-      dueActionBtn.setAttribute('aria-label', 'Установить срок или дату');
+      dueActionBtn.title = t('task.due.set_title');
+      dueActionBtn.setAttribute('aria-label', t('task.due.set_aria'));
       dueActionBtn.appendChild(Icons.calendar(17));
       dueActionBtn.addEventListener('click', (event) => {
         event.stopPropagation();
@@ -260,8 +269,8 @@ export class TaskCard {
       const addSubBtn = document.createElement('button');
       addSubBtn.type = 'button';
       addSubBtn.className = 'gtt-icon-btn';
-      addSubBtn.title = 'Добавить подзадачу';
-      addSubBtn.setAttribute('aria-label', 'Добавить подзадачу');
+      addSubBtn.title = t('task.subtask.add');
+      addSubBtn.setAttribute('aria-label', t('task.subtask.add'));
       addSubBtn.appendChild(Icons.addSubtask(17));
       addSubBtn.addEventListener('click', (event) => {
         event.stopPropagation();
@@ -274,8 +283,9 @@ export class TaskCard {
       const deleteBtn = document.createElement('button');
       deleteBtn.type = 'button';
       deleteBtn.className = 'gtt-icon-btn gtt-icon-btn-danger';
-      deleteBtn.title = isSubtask ? 'Удалить подзадачу' : 'Удалить задачу';
-      deleteBtn.setAttribute('aria-label', isSubtask ? 'Удалить подзадачу' : 'Удалить задачу');
+      const deleteLabel = isSubtask ? t('task.delete.subtask') : t('task.delete.task');
+      deleteBtn.title = deleteLabel;
+      deleteBtn.setAttribute('aria-label', deleteLabel);
       deleteBtn.appendChild(Icons.trash(17));
       deleteBtn.addEventListener('click', async (event) => {
         event.stopPropagation();
@@ -291,8 +301,9 @@ export class TaskCard {
       const starBtn = document.createElement('button');
       starBtn.type = 'button';
       starBtn.className = task.starred ? 'gtt-icon-btn gtt-star-btn gtt-starred' : 'gtt-icon-btn gtt-star-btn';
-      starBtn.title = task.starred ? 'Убрать из помеченных' : 'Добавить в помеченные';
-      starBtn.setAttribute('aria-label', starBtn.title);
+      const starLabel = task.starred ? t('task.star.remove') : t('task.star.add');
+      starBtn.title = starLabel;
+      starBtn.setAttribute('aria-label', starLabel);
       starBtn.setAttribute('aria-pressed', String(task.starred));
       starBtn.appendChild(task.starred ? Icons.starFilled(18) : Icons.starOutline(18));
       starBtn.addEventListener('click', (event) => {
@@ -357,18 +368,18 @@ export class TaskCard {
     const input = document.createElement('input');
     input.type = 'text';
     input.className = 'gtt-subtask-input';
-    input.placeholder = 'Название подзадачи...';
-    input.setAttribute('aria-label', 'Название подзадачи');
+    input.placeholder = t('task.subtask.placeholder');
+    input.setAttribute('aria-label', t('task.subtask.input_aria'));
 
     const submitBtn = document.createElement('button');
     submitBtn.type = 'submit';
     submitBtn.className = 'gtt-btn gtt-btn-primary gtt-btn-sm';
-    submitBtn.textContent = 'Добавить';
+    submitBtn.textContent = t('task.subtask.submit');
 
     const cancelBtn = document.createElement('button');
     cancelBtn.type = 'button';
     cancelBtn.className = 'gtt-btn gtt-btn-subtle gtt-btn-sm';
-    cancelBtn.textContent = 'Отмена';
+    cancelBtn.textContent = t('task.subtask.cancel');
     cancelBtn.addEventListener('click', () => {
       slot.replaceChildren();
     });

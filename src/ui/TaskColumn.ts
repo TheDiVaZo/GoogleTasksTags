@@ -1,4 +1,5 @@
 import type { TaskService } from '../data/TaskService';
+import { t } from '../i18n/i18n';
 import type { GoogleTaskList, TaskActionCapabilities, TaskTreeNode } from '../shared/types';
 import { Icons } from './icons';
 import { TaskCard } from './TaskCard';
@@ -15,6 +16,7 @@ export interface TaskColumnProps {
   capabilities: TaskActionCapabilities;
   highlightQuery?: string;
   showListBadge?: boolean;
+  showListBadgeIcon?: boolean;
   availableTags: string[];
   availableLists: GoogleTaskList[];
   emptyMessage: string;
@@ -41,6 +43,7 @@ export class TaskColumn {
       capabilities,
       highlightQuery = '',
       showListBadge = true,
+      showListBadgeIcon = true,
       availableTags,
       availableLists,
       emptyMessage,
@@ -102,6 +105,7 @@ export class TaskColumn {
             highlightQuery,
             forceExpandSubtasks: Boolean(item.forceExpandSubtasks),
             showListBadge,
+            showListBadgeIcon,
             availableTags,
             availableLists,
             taskService,
@@ -113,7 +117,7 @@ export class TaskColumn {
       } else {
         const allDoneNote = document.createElement('div');
         allDoneNote.className = 'gtt-all-done-note';
-        allDoneNote.textContent = 'Все задачи выполнены';
+        allDoneNote.textContent = t('column.all_done');
         body.appendChild(allDoneNote);
       }
 
@@ -136,7 +140,7 @@ export class TaskColumn {
         chevronSlot.appendChild(isExpanded ? Icons.chevronDown(18) : Icons.chevronRight(18));
 
         const toggleLabel = document.createElement('span');
-        toggleLabel.textContent = `Выполненные (${completedItems.length})`;
+        toggleLabel.textContent = t('column.completed_toggle', { count: completedItems.length });
 
         toggleBtn.appendChild(chevronSlot);
         toggleBtn.appendChild(toggleLabel);
@@ -153,6 +157,7 @@ export class TaskColumn {
             highlightQuery,
             forceExpandSubtasks: Boolean(item.forceExpandSubtasks),
             showListBadge,
+            showListBadgeIcon,
             availableTags,
             availableLists,
             taskService,

@@ -1,3 +1,5 @@
+import { i18n, t } from '../i18n/i18n';
+
 export interface FormattedDueDate {
   label: string;
   isOverdue: boolean;
@@ -44,17 +46,17 @@ export function formatDueDate(due?: string): FormattedDueDate | null {
 
   let label: string;
   if (diffDays === 0) {
-    label = 'Сегодня';
+    label = t('date.today');
   } else if (diffDays === 1) {
-    label = 'Завтра';
+    label = t('date.tomorrow');
   } else if (diffDays === -1) {
-    label = 'Вчера';
+    label = t('date.yesterday');
   } else {
     const options: Intl.DateTimeFormatOptions =
       year === today.getFullYear()
         ? { day: 'numeric', month: 'short' }
         : { day: 'numeric', month: 'short', year: 'numeric' };
-    label = new Intl.DateTimeFormat('ru-RU', options).format(target);
+    label = new Intl.DateTimeFormat(i18n.getIntlLocale(), options).format(target);
   }
 
   return {

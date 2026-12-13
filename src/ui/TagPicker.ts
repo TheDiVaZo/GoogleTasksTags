@@ -1,4 +1,5 @@
 import { TagParser } from '../domain/TagParser';
+import { t } from '../i18n/i18n';
 import { Icons } from './icons';
 import {
   closeOtherFloatingPopups,
@@ -90,7 +91,7 @@ export function openTagPickerPopup(options: TagPickerOptions): TagPickerHandle |
     : 'gtt-tag-picker gtt-theme-light';
   pickerEl.dataset.gttTagPicker = 'true';
   pickerEl.setAttribute('role', 'dialog');
-  pickerEl.setAttribute('aria-label', 'Добавить тег');
+  pickerEl.setAttribute('aria-label', t('tag_picker.dialog_aria'));
 
   // Keep interactions isolated from underlying page handlers
   const stopBubble = (event: Event): void => {
@@ -110,16 +111,16 @@ export function openTagPickerPopup(options: TagPickerOptions): TagPickerHandle |
   const input = document.createElement('input');
   input.type = 'text';
   input.className = 'gtt-tag-picker-input';
-  input.placeholder = 'Найти или создать тег...';
-  input.setAttribute('aria-label', 'Название тега');
+  input.placeholder = t('tag_picker.placeholder');
+  input.setAttribute('aria-label', t('tag_picker.input_aria'));
   input.autocomplete = 'off';
   input.spellcheck = false;
 
   const closeBtn = document.createElement('button');
   closeBtn.type = 'button';
   closeBtn.className = 'gtt-tag-picker-close';
-  closeBtn.title = 'Отменить';
-  closeBtn.setAttribute('aria-label', 'Закрыть список тегов');
+  closeBtn.title = t('tag_picker.cancel');
+  closeBtn.setAttribute('aria-label', t('tag_picker.close_aria'));
   closeBtn.appendChild(Icons.close(16));
 
   header.appendChild(input);
@@ -294,11 +295,11 @@ export function openTagPickerPopup(options: TagPickerOptions): TagPickerHandle |
     const isValidCustom = trimmed.length > 0 && TagParser.isValidTag(trimmed);
 
     if (trimmed.length > 0 && !isValidCustom) {
-      hintEl.textContent = 'Только буквы, цифры, дефис (-) и подчёркивание (_)';
+      hintEl.textContent = t('tag_picker.hint.invalid');
       hintEl.className = 'gtt-tag-picker-hint gtt-tag-picker-hint-error';
       hintEl.hidden = false;
     } else if (alreadyAssigned) {
-      hintEl.textContent = `Тег «${trimmed}» уже есть у этой задачи`;
+      hintEl.textContent = t('tag_picker.hint.exists', { tag: trimmed });
       hintEl.className = 'gtt-tag-picker-hint';
       hintEl.hidden = false;
     } else {
@@ -316,7 +317,7 @@ export function openTagPickerPopup(options: TagPickerOptions): TagPickerHandle |
       createBtn.appendChild(Icons.plus(14));
       const label = document.createElement('span');
       label.className = 'gtt-tag-picker-option-label';
-      label.textContent = `Создать «${trimmed}»`;
+      label.textContent = t('tag_picker.create', { tag: trimmed });
       createBtn.appendChild(label);
       createBtn.addEventListener('pointerdown', (event) => {
         event.preventDefault();
@@ -357,12 +358,12 @@ export function openTagPickerPopup(options: TagPickerOptions): TagPickerHandle |
       empty.className = 'gtt-tag-picker-empty';
       if (trimmed.length > 0) {
         empty.textContent = alreadyAssigned
-          ? 'Введите другое название тега'
-          : 'Совпадений не найдено';
+          ? t('tag_picker.empty.other')
+          : t('tag_picker.empty.no_matches');
       } else if (options.availableTags.length === 0) {
-        empty.textContent = 'Введите название нового тега и нажмите Enter';
+        empty.textContent = t('tag_picker.empty.type_new');
       } else {
-        empty.textContent = 'Все существующие теги уже добавлены';
+        empty.textContent = t('tag_picker.empty.all_added');
       }
       fragment.appendChild(empty);
     }

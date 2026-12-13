@@ -1,3 +1,4 @@
+import { t } from '../i18n/i18n';
 import { Icons } from './icons';
 
 export interface AuthBannerProps {
@@ -20,10 +21,10 @@ export function createAuthBanner(props: AuthBannerProps): HTMLElement {
   title.className = 'gtt-auth-title';
   title.textContent =
     props.mode === 'auth_required'
-      ? 'Подключите Google Tasks API'
+      ? t('auth.banner.title.auth_required')
       : props.mode === 'config_error'
-        ? 'Требуется настройка OAuth2'
-        : 'Не удалось загрузить задачи';
+        ? t('auth.banner.title.config_error')
+        : t('auth.banner.title.api_error');
   card.appendChild(title);
 
   const desc = document.createElement('p');
@@ -38,14 +39,14 @@ export function createAuthBanner(props: AuthBannerProps): HTMLElement {
     const signInBtn = document.createElement('button');
     signInBtn.type = 'button';
     signInBtn.className = 'gtt-btn gtt-btn-primary';
-    signInBtn.textContent = 'Войти через Google';
+    signInBtn.textContent = t('auth.banner.sign_in');
     signInBtn.addEventListener('click', props.onSignIn);
     actions.appendChild(signInBtn);
   } else {
     const retryBtn = document.createElement('button');
     retryBtn.type = 'button';
     retryBtn.className = 'gtt-btn gtt-btn-primary';
-    retryBtn.textContent = 'Повторить';
+    retryBtn.textContent = t('auth.banner.retry');
     retryBtn.addEventListener('click', props.onRetry);
     actions.appendChild(retryBtn);
   }

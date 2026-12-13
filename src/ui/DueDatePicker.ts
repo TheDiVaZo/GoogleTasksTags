@@ -1,3 +1,4 @@
+import { t } from '../i18n/i18n';
 import { addDaysYmd, extractYmdFromDue } from './dateUtils';
 import { Icons } from './icons';
 import {
@@ -74,7 +75,7 @@ export function openDueDatePickerPopup(options: DueDatePickerOptions): DueDatePi
     : 'gtt-due-popover gtt-theme-light';
   popover.dataset.gttDuePicker = 'true';
   popover.setAttribute('role', 'dialog');
-  popover.setAttribute('aria-label', 'Срок и дата');
+  popover.setAttribute('aria-label', t('date.picker.title'));
 
   const stopBubble = (event: Event): void => {
     event.stopPropagation();
@@ -211,14 +212,14 @@ export function openDueDatePickerPopup(options: DueDatePickerOptions): DueDatePi
 
   const title = document.createElement('div');
   title.className = 'gtt-popover-title';
-  title.textContent = 'Срок и дата';
+  title.textContent = t('date.picker.title');
   header.appendChild(title);
 
   const closeBtn = document.createElement('button');
   closeBtn.type = 'button';
   closeBtn.className = 'gtt-tag-picker-close';
-  closeBtn.title = 'Закрыть';
-  closeBtn.setAttribute('aria-label', 'Закрыть выбор даты');
+  closeBtn.title = t('date.picker.close');
+  closeBtn.setAttribute('aria-label', t('date.picker.close_aria'));
   closeBtn.appendChild(Icons.close(16));
   closeBtn.addEventListener('click', (event) => {
     event.preventDefault();
@@ -233,9 +234,9 @@ export function openDueDatePickerPopup(options: DueDatePickerOptions): DueDatePi
   quickRow.className = 'gtt-popover-quick';
 
   const quickPresets: Array<{ label: string; ymd: string }> = [
-    { label: 'Сегодня', ymd: addDaysYmd(0) },
-    { label: 'Завтра', ymd: addDaysYmd(1) },
-    { label: '+7 дней', ymd: addDaysYmd(7) },
+    { label: t('date.today'), ymd: addDaysYmd(0) },
+    { label: t('date.tomorrow'), ymd: addDaysYmd(1) },
+    { label: t('date.plus_7_days'), ymd: addDaysYmd(7) },
   ];
 
   for (const preset of quickPresets) {
@@ -284,7 +285,7 @@ export function openDueDatePickerPopup(options: DueDatePickerOptions): DueDatePi
     nativeTimeBtn.className = 'gtt-btn gtt-btn-text';
     nativeTimeBtn.appendChild(Icons.schedule(15));
     const span = document.createElement('span');
-    span.textContent = 'Время в Google Tasks';
+    span.textContent = t('date.picker.native_time');
     nativeTimeBtn.appendChild(span);
     nativeTimeBtn.addEventListener('click', () => {
       close();
@@ -297,7 +298,7 @@ export function openDueDatePickerPopup(options: DueDatePickerOptions): DueDatePi
     const clearBtn = document.createElement('button');
     clearBtn.type = 'button';
     clearBtn.className = 'gtt-btn gtt-btn-text gtt-btn-danger-text';
-    clearBtn.textContent = 'Сбросить';
+    clearBtn.textContent = t('date.picker.clear');
     clearBtn.addEventListener('click', () => {
       close();
       void options.onSelectDueDate(null);

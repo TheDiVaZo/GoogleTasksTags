@@ -1,3 +1,5 @@
+import { t } from '../i18n/i18n';
+
 const STAR_LABEL_PATTERN = /зв[её]зд|помеч|помет|избран|star/i;
 const DATE_TIME_DIALOG_PATTERN =
   /дат|срок|врем|календар|запланир|просроч|повтор|date|time|calendar|schedul|overdue|repeat|recurr/i;
@@ -5,7 +7,7 @@ const CLEAR_DATE_LABEL_PATTERN = /удал|очист|убрать|сброс|cl
 const QUICK_DATE_PRESET_PATTERN = /^(сегодня|завтра|today|tomorrow)$/i;
 const NON_DATE_BUTTON_JSNAMES = new Set(['vR0ALe', 'uMAeE', 'pzCKEc']);
 const EXTENSION_NODE_SELECTOR =
-  '[data-gtt-native-tags], [data-gtt-tag-picker], [data-gtt-list-picker], [data-gtt-due-picker], [data-gtt-nav-list], [data-gtt-nav-item], [data-gtt-tags-section], .gtt-root';
+  '[data-gtt-native-tags], [data-gtt-native-column-count], [data-gtt-native-lists-toolbar], [data-gtt-tag-picker], [data-gtt-list-picker], [data-gtt-due-picker], [data-gtt-nav-list], [data-gtt-nav-item], [data-gtt-tags-section], .gtt-root';
 
 export function isDateTimeDialogButtonLabel(ariaLabel: string, text: string): boolean {
   const trimmedAria = ariaLabel.trim();
@@ -292,8 +294,7 @@ export class DomBridge {
     if (!taskEl) {
       return {
         ok: false,
-        reason:
-          'Google Tasks API не поддерживает «Помеченные», а задача сейчас скрыта в нативном DOM. Откройте список задачи во вкладке «Все задачи», чтобы изменить статус звёздочки.',
+        reason: t('dom.error.star_hidden'),
       };
     }
 
@@ -301,7 +302,7 @@ export class DomBridge {
     if (!starBtn) {
       return {
         ok: false,
-        reason: 'Не удалось найти кнопку «Помеченные» в нативном интерфейсе для этой задачи.',
+        reason: t('dom.error.star_button_missing'),
       };
     }
 
@@ -338,8 +339,7 @@ export class DomBridge {
     if (!taskEl) {
       return {
         ok: false,
-        reason:
-          'Задача не отображена в нативном списке (возможно, её список скрыт в «Списки» или свёрнут). Дата сохранена через API; время можно указать во вкладке «Все задачи».',
+        reason: t('dom.error.native_task_hidden'),
       };
     }
 
@@ -350,7 +350,7 @@ export class DomBridge {
     if (!activeEl.isConnected) {
       return {
         ok: false,
-        reason: 'Не удалось открыть задачу в нативном интерфейсе.',
+        reason: t('dom.error.native_task_open'),
       };
     }
 
@@ -410,7 +410,7 @@ export class DomBridge {
 
     return {
       ok: true,
-      reason: 'Задача открыта в нативном интерфейсе — выберите дату и время.',
+      reason: t('dom.info.native_task_opened'),
     };
   }
 

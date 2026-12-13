@@ -1,10 +1,34 @@
+import { i18n, t } from '../i18n/i18n';
+import { SettingsStore } from '../settings/SettingsStore';
 import type { BackgroundRequest, BackgroundResponse } from '../shared/messages';
 import { AuthError, getAuthToken } from './auth';
 import { GoogleTasksApiClient } from './googleTasksApi';
 
 const apiClient = new GoogleTasksApiClient();
+const settingsStore = new SettingsStore();
+
+settingsStore.startSyncListener();
+settingsStore.subscribe((settings) => {
+  i18n.setLanguageSetting(settings.language, { includePageLocale: false });
+});
+
+let localeInitPromise: Promise<void> | null = null;
+function ensureLocaleReady(): Promise<void> {
+  if (!localeInitPromise) {
+    localeInitPromise = settingsStore
+      .load()
+      .then((settings) => {
+        i18n.setLanguageSetting(settings.language, { includePageLocale: false });
+      })
+      .catch(() => {
+        // Keep auto-detected fallback locale
+      });
+  }
+  return localeInitPromise;
+}
 
 async function handleRequest(message: BackgroundRequest): Promise<BackgroundResponse> {
+  await ensureLocaleReady();
   try {
     switch (message.type) {
       case 'AUTH_CHECK': {
@@ -50,7 +74,7 @@ async function handleRequest(message: BackgroundRequest): Promise<BackgroundResp
         return { ok: true, data: createdList };
       }
       default: {
-        return { ok: false, error: 'Неизвестный тип запроса', code: 'API_ERROR' };
+        return { ok: false, error: t('service.error.unknown_request'), code: 'API_ERROR' };
       }
     }
   } catch (error) {

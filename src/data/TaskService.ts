@@ -1,4 +1,5 @@
 import { TagParser } from '../domain/TagParser';
+import { t } from '../i18n/i18n';
 import type { DomActionResult, DomBridge } from '../integration/DomBridge';
 import type { GoogleTaskList, TaskItem, TaskStatus } from '../shared/types';
 import type { TaskRepository } from './TaskRepository';
@@ -42,7 +43,7 @@ export class TaskService {
       this.store.upsertTask(previous);
       return {
         ok: false,
-        message: error instanceof Error ? error.message : 'Не удалось обновить статус задачи.',
+        message: error instanceof Error ? error.message : t('service.error.toggle_complete'),
       };
     }
   }
@@ -65,20 +66,20 @@ export class TaskService {
       this.store.upsertTask(previous);
       return {
         ok: false,
-        message: error instanceof Error ? error.message : 'Не удалось обновить срок задачи.',
+        message: error instanceof Error ? error.message : t('service.error.set_due_date'),
       };
     }
   }
 
   async addTag(task: TaskItem, rawTag: string): Promise<TaskActionFeedback> {
     if (task.parent) {
-      return { ok: false, message: 'Теги поддерживаются только для родительских задач.' };
+      return { ok: false, message: t('service.error.tags_parent_only') };
     }
     const tag = rawTag.trim();
     if (!TagParser.isValidTag(tag)) {
       return {
         ok: false,
-        message: 'Тег может содержать только буквы, цифры, дефис (-) и подчёркивание (_).',
+        message: t('service.error.tag_invalid'),
       };
     }
     const latest = this.store.getTaskById(task.listId, task.id) ?? task;
@@ -86,11 +87,11 @@ export class TaskService {
     if (nextNotes === latest.notes) {
       return { ok: true };
     }
-    const result = await this.updateTaskNotes(latest, nextNotes, 'Не удалось добавить тег.');
+    const result = await this.updateTaskNotes(latest, nextNotes, t('service.error.add_tag'));
     if (result.ok && this.store.getHiddenTags().has(tag)) {
       return {
         ok: true,
-        message: `Тег «${tag}» добавлен (сейчас скрыт фильтром в боковой панели).`,
+        message: t('service.toast.tag_added_hidden', { tag }),
       };
     }
     return result;
@@ -98,7 +99,7 @@ export class TaskService {
 
   async removeTag(task: TaskItem, rawTag: string): Promise<TaskActionFeedback> {
     if (task.parent) {
-      return { ok: false, message: 'Теги поддерживаются только для родительских задач.' };
+      return { ok: false, message: t('service.error.tags_parent_only') };
     }
     const tag = rawTag.trim();
     if (!tag) {
@@ -109,7 +110,7 @@ export class TaskService {
     if (nextNotes === latest.notes) {
       return { ok: true };
     }
-    return this.updateTaskNotes(latest, nextNotes, 'Не удалось удалить тег.');
+    return this.updateTaskNotes(latest, nextNotes, t('service.error.remove_tag'));
   }
 
   async moveTaskToList(
@@ -117,7 +118,7 @@ export class TaskService {
     destinationList: GoogleTaskList,
   ): Promise<TaskActionFeedback> {
     if (task.parent) {
-      return { ok: false, message: 'Сменить список можно только у родительской задачи.' };
+      return { ok: false, message: t('service.error.move_parent_only') };
     }
 
     const latest = this.store.getTaskById(task.listId, task.id) ?? task;
@@ -143,7 +144,7 @@ export class TaskService {
       if (this.store.isListHiddenBySidebar(destinationList.id)) {
         return {
           ok: true,
-          message: `Задача перемещена в «${destinationList.title}» (список сейчас скрыт в боковой панели).`,
+          message: t('service.toast.moved_hidden_list', { title: destinationList.title }),
         };
       }
       return { ok: true };
@@ -153,27 +154,27 @@ export class TaskService {
       if (/repeat|recurr/i.test(rawMessage)) {
         return {
           ok: false,
-          message: 'Повторяющуюся задачу нельзя перенести в другой список.',
+          message: t('service.error.move_recurring'),
         };
       }
       return {
         ok: false,
-        message: rawMessage || 'Не удалось перенести задачу в другой список.',
+        message: rawMessage || t('service.error.move_task'),
       };
     }
   }
 
   async moveTaskToNewList(task: TaskItem, rawListTitle: string): Promise<TaskActionFeedback> {
     if (task.parent) {
-      return { ok: false, message: 'Сменить список можно только у родительской задачи.' };
+      return { ok: false, message: t('service.error.move_parent_only') };
     }
 
     const title = rawListTitle.trim();
     if (!title) {
-      return { ok: false, message: 'Введите название нового списка.' };
+      return { ok: false, message: t('service.error.list_title_empty') };
     }
     if (title.length > 1024) {
-      return { ok: false, message: 'Название списка не должно превышать 1024 символа.' };
+      return { ok: false, message: t('service.error.list_title_max', { max: 1024 }) };
     }
 
     const normalized = title.toLowerCase();
@@ -193,19 +194,22 @@ export class TaskService {
         return {
           ok: false,
           message: moveResult.message
-            ? `Список «${created.title}» создан, но не удалось перенести задачу: ${moveResult.message}`
-            : `Список «${created.title}» создан, но не удалось перенести задачу.`,
+            ? t('service.error.create_list_move_failed_detail', {
+                title: created.title,
+                detail: moveResult.message,
+              })
+            : t('service.error.create_list_move_failed', { title: created.title }),
         };
       }
 
       return {
         ok: true,
-        message: moveResult.message ?? `Создан список «${created.title}», задача перемещена.`,
+        message: moveResult.message ?? t('service.toast.list_created_moved', { title: created.title }),
       };
     } catch (error) {
       return {
         ok: false,
-        message: error instanceof Error ? error.message : 'Не удалось создать новый список.',
+        message: error instanceof Error ? error.message : t('service.error.create_list'),
       };
     }
   }
@@ -242,7 +246,7 @@ export class TaskService {
   async addSubtask(parentTask: TaskItem, rawTitle: string): Promise<TaskActionFeedback> {
     const title = rawTitle.trim();
     if (!title) {
-      return { ok: false, message: 'Введите название подзадачи.' };
+      return { ok: false, message: t('service.error.subtask_title_empty') };
     }
 
     try {
@@ -257,7 +261,7 @@ export class TaskService {
     } catch (error) {
       return {
         ok: false,
-        message: error instanceof Error ? error.message : 'Не удалось добавить подзадачу.',
+        message: error instanceof Error ? error.message : t('service.error.add_subtask'),
       };
     }
   }
@@ -273,7 +277,7 @@ export class TaskService {
       this.store.replaceAll(snapshotBefore.lists, snapshotBefore.tasks);
       return {
         ok: false,
-        message: error instanceof Error ? error.message : 'Не удалось удалить задачу.',
+        message: error instanceof Error ? error.message : t('service.error.delete_task'),
       };
     }
   }

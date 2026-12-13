@@ -1,3 +1,5 @@
+import { t } from '../i18n/i18n';
+
 export class AuthError extends Error {
   constructor(
     message: string,
@@ -14,10 +16,7 @@ function ensureOAuthConfigured(): void {
   const manifest = chrome.runtime.getManifest();
   const clientId = manifest.oauth2?.client_id ?? '';
   if (!clientId || clientId.includes(PLACEHOLDER_CLIENT_ID)) {
-    throw new AuthError(
-      'Не настроен OAuth2 client_id в manifest.json. Укажите ваш Google Cloud OAuth Client ID и пересоберите расширение.',
-      'CONFIG_ERROR',
-    );
+    throw new AuthError(t('auth.error.config_missing'), 'CONFIG_ERROR');
   }
 }
 
@@ -27,7 +26,7 @@ export async function getAuthToken(interactive: boolean): Promise<string> {
   try {
     const result = await chrome.identity.getAuthToken({ interactive });
     if (!result.token) {
-      throw new AuthError('Требуется авторизация Google Tasks API.', 'AUTH_REQUIRED');
+      throw new AuthError(t('auth.error.required'), 'AUTH_REQUIRED');
     }
     return result.token;
   } catch (error) {
@@ -35,10 +34,7 @@ export async function getAuthToken(interactive: boolean): Promise<string> {
       throw error;
     }
     const detail = error instanceof Error ? error.message : String(error);
-    throw new AuthError(
-      `Требуется авторизация Google Tasks API (${detail}).`,
-      'AUTH_REQUIRED',
-    );
+    throw new AuthError(t('auth.error.required_detail', { detail }), 'AUTH_REQUIRED');
   }
 }
 

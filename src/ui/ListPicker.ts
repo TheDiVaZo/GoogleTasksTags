@@ -1,3 +1,4 @@
+import { t } from '../i18n/i18n';
 import type { GoogleTaskList } from '../shared/types';
 import { Icons } from './icons';
 import {
@@ -77,7 +78,7 @@ export function openListPickerPopup(options: ListPickerOptions): ListPickerHandl
     : 'gtt-tag-picker gtt-list-picker gtt-theme-light';
   pickerEl.dataset.gttListPicker = 'true';
   pickerEl.setAttribute('role', 'dialog');
-  pickerEl.setAttribute('aria-label', 'Выбрать список задачи');
+  pickerEl.setAttribute('aria-label', t('list_picker.dialog_aria'));
 
   const stopBubble = (event: Event): void => {
     event.stopPropagation();
@@ -96,16 +97,16 @@ export function openListPickerPopup(options: ListPickerOptions): ListPickerHandl
   const input = document.createElement('input');
   input.type = 'text';
   input.className = 'gtt-tag-picker-input';
-  input.placeholder = 'Найти или создать список...';
-  input.setAttribute('aria-label', 'Название списка');
+  input.placeholder = t('list_picker.placeholder');
+  input.setAttribute('aria-label', t('list_picker.input_aria'));
   input.autocomplete = 'off';
   input.spellcheck = false;
 
   const closeBtn = document.createElement('button');
   closeBtn.type = 'button';
   closeBtn.className = 'gtt-tag-picker-close';
-  closeBtn.title = 'Отменить';
-  closeBtn.setAttribute('aria-label', 'Закрыть выбор списка');
+  closeBtn.title = t('list_picker.cancel');
+  closeBtn.setAttribute('aria-label', t('list_picker.close_aria'));
   closeBtn.appendChild(Icons.close(16));
 
   header.appendChild(input);
@@ -288,7 +289,7 @@ export function openListPickerPopup(options: ListPickerOptions): ListPickerHandl
     const isTooLong = trimmed.length > MAX_LIST_TITLE_LENGTH;
 
     if (isTooLong) {
-      hintEl.textContent = `Максимум ${MAX_LIST_TITLE_LENGTH} символа`;
+      hintEl.textContent = t('list_picker.hint.max_length', { max: MAX_LIST_TITLE_LENGTH });
       hintEl.className = 'gtt-tag-picker-hint gtt-tag-picker-hint-error';
       hintEl.hidden = false;
     } else {
@@ -307,7 +308,7 @@ export function openListPickerPopup(options: ListPickerOptions): ListPickerHandl
 
       const label = document.createElement('span');
       label.className = 'gtt-tag-picker-option-label';
-      label.textContent = `Создать список «${trimmed}»`;
+      label.textContent = t('list_picker.create', { title: trimmed });
       createBtn.appendChild(label);
 
       createBtn.addEventListener('pointerdown', (event) => {
@@ -361,7 +362,7 @@ export function openListPickerPopup(options: ListPickerOptions): ListPickerHandl
       const empty = document.createElement('div');
       empty.className = 'gtt-tag-picker-empty';
       empty.textContent =
-        trimmed.length > 0 ? 'Совпадений не найдено' : 'Списки задач не найдены';
+        trimmed.length > 0 ? t('list_picker.empty.no_matches') : t('list_picker.empty.no_lists');
       fragment.appendChild(empty);
     }
 

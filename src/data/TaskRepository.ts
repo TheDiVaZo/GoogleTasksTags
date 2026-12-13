@@ -1,4 +1,5 @@
 import { TagParser } from '../domain/TagParser';
+import { t } from '../i18n/i18n';
 import type { AllTasksPayload, BackgroundRequest, BackgroundResponse } from '../shared/messages';
 import type { GoogleTaskList, GoogleTaskRaw, TaskItem, TaskStatus } from '../shared/types';
 import { type DomBridge, matchesTaskInDomIdSet } from '../integration/DomBridge';
@@ -214,7 +215,7 @@ export class TaskRepository {
         if (chrome.runtime.lastError) {
           resolve({
             ok: false,
-            error: chrome.runtime.lastError.message ?? 'Ошибка связи с фоновым сервисом расширения.',
+            error: chrome.runtime.lastError.message ?? t('service.error.bg_connection'),
             code: 'API_ERROR',
           });
           return;
@@ -222,7 +223,7 @@ export class TaskRepository {
         if (!response) {
           resolve({
             ok: false,
-            error: 'Фоновый сервис расширения не вернул ответ.',
+            error: t('service.error.bg_no_response'),
             code: 'API_ERROR',
           });
           return;
