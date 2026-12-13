@@ -225,4 +225,60 @@ describe('TaskStore', () => {
     ]);
     expect(tree[0]?.subtasks.map((s) => s.id)).toEqual(['s-multi']);
   });
+
+  it('resolves native DOM tasks via base64 API ID, webViewLink, and list+title+notes fallback', () => {
+    const store = new TaskStore();
+    const domId1 = '9HyvYbg2ERT11BB5';
+    const base64ApiId1 = btoa(domId1).replace(/=+$/g, '');
+
+    store.replaceAll(
+      [
+        { id: 'list-uni', title: 'Универ' },
+        { id: 'list-other', title: 'Остальное' },
+      ],
+      [
+        makeTask({
+          id: base64ApiId1,
+          listId: 'list-uni',
+          listTitle: 'Универ',
+          title: 'Конспекты по сумманену',
+          notes: ':tags:универ',
+          tags: ['универ'],
+        }),
+        makeTask({
+          id: 'opaque-api-id-2',
+          listId: 'list-uni',
+          listTitle: 'Универ',
+          title: 'Спросить по поводу магистратуры',
+          notes: ':tags:универ,хобби',
+          tags: ['универ', 'хобби'],
+          webViewLink: 'https://tasks.google.com/task/DsrmsTP3CcbT7v8H',
+        }),
+        makeTask({
+          id: 'opaque-api-id-3',
+          listId: 'list-other',
+          listTitle: 'Остальное',
+          title: 'Купить подорожник',
+          notes: '',
+        }),
+      ],
+    );
+
+    // 1. Base64-decoded API task ID matches 16-char DOM data-task-id
+    expect(store.findNativeTask({ domTaskId: domId1 })?.id).toBe(base64ApiId1);
+    expect(store.getTaskTagsById(domId1)).toEqual(['универ']);
+
+    // 2. webViewLink suffix matches DOM data-task-id
+    expect(store.findNativeTask({ domTaskId: 'DsrmsTP3CcbT7v8H' })?.id).toBe('opaque-api-id-2');
+
+    // 3. Fallback by listTitle + title + rawNotes when IDs are opaque
+    expect(
+      store.findNativeTask({
+        domTaskId: 'completely-different-dom-id',
+        listTitle: 'Остальное',
+        title: 'Купить подорожник',
+        rawNotes: '',
+      })?.id,
+    ).toBe('opaque-api-id-3');
+  });
 });

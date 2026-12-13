@@ -9,6 +9,68 @@ import type {
 
 export type StoreListener = (snapshot: TaskSnapshot) => void;
 
+export interface NativeTaskLookup {
+  domTaskId: string;
+  domListId?: string;
+  listTitle?: string;
+  title?: string;
+  rawNotes?: string;
+}
+
+function normalizeBase64(value: string): string {
+  return value.replace(/-/g, '+').replace(/_/g, '/').replace(/=+$/g, '');
+}
+
+function tryDecodeBase64(value: string): string | null {
+  if (!value || value.length < 4) {
+    return null;
+  }
+  try {
+    const normalized = normalizeBase64(value);
+    if (!/^[A-Za-z0-9+/]+$/.test(normalized)) {
+      return null;
+    }
+    const padded = normalized + '='.repeat((4 - (normalized.length % 4)) % 4);
+    return atob(padded);
+  } catch {
+    return null;
+  }
+}
+
+function matchesDomId(apiId: string, domId: string): boolean {
+  if (!domId || !apiId) {
+    return false;
+  }
+  if (apiId === domId) {
+    return true;
+  }
+  const decodedApi = tryDecodeBase64(apiId);
+  if (decodedApi === domId) {
+    return true;
+  }
+  const decodedDom = tryDecodeBase64(domId);
+  if (decodedDom === apiId) {
+    return true;
+  }
+  return false;
+}
+
+function matchesDomTaskId(task: TaskItem, domTaskId: string): boolean {
+  if (!domTaskId) {
+    return false;
+  }
+  if (matchesDomId(task.id, domTaskId)) {
+    return true;
+  }
+  if (task.webViewLink) {
+    const cleanUrl = task.webViewLink.split('?')[0]?.split('#')[0] ?? '';
+    if (cleanUrl.endsWith(`/${domTaskId}`)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function areVisibilityEntriesEqual(
   a: SidebarListVisibilityEntry[] | null,
   b: SidebarListVisibilityEntry[] | null,
@@ -117,11 +179,75 @@ export class TaskStore {
   }
 
   /**
-   * Returns parsed tags for a parent task by taskId (used as fallback in native DOM views).
+   * Returns parsed tags for a parent task by DOM or API taskId (used as fallback in native DOM views).
    */
   getTaskTagsById(taskId: string): string[] | null {
-    const task = this.tasks.find((item) => item.id === taskId && !item.parent);
+    const task = this.tasks.find((item) => !item.parent && matchesDomTaskId(item, taskId));
     return task ? task.tags : null;
+  }
+
+  /**
+   * Resolves a native DOM task card to its TaskStore item across Google Tasks' ID encoding
+   * differences (DOM `data-task-id` uses raw 16-char IDs while Tasks REST API v1 uses base64 IDs).
+   */
+  findNativeTask(lookup: NativeTaskLookup): TaskItem | undefined {
+    const parentTasks = this.tasks.filter((item) => !item.parent);
+
+    // Pass 1 & 2: exact ID, base64/base64url decode equivalence, or webViewLink suffix
+    if (lookup.domTaskId) {
+      const byId = parentTasks.find((item) => matchesDomTaskId(item, lookup.domTaskId));
+      if (byId) {
+        return byId;
+      }
+    }
+
+    const normalizedTitle = (lookup.title ?? '').trim();
+    if (!normalizedTitle) {
+      return undefined;
+    }
+
+    const normalizedListTitle = (lookup.listTitle ?? '').trim();
+    const domListId = (lookup.domListId ?? '').trim();
+    const normalizedNotes = (lookup.rawNotes ?? '').trim();
+
+    const matchesList = (item: TaskItem): boolean => {
+      if (domListId && domListId !== '~default' && matchesDomId(item.listId, domListId)) {
+        return true;
+      }
+      if (normalizedListTitle && item.listTitle.trim() === normalizedListTitle) {
+        return true;
+      }
+      return false;
+    };
+
+    const titleMatches = parentTasks.filter((item) => item.title.trim() === normalizedTitle);
+    if (titleMatches.length === 0) {
+      return undefined;
+    }
+
+    const scopedMatches =
+      domListId || normalizedListTitle ? titleMatches.filter(matchesList) : titleMatches;
+    const pool = scopedMatches.length > 0 ? scopedMatches : titleMatches;
+
+    // Pass 3: match exact notes within list-scoped title matches
+    if (normalizedNotes) {
+      const exactNotesMatch = pool.find((item) => item.notes.trim() === normalizedNotes);
+      if (exactNotesMatch) {
+        return exactNotesMatch;
+      }
+    } else {
+      const emptyNotesMatch = pool.find((item) => item.notes.trim() === '');
+      if (emptyNotesMatch) {
+        return emptyNotesMatch;
+      }
+    }
+
+    // Pass 4: unambiguous title match in list (or globally)
+    if (pool.length === 1) {
+      return pool[0];
+    }
+
+    return pool[0];
   }
 
   getTaskTree(): TaskTreeNode[] {
@@ -212,6 +338,10 @@ export class TaskStore {
 
   getTaskById(listId: string, taskId: string): TaskItem | undefined {
     return this.tasks.find((item) => item.listId === listId && item.id === taskId);
+  }
+
+  findTaskById(taskId: string): TaskItem | undefined {
+    return this.tasks.find((item) => item.id === taskId);
   }
 
   replaceAll(lists: GoogleTaskList[], tasks: TaskItem[]): void {

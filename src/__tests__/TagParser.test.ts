@@ -45,4 +45,37 @@ describe('TagParser', () => {
     expect(TagParser.parse(undefined)).toEqual({ tags: [], displayNotes: '' });
     expect(TagParser.parse('')).toEqual({ tags: [], displayNotes: '' });
   });
+
+  it('validates tag syntax correctly', () => {
+    expect(TagParser.isValidTag('priority-one')).toBe(true);
+    expect(TagParser.isValidTag('работа_2')).toBe(true);
+    expect(TagParser.isValidTag('')).toBe(false);
+    expect(TagParser.isValidTag('two words')).toBe(false);
+    expect(TagParser.isValidTag('bad,tag')).toBe(false);
+  });
+
+  it('adds tags to empty notes, plain notes, and existing :tags: directives without duplicating', () => {
+    expect(TagParser.addTag('', 'urgent')).toBe(':tags:urgent');
+    expect(TagParser.addTag('Купить молоко', 'home')).toBe('Купить молоко\n:tags:home');
+    expect(TagParser.addTag('Описание\n:tags:work,urgent', 'home')).toBe(
+      'Описание\n:tags:work,urgent,home',
+    );
+    expect(TagParser.addTag('Описание\n:tags:work,urgent', 'work')).toBe(
+      'Описание\n:tags:work,urgent',
+    );
+    expect(TagParser.addTag('Описание', 'invalid tag')).toBe('Описание');
+  });
+
+  it('removes tags cleanly and drops empty :tags: lines while preserving notes', () => {
+    expect(TagParser.removeTag(':tags:work', 'work')).toBe('');
+    expect(TagParser.removeTag('Купить молоко\n\n:tags:work', 'work')).toBe('Купить молоко');
+    expect(TagParser.removeTag(':tags:work\n\nКупить молоко', 'work')).toBe('Купить молоко');
+    expect(TagParser.removeTag('Описание\n:tags:work,home,urgent', 'home')).toBe(
+      'Описание\n:tags:work,urgent',
+    );
+    expect(TagParser.removeTag('Описание :tags:work,home', 'work')).toBe('Описание :tags:home');
+    expect(TagParser.removeTag('Описание :tags:work', 'work')).toBe('Описание');
+    expect(TagParser.removeTag(':tags:a,b\nТекст\n:tags:a', 'a')).toBe(':tags:b\nТекст');
+    expect(TagParser.removeTag(':tags:work', 'missing')).toBe(':tags:work');
+  });
 });

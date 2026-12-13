@@ -1,3 +1,4 @@
+import { TagParser } from '../domain/TagParser';
 import type { DomActionResult, DomBridge } from '../integration/DomBridge';
 import type { TaskItem, TaskStatus } from '../shared/types';
 import type { TaskRepository } from './TaskRepository';
@@ -68,6 +69,48 @@ export class TaskService {
     }
   }
 
+  async addTag(task: TaskItem, rawTag: string): Promise<TaskActionFeedback> {
+    if (task.parent) {
+      return { ok: false, message: 'Теги поддерживаются только для родительских задач.' };
+    }
+    const tag = rawTag.trim();
+    if (!TagParser.isValidTag(tag)) {
+      return {
+        ok: false,
+        message: 'Тег может содержать только буквы, цифры, дефис (-) и подчёркивание (_).',
+      };
+    }
+    const latest = this.store.getTaskById(task.listId, task.id) ?? task;
+    const nextNotes = TagParser.addTag(latest.notes, tag);
+    if (nextNotes === latest.notes) {
+      return { ok: true };
+    }
+    const result = await this.updateTaskNotes(latest, nextNotes, 'Не удалось добавить тег.');
+    if (result.ok && this.store.getHiddenTags().has(tag)) {
+      return {
+        ok: true,
+        message: `Тег «${tag}» добавлен (сейчас скрыт фильтром в боковой панели).`,
+      };
+    }
+    return result;
+  }
+
+  async removeTag(task: TaskItem, rawTag: string): Promise<TaskActionFeedback> {
+    if (task.parent) {
+      return { ok: false, message: 'Теги поддерживаются только для родительских задач.' };
+    }
+    const tag = rawTag.trim();
+    if (!tag) {
+      return { ok: true };
+    }
+    const latest = this.store.getTaskById(task.listId, task.id) ?? task;
+    const nextNotes = TagParser.removeTag(latest.notes, tag);
+    if (nextNotes === latest.notes) {
+      return { ok: true };
+    }
+    return this.updateTaskNotes(latest, nextNotes, 'Не удалось удалить тег.');
+  }
+
   openNativeDateTime(task: TaskItem): TaskActionFeedback {
     this.onBeforeNativeDomInteraction?.();
     const result: DomActionResult = this.domBridge.openNativeDateTimePicker(task.id, task.title);
@@ -123,6 +166,35 @@ export class TaskService {
       return {
         ok: false,
         message: error instanceof Error ? error.message : 'Не удалось удалить задачу.',
+      };
+    }
+  }
+
+  private async updateTaskNotes(
+    task: TaskItem,
+    nextNotes: string,
+    fallbackError: string,
+  ): Promise<TaskActionFeedback> {
+    const previous: TaskItem = { ...task, tags: [...task.tags] };
+    const parsed = TagParser.parse(nextNotes);
+
+    this.store.patchTaskLocal(task.listId, task.id, {
+      notes: nextNotes,
+      displayNotes: parsed.displayNotes,
+      tags: parsed.tags,
+    });
+
+    try {
+      const updated = await this.repository.patchTask(task.listId, task.listTitle, task.id, {
+        notes: nextNotes,
+      });
+      this.store.upsertTask(updated);
+      return { ok: true };
+    } catch (error) {
+      this.store.upsertTask(previous);
+      return {
+        ok: false,
+        message: error instanceof Error ? error.message : fallbackError,
       };
     }
   }
