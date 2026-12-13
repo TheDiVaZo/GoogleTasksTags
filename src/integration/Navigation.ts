@@ -1,4 +1,5 @@
 import type { ExtensionTab, SidebarListVisibilityEntry, TagFilterItem } from '../shared/types';
+import { simulateUserClick } from './DomBridge';
 import type { ThemeAdapter } from './ThemeAdapter';
 import { Icons } from '../ui/icons';
 
@@ -143,6 +144,23 @@ export class Navigation {
     if (notify) {
       this.onTabChange(tab);
     }
+  }
+
+  /**
+   * Switches Google Tasks' native sidebar to "Все задачи" ("All tasks") if it is not already active.
+   * Returns true when a tab switch click was dispatched.
+   */
+  activateNativeAllTasksTab(): boolean {
+    const allTasks = this.findSidebarItemByLabels(ALL_TASKS_LABELS);
+    if (!allTasks) {
+      return false;
+    }
+    const target = allTasks.anchorButton;
+    if (target.getAttribute('aria-current') === 'true') {
+      return false;
+    }
+    simulateUserClick(target);
+    return true;
   }
 
   /**
@@ -421,7 +439,78 @@ export class Navigation {
 
     this.tagsSectionEl = section;
     this.tagsListEl = listEl;
+    this.syncTagsSectionMetrics(listsAnchor, section, listEl);
     this.renderTagFilterItems();
+  }
+
+  private syncTagsSectionMetrics(
+    listsAnchor: HTMLElement,
+    section: HTMLElement,
+    listEl: HTMLElement,
+  ): void {
+    const nativeListbox = listsAnchor.querySelector<HTMLElement>(
+      '[role="listbox"][data-list-type="MULTI_SELECT"], [role="listbox"]',
+    );
+    if (nativeListbox) {
+      const lbStyle = window.getComputedStyle(nativeListbox);
+      if (lbStyle.paddingLeft) {
+        listEl.style.paddingLeft = lbStyle.paddingLeft;
+      }
+      if (lbStyle.paddingRight) {
+        listEl.style.paddingRight = lbStyle.paddingRight;
+      }
+    }
+
+    const nativeOption = listsAnchor.querySelector<HTMLElement>('[role="option"][data-task-list-id]');
+    if (!nativeOption || !this.isElementVisible(nativeOption)) {
+      return;
+    }
+
+    const optRect = nativeOption.getBoundingClientRect();
+    const optStyle = window.getComputedStyle(nativeOption);
+    if (optRect.height >= 24) {
+      section.style.setProperty('--gtt-tag-row-height', `${Math.round(optRect.height)}px`);
+    }
+    if (optStyle.borderRadius && optStyle.borderRadius !== '0px') {
+      section.style.setProperty('--gtt-tag-row-radius', optStyle.borderRadius);
+    }
+
+    const nativeCheckbox =
+      nativeOption.querySelector<HTMLElement>('.mdc-checkbox__background, input[type="checkbox"]') ??
+      nativeOption.querySelector<HTMLElement>('[role="checkbox"], svg');
+    const nativeLabel = nativeOption.querySelector<HTMLElement>('[jsname="K4r5Ff"]');
+
+    if (nativeCheckbox && nativeLabel) {
+      const cbRect = nativeCheckbox.getBoundingClientRect();
+      const lblRect = nativeLabel.getBoundingClientRect();
+      if (cbRect.width > 0 && optRect.width > 0) {
+        const leadingOffset = Math.max(0, Math.round(cbRect.left - optRect.left));
+        section.style.setProperty('--gtt-tag-row-pl', `${leadingOffset}px`);
+        const gap = Math.round(lblRect.left - cbRect.right);
+        if (gap >= 4 && gap <= 32) {
+          section.style.setProperty('--gtt-tag-row-gap', `${gap}px`);
+        }
+      }
+    } else if (optStyle.paddingLeft) {
+      section.style.setProperty('--gtt-tag-row-pl', optStyle.paddingLeft);
+    }
+
+    if (optStyle.paddingRight) {
+      section.style.setProperty('--gtt-tag-row-pr', optStyle.paddingRight);
+    }
+
+    if (nativeLabel) {
+      const lblStyle = window.getComputedStyle(nativeLabel);
+      if (lblStyle.fontFamily) {
+        section.style.setProperty('--gtt-tag-font-family', lblStyle.fontFamily);
+      }
+      if (lblStyle.fontSize) {
+        section.style.setProperty('--gtt-tag-font-size', lblStyle.fontSize);
+      }
+      if (lblStyle.lineHeight) {
+        section.style.setProperty('--gtt-tag-line-height', lblStyle.lineHeight);
+      }
+    }
   }
 
   private findListsSectionAnchor(sidebar: HTMLElement): HTMLElement | null {
@@ -474,21 +563,23 @@ export class Navigation {
       li.tabIndex = 0;
       li.dataset.gttTag = item.tag;
 
+      // Material check_box / check_box_outline_blank SVG with cutout transparent checkmark
       const checkbox = document.createElement('span');
       checkbox.className = 'gtt-tag-checkbox';
       checkbox.setAttribute('aria-hidden', 'true');
       const checkSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-      checkSvg.setAttribute('viewBox', '0 0 24 24');
-      checkSvg.setAttribute('width', '14');
-      checkSvg.setAttribute('height', '14');
+      checkSvg.setAttribute('viewBox', '3 3 18 18');
+      checkSvg.setAttribute('width', '18');
+      checkSvg.setAttribute('height', '18');
+      checkSvg.setAttribute('fill', 'currentColor');
       checkSvg.setAttribute('aria-hidden', 'true');
       const checkPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-      checkPath.setAttribute('fill', 'none');
-      checkPath.setAttribute('stroke', 'currentColor');
-      checkPath.setAttribute('stroke-width', '3');
-      checkPath.setAttribute('stroke-linecap', 'round');
-      checkPath.setAttribute('stroke-linejoin', 'round');
-      checkPath.setAttribute('d', 'M4 12.5 9.5 18 20 6.5');
+      checkPath.setAttribute(
+        'd',
+        item.visible
+          ? 'M19 3H5c-1.11 0-2 .9-2 2v14c0 1.1.89 2 2 2h14c1.11 0 2-.9 2-2V5c0-1.1-.89-2-2-2zm-9 14l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z'
+          : 'M19 5v14H5V5h14m0-2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2z',
+      );
       checkSvg.appendChild(checkPath);
       checkbox.appendChild(checkSvg);
 
