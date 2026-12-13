@@ -93,4 +93,23 @@ describe('TaskGroupingService', () => {
 
     expect(service.groupByTags(nodes)).toEqual([]);
   });
+
+  it('supports descending alphabetical and task-count descending sorting', () => {
+    const nodes: TaskTreeNode[] = [
+      makeNode('1', 'T1', ['beta', 'alpha']),
+      makeNode('2', 'T2', ['gamma', 'beta']),
+      makeNode('3', 'T3', ['beta']),
+    ];
+
+    expect(service.groupByTags(nodes, 'desc').map((g) => g.tag)).toEqual([
+      'gamma',
+      'beta',
+      'alpha',
+    ]);
+    expect(service.groupByTags(nodes, 'count_desc').map((g) => g.tag)).toEqual([
+      'beta',
+      'alpha',
+      'gamma',
+    ]);
+  });
 });

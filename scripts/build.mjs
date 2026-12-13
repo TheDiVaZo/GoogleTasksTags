@@ -43,6 +43,8 @@ function copyStaticAssets() {
 
   writeFileSync(resolve(distDir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
   copyFileSync(resolve(rootDir, 'src/ui/styles.css'), resolve(distDir, 'styles.css'));
+  copyFileSync(resolve(rootDir, 'src/popup/popup.html'), resolve(distDir, 'popup.html'));
+  copyFileSync(resolve(rootDir, 'src/popup/popup.css'), resolve(distDir, 'popup.css'));
 
   for (const size of [16, 48, 128]) {
     copyFileSync(
@@ -57,6 +59,9 @@ const commonOptions = {
   sourcemap: !isProd,
   minify: isProd,
   target: 'chrome120',
+  loader: {
+    '.properties': 'text',
+  },
   logLevel: 'info',
 };
 
@@ -71,6 +76,12 @@ const configs = [
     ...commonOptions,
     entryPoints: [resolve(rootDir, 'src/content/main.ts')],
     outfile: resolve(distDir, 'content.js'),
+    format: 'iife',
+  },
+  {
+    ...commonOptions,
+    entryPoints: [resolve(rootDir, 'src/popup/popup.ts')],
+    outfile: resolve(distDir, 'popup.js'),
     format: 'iife',
   },
 ];

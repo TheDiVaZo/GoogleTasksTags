@@ -4,7 +4,8 @@
   "version": "1.0.1",
   "description": "Классификация задач Google Tasks по тегам, поиск по задачам и подзадачам, группировка по тегам.",
   "permissions": [
-    "identity"
+    "identity",
+    "storage"
   ],
   "host_permissions": [
     "https://tasks.googleapis.com/*"
@@ -14,6 +15,15 @@
     "scopes": [
       "https://www.googleapis.com/auth/tasks"
     ]
+  },
+  "action": {
+    "default_title": "Настройки TaskTags",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
   },
   "icons": {
     "16": "icons/icon-16.png",

@@ -1,15 +1,24 @@
+import type { TagsSortOrder } from '../settings/settingsSchema';
 import type { TagColumnGroup, TaskTreeNode } from '../shared/types';
+
+function compareTagNames(a: string, b: string): number {
+  const byBase = a.localeCompare(b, undefined, { sensitivity: 'base' });
+  return byBase !== 0 ? byBase : a.localeCompare(b);
+}
 
 export class TaskGroupingService {
   /**
    * Groups parent tasks by their unique tags.
-   * - One unique tag = one column (sorted lexicographically).
+   * - One unique tag = one column, sorted according to `sortOrder`.
    * - Tasks with multiple tags appear in each matching column.
    * - A task never appears more than once in the same column.
    * - Tasks without tags are omitted.
    * - Subtask tags are ignored (only parent task.tags are considered).
    */
-  groupByTags(nodes: readonly TaskTreeNode[]): TagColumnGroup[] {
+  groupByTags(
+    nodes: readonly TaskTreeNode[],
+    sortOrder: TagsSortOrder = 'asc',
+  ): TagColumnGroup[] {
     const columns = new Map<string, { nodes: TaskTreeNode[]; seenTaskKeys: Set<string> }>();
 
     for (const node of nodes) {
@@ -34,9 +43,15 @@ export class TaskGroupingService {
     }
 
     return Array.from(columns.entries())
-      .sort(([a], [b]) => {
-        const byBase = a.localeCompare(b, undefined, { sensitivity: 'base' });
-        return byBase !== 0 ? byBase : a.localeCompare(b);
+      .sort(([tagA, bucketA], [tagB, bucketB]) => {
+        if (sortOrder === 'desc') {
+          return compareTagNames(tagB, tagA);
+        }
+        if (sortOrder === 'count_desc') {
+          const countDiff = bucketB.nodes.length - bucketA.nodes.length;
+          return countDiff !== 0 ? countDiff : compareTagNames(tagA, tagB);
+        }
+        return compareTagNames(tagA, tagB);
       })
       .map(([tag, bucket]) => ({
         tag,
