@@ -61,4 +61,168 @@ describe('TaskStore', () => {
     expect(tree[0]?.task.id).toBe('p1');
     expect(tree[0]?.subtasks.map((s) => s.id)).toEqual(['s1', 's2']);
   });
+
+  it('filters tasks by sidebar list visibility including ~default title mapping and toggles live', () => {
+    const store = new TaskStore();
+    const listener = vi.fn();
+    store.subscribe(listener);
+
+    store.replaceAll(
+      [
+        { id: 'MTIzNDU2Nzg5MDEyMzQ1Njc4OTA6MDow', title: 'Остальное' },
+        { id: 'GA9FzB9UahYRgZdx', title: 'Универ' },
+        { id: 'Tjv4JINZWeUAYZOh', title: 'Привести себя в порядок' },
+      ],
+      [
+        makeTask({
+          id: 't-default',
+          listId: 'MTIzNDU2Nzg5MDEyMzQ1Njc4OTA6MDow',
+          listTitle: 'Остальное',
+          title: 'Default task',
+          tags: ['home'],
+        }),
+        makeTask({
+          id: 't-uni',
+          listId: 'GA9FzB9UahYRgZdx',
+          listTitle: 'Универ',
+          title: 'University task',
+          tags: ['study'],
+        }),
+        makeTask({
+          id: 't-hidden',
+          listId: 'Tjv4JINZWeUAYZOh',
+          listTitle: 'Привести себя в порядок',
+          title: 'Hidden list task',
+          tags: ['health'],
+        }),
+      ],
+    );
+
+    // Hide "Привести себя в порядок" and default list ("~default" -> "Остальное")
+    store.setSidebarListVisibility([
+      { domListId: '~default', title: 'Остальное', visible: false },
+      { domListId: 'GA9FzB9UahYRgZdx', title: 'Универ', visible: true },
+      { domListId: 'Tjv4JINZWeUAYZOh', title: 'Привести себя в порядок', visible: false },
+    ]);
+
+    expect(store.getTaskTree().map((n) => n.task.id)).toEqual(['t-uni']);
+    expect(listener).toHaveBeenCalledTimes(2);
+
+    // Re-applying identical visibility must not trigger redundant re-renders
+    store.setSidebarListVisibility([
+      { domListId: '~default', title: 'Остальное', visible: false },
+      { domListId: 'GA9FzB9UahYRgZdx', title: 'Универ', visible: true },
+      { domListId: 'Tjv4JINZWeUAYZOh', title: 'Привести себя в порядок', visible: false },
+    ]);
+    expect(listener).toHaveBeenCalledTimes(2);
+
+    // Re-enable "~default" list -> its tasks immediately reappear
+    store.setSidebarListVisibility([
+      { domListId: '~default', title: 'Остальное', visible: true },
+      { domListId: 'GA9FzB9UahYRgZdx', title: 'Универ', visible: true },
+      { domListId: 'Tjv4JINZWeUAYZOh', title: 'Привести себя в порядок', visible: false },
+    ]);
+    expect(store.getTaskTree().map((n) => n.task.id)).toEqual(['t-default', 't-uni']);
+    expect(listener).toHaveBeenCalledTimes(3);
+
+    // Unchecking all lists hides all tasks
+    store.setSidebarListVisibility([
+      { domListId: '~default', title: 'Остальное', visible: false },
+      { domListId: 'GA9FzB9UahYRgZdx', title: 'Универ', visible: false },
+      { domListId: 'Tjv4JINZWeUAYZOh', title: 'Привести себя в порядок', visible: false },
+    ]);
+    expect(store.getTaskTree()).toEqual([]);
+  });
+
+  it('hides multi-tag tasks and their subtasks when any of their tags is disabled, combined with list visibility', () => {
+    const store = new TaskStore();
+    store.replaceAll(
+      [
+        { id: 'list-1', title: 'Work' },
+        { id: 'list-2', title: 'Personal' },
+      ],
+      [
+        makeTask({
+          id: 't-multi',
+          listId: 'list-1',
+          listTitle: 'Work',
+          title: 'Multi-tag task',
+          tags: ['alpha', 'beta'],
+        }),
+        makeTask({
+          id: 's-multi',
+          listId: 'list-1',
+          listTitle: 'Work',
+          parent: 't-multi',
+          title: 'Subtask of multi',
+        }),
+        makeTask({
+          id: 't-alpha-only',
+          listId: 'list-1',
+          listTitle: 'Work',
+          title: 'Alpha only',
+          tags: ['alpha'],
+        }),
+        makeTask({
+          id: 't-untagged',
+          listId: 'list-1',
+          listTitle: 'Work',
+          title: 'Untagged task',
+          tags: [],
+        }),
+        makeTask({
+          id: 't-personal-alpha',
+          listId: 'list-2',
+          listTitle: 'Personal',
+          title: 'Personal alpha',
+          tags: ['alpha'],
+        }),
+        makeTask({
+          id: 't-completed-gamma',
+          listId: 'list-1',
+          listTitle: 'Work',
+          title: 'Done gamma',
+          tags: ['gamma'],
+          status: 'completed',
+        }),
+      ],
+    );
+
+    // Check active tag counts (completed-only tag 'gamma' appears with 0)
+    const counts = store.getAllTagCounts();
+    expect(counts.get('alpha')).toBe(3);
+    expect(counts.get('beta')).toBe(1);
+    expect(counts.get('gamma')).toBe(0);
+
+    // Disable 'beta' -> t-multi (which has alpha + beta) and its subtask must be hidden
+    expect(store.toggleTagVisibility('beta')).toBe(false);
+    expect(store.getTaskTree().map((n) => n.task.id)).toEqual([
+      't-alpha-only',
+      't-untagged',
+      't-personal-alpha',
+      't-completed-gamma',
+    ]);
+
+    // Also hide list-2 -> t-personal-alpha is hidden by list even though 'alpha' is enabled
+    store.setSidebarListVisibility([
+      { domListId: 'list-1', title: 'Work', visible: true },
+      { domListId: 'list-2', title: 'Personal', visible: false },
+    ]);
+    expect(store.getTaskTree().map((n) => n.task.id)).toEqual([
+      't-alpha-only',
+      't-untagged',
+      't-completed-gamma',
+    ]);
+
+    // Re-enable 'beta' -> t-multi reappears with its subtask, while list-2 remains hidden
+    expect(store.toggleTagVisibility('beta')).toBe(true);
+    const tree = store.getTaskTree();
+    expect(tree.map((n) => n.task.id)).toEqual([
+      't-multi',
+      't-alpha-only',
+      't-untagged',
+      't-completed-gamma',
+    ]);
+    expect(tree[0]?.subtasks.map((s) => s.id)).toEqual(['s-multi']);
+  });
 });

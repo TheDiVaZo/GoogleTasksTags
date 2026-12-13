@@ -90,3 +90,15 @@ export interface TaskSnapshot {
   tasks: TaskItem[];
   lastSyncedAt: number;
 }
+
+export interface SidebarListVisibilityEntry {
+  domListId: string;
+  title: string;
+  visible: boolean;
+}
+
+export interface TagFilterItem {
+  tag: string;
+  activeCount: number;
+  visible: boolean;
+}

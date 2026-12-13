@@ -1,7 +1,39 @@
 import { buildTaskTree } from '../domain/TaskTreeBuilder';
-import type { GoogleTaskList, TaskItem, TaskSnapshot, TaskTreeNode } from '../shared/types';
+import type {
+  GoogleTaskList,
+  SidebarListVisibilityEntry,
+  TaskItem,
+  TaskSnapshot,
+  TaskTreeNode,
+} from '../shared/types';
 
 export type StoreListener = (snapshot: TaskSnapshot) => void;
+
+function areVisibilityEntriesEqual(
+  a: SidebarListVisibilityEntry[] | null,
+  b: SidebarListVisibilityEntry[] | null,
+): boolean {
+  if (a === b) {
+    return true;
+  }
+  if (!a || !b || a.length !== b.length) {
+    return false;
+  }
+  for (let i = 0; i < a.length; i += 1) {
+    const left = a[i];
+    const right = b[i];
+    if (
+      !left ||
+      !right ||
+      left.domListId !== right.domListId ||
+      left.title !== right.title ||
+      left.visible !== right.visible
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
 
 /**
  * In-memory reactive state store for Google Tasks.
@@ -11,6 +43,8 @@ export type StoreListener = (snapshot: TaskSnapshot) => void;
 export class TaskStore {
   private lists: GoogleTaskList[] = [];
   private tasks: TaskItem[] = [];
+  private sidebarListVisibility: SidebarListVisibilityEntry[] | null = null;
+  private hiddenTags = new Set<string>();
   private lastSyncedAt = 0;
   private readonly listeners = new Set<StoreListener>();
 
@@ -29,8 +63,151 @@ export class TaskStore {
     };
   }
 
+  setSidebarListVisibility(entries: SidebarListVisibilityEntry[] | null): void {
+    const normalized = entries && entries.length > 0 ? entries : null;
+    if (areVisibilityEntriesEqual(this.sidebarListVisibility, normalized)) {
+      return;
+    }
+    this.sidebarListVisibility = normalized;
+    this.emit();
+  }
+
+  getHiddenTags(): ReadonlySet<string> {
+    return this.hiddenTags;
+  }
+
+  setHiddenTags(tags: ReadonlySet<string>): void {
+    if (
+      tags.size === this.hiddenTags.size &&
+      Array.from(tags).every((tag) => this.hiddenTags.has(tag))
+    ) {
+      return;
+    }
+    this.hiddenTags = new Set(tags);
+    this.emit();
+  }
+
+  toggleTagVisibility(tag: string): boolean {
+    if (this.hiddenTags.has(tag)) {
+      this.hiddenTags.delete(tag);
+      this.emit();
+      return true;
+    }
+    this.hiddenTags.add(tag);
+    this.emit();
+    return false;
+  }
+
+  /**
+   * Counts active (non-completed) parent tasks per tag across all lists in store.
+   * Tags that exist only on completed parent tasks are still included with count 0.
+   */
+  getAllTagCounts(): Map<string, number> {
+    const counts = new Map<string, number>();
+    for (const task of this.tasks) {
+      if (task.parent || task.tags.length === 0) {
+        continue;
+      }
+      const increment = task.status === 'completed' ? 0 : 1;
+      for (const tag of task.tags) {
+        counts.set(tag, (counts.get(tag) ?? 0) + increment);
+      }
+    }
+    return counts;
+  }
+
+  /**
+   * Returns parsed tags for a parent task by taskId (used as fallback in native DOM views).
+   */
+  getTaskTagsById(taskId: string): string[] | null {
+    const task = this.tasks.find((item) => item.id === taskId && !item.parent);
+    return task ? task.tags : null;
+  }
+
   getTaskTree(): TaskTreeNode[] {
-    return buildTaskTree(this.tasks);
+    const hiddenListIds = this.getHiddenListIds();
+    const hasHiddenLists = hiddenListIds.size > 0;
+    const hasHiddenTags = this.hiddenTags.size > 0;
+
+    if (!hasHiddenLists && !hasHiddenTags) {
+      return buildTaskTree(this.tasks);
+    }
+
+    const filtered = this.tasks.filter((task) => {
+      if (hasHiddenLists && hiddenListIds.has(task.listId)) {
+        return false;
+      }
+      if (hasHiddenTags && !task.parent && task.tags.some((tag) => this.hiddenTags.has(tag))) {
+        return false;
+      }
+      return true;
+    });
+
+    return buildTaskTree(filtered);
+  }
+
+  private getHiddenListIds(): Set<string> {
+    const hidden = new Set<string>();
+    const entries = this.sidebarListVisibility;
+    if (!entries || entries.length === 0 || this.lists.length === 0) {
+      return hidden;
+    }
+
+    const matchedEntryIndices = new Set<number>();
+    const resolvedVisibility = new Map<string, boolean>();
+
+    // Pass 1: exact DOM list ID === API list ID
+    for (const list of this.lists) {
+      const idx = entries.findIndex(
+        (entry, i) => !matchedEntryIndices.has(i) && entry.domListId === list.id,
+      );
+      if (idx >= 0) {
+        matchedEntryIndices.add(idx);
+        const matched = entries[idx];
+        if (matched) {
+          resolvedVisibility.set(list.id, matched.visible);
+        }
+      }
+    }
+
+    // Pass 2: exact trimmed title match (covers `~default` and any DOM/API ID encoding mismatch)
+    for (const list of this.lists) {
+      if (resolvedVisibility.has(list.id)) {
+        continue;
+      }
+      const normalizedTitle = list.title.trim();
+      const idx = entries.findIndex(
+        (entry, i) => !matchedEntryIndices.has(i) && entry.title.trim() === normalizedTitle,
+      );
+      if (idx >= 0) {
+        matchedEntryIndices.add(idx);
+        const matched = entries[idx];
+        if (matched) {
+          resolvedVisibility.set(list.id, matched.visible);
+        }
+      }
+    }
+
+    // Pass 3: fallback for `~default` DOM entry → first unmatched list (API returns @default first)
+    const defaultEntryIdx = entries.findIndex(
+      (entry, i) => !matchedEntryIndices.has(i) && entry.domListId === '~default',
+    );
+    if (defaultEntryIdx >= 0) {
+      const firstUnmatchedList = this.lists.find((list) => !resolvedVisibility.has(list.id));
+      const defaultEntry = entries[defaultEntryIdx];
+      if (firstUnmatchedList && defaultEntry) {
+        matchedEntryIndices.add(defaultEntryIdx);
+        resolvedVisibility.set(firstUnmatchedList.id, defaultEntry.visible);
+      }
+    }
+
+    for (const [listId, visible] of resolvedVisibility) {
+      if (!visible) {
+        hidden.add(listId);
+      }
+    }
+
+    return hidden;
   }
 
   getTaskById(listId: string, taskId: string): TaskItem | undefined {
