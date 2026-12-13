@@ -105,4 +105,8 @@ export const Icons = {
   chevronRight(size = 18): SVGSVGElement {
     return createSvg('M8.59 16.59 13.17 12 8.59 7.41 10 6l6 6-6 6-1.41-1.41z', size);
   },
+
+  plus(size = 14): SVGSVGElement {
+    return createSvg('M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z', size);
+  },
 };

@@ -15,6 +15,7 @@ export interface TaskColumnProps {
   capabilities: TaskActionCapabilities;
   highlightQuery?: string;
   showListBadge?: boolean;
+  availableTags: string[];
   emptyMessage: string;
   variant: 'single' | 'board';
   completedExpandedState: Map<string, boolean>;
@@ -39,6 +40,7 @@ export class TaskColumn {
       capabilities,
       highlightQuery = '',
       showListBadge = true,
+      availableTags,
       emptyMessage,
       variant,
       completedExpandedState,
@@ -92,11 +94,13 @@ export class TaskColumn {
         activeList.className = 'gtt-task-list';
         for (const item of activeItems) {
           const card = new TaskCard({
+            columnKey,
             node: item.node,
             capabilities,
             highlightQuery,
             forceExpandSubtasks: Boolean(item.forceExpandSubtasks),
             showListBadge,
+            availableTags,
             taskService,
             onNotify,
           });
@@ -140,11 +144,13 @@ export class TaskColumn {
 
         for (const item of completedItems) {
           const card = new TaskCard({
+            columnKey,
             node: item.node,
             capabilities,
             highlightQuery,
             forceExpandSubtasks: Boolean(item.forceExpandSubtasks),
             showListBadge,
+            availableTags,
             taskService,
             onNotify,
           });

@@ -69,6 +69,7 @@ export class TagsView {
   update(): void {
     const tree = this.props.store.getTaskTree();
     const groups = this.groupingService.groupByTags(tree);
+    const availableTags = Array.from(this.props.store.getAllTagCounts().keys());
 
     this.toolbarStatus.textContent =
       groups.length > 0 ? `Теги: ${groups.length}` : 'Задачи по тегам';
@@ -86,6 +87,7 @@ export class TagsView {
         items: group.nodes.map((node) => ({ node })),
         capabilities: V1_TASK_CAPABILITIES,
         showListBadge: true,
+        availableTags,
         emptyMessage: 'Нет задач с этим тегом.',
         variant: 'board',
         completedExpandedState: this.completedExpandedState,

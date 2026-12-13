@@ -3,21 +3,24 @@ import type { TaskActionCapabilities, TaskItem, TaskTreeNode } from '../shared/t
 import { addDaysYmd, extractYmdFromDue, formatDueDate } from './dateUtils';
 import { renderHighlightedText } from './highlight';
 import { Icons } from './icons';
+import { openTagPickerPopup } from './TagPicker';
 
 export interface TaskCardProps {
+  columnKey: string;
   node: TaskTreeNode;
   capabilities: TaskActionCapabilities;
   highlightQuery: string;
   forceExpandSubtasks: boolean;
   showListBadge: boolean;
+  availableTags: string[];
   taskService: TaskService;
   onNotify: (message: string, tone?: 'info' | 'error') => void;
 }
 
 /**
  * Reusable task card component shared by SearchView ("Фильтр задач") and TagsView ("Задачи по тегам").
- * Renders parent task, tag chips, due date chip, action toolbar, inline due-date popover,
- * inline subtask creation form, and nested subtasks.
+ * Renders parent task, interactive tag chips, due date chip, action toolbar, inline due-date popover,
+ * floating tag picker popup, inline subtask creation form, and nested subtasks.
  */
 export class TaskCard {
   private activePopover: HTMLElement | null = null;
@@ -38,9 +41,16 @@ export class TaskCard {
     const subtaskFormSlot = document.createElement('div');
     subtaskFormSlot.className = 'gtt-subtask-form-slot';
 
-    const parentRow = this.renderTaskRow(node.task, false, () => {
-      this.toggleAddSubtaskForm(subtaskFormSlot, node.task);
-    });
+    const parentRow = this.renderTaskRow(
+      node.task,
+      false,
+      () => {
+        this.toggleAddSubtaskForm(subtaskFormSlot, node.task);
+      },
+      (triggerBtn, metaRow) => {
+        this.toggleTagPicker(card, metaRow, triggerBtn, node.task);
+      },
+    );
     card.appendChild(parentRow);
     card.appendChild(subtaskFormSlot);
 
@@ -64,6 +74,7 @@ export class TaskCard {
     task: TaskItem,
     isSubtask: boolean,
     onRequestAddSubtask?: () => void,
+    onRequestAddTag?: (triggerBtn: HTMLElement, anchorEl: HTMLElement) => void,
   ): HTMLElement {
     const { capabilities, highlightQuery, showListBadge, taskService, onNotify } = this.props;
     const isCompleted = task.status === 'completed';
@@ -140,13 +151,48 @@ export class TaskCard {
       metaRow.appendChild(dueBtn);
     }
 
-    // Tag chips (parent tasks only)
-    if (!isSubtask && task.tags.length > 0) {
+    // Tag chips + hover "+" add-tag button (parent tasks only)
+    let addTagBtn: HTMLButtonElement | null = null;
+    if (!isSubtask) {
       for (const tag of task.tags) {
         const chip = document.createElement('span');
         chip.className = 'gtt-tag-chip';
-        chip.appendChild(renderHighlightedText(tag, highlightQuery));
+
+        const chipLabel = document.createElement('span');
+        chipLabel.className = 'gtt-tag-chip-label';
+        chipLabel.appendChild(renderHighlightedText(tag, highlightQuery));
+        chip.appendChild(chipLabel);
+
+        const removeBtn = document.createElement('button');
+        removeBtn.type = 'button';
+        removeBtn.className = 'gtt-tag-remove-btn';
+        removeBtn.title = `Удалить тег «${tag}»`;
+        removeBtn.setAttribute('aria-label', `Удалить тег ${tag}`);
+        removeBtn.appendChild(Icons.close(12));
+        removeBtn.addEventListener('click', async (event) => {
+          event.stopPropagation();
+          const res = await taskService.removeTag(task, tag);
+          if (!res.ok && res.message) {
+            onNotify(res.message, 'error');
+          }
+        });
+        chip.appendChild(removeBtn);
+
         metaRow.appendChild(chip);
+      }
+
+      if (onRequestAddTag) {
+        addTagBtn = document.createElement('button');
+        addTagBtn.type = 'button';
+        addTagBtn.className = 'gtt-tag-add-btn';
+        addTagBtn.title = 'Добавить тег';
+        addTagBtn.setAttribute('aria-label', 'Добавить тег');
+        addTagBtn.appendChild(Icons.plus(13));
+        addTagBtn.addEventListener('click', (event) => {
+          event.stopPropagation();
+          onRequestAddTag(addTagBtn!, metaRow);
+        });
+        metaRow.appendChild(addTagBtn);
       }
     }
 
@@ -159,6 +205,9 @@ export class TaskCard {
     }
 
     if (metaRow.childElementCount > 0) {
+      if (addTagBtn && metaRow.childElementCount === 1) {
+        metaRow.classList.add('gtt-task-meta-only-add');
+      }
       content.appendChild(metaRow);
     }
 
@@ -427,5 +476,40 @@ export class TaskCard {
     form.appendChild(cancelBtn);
     slot.appendChild(form);
     input.focus();
+  }
+
+  private toggleTagPicker(
+    card: HTMLElement,
+    anchorEl: HTMLElement,
+    triggerBtn: HTMLElement,
+    task: TaskItem,
+  ): void {
+    const { columnKey, availableTags, taskService, onNotify } = this.props;
+    this.closePopover();
+    const isDark = card.closest('.gtt-theme-dark') !== null;
+
+    const handle = openTagPickerPopup({
+      anchorKey: `custom:${columnKey}:${task.id}`,
+      anchorEl,
+      triggerEl: triggerBtn,
+      currentTags: task.tags,
+      availableTags,
+      isDark,
+      onSelectTag: async (tag) => {
+        const res = await taskService.addTag(task, tag);
+        if (res.message) {
+          onNotify(res.message, res.ok ? 'info' : 'error');
+        }
+      },
+      onClose: () => {
+        delete card.dataset.gttPickerOpen;
+      },
+    });
+
+    if (handle) {
+      card.dataset.gttPickerOpen = 'true';
+    } else {
+      delete card.dataset.gttPickerOpen;
+    }
   }
 }

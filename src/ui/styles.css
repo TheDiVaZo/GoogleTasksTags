@@ -692,6 +692,7 @@
 }
 
 .gtt-tag-chip {
+  position: relative;
   display: inline-flex;
   align-items: center;
   padding: 2px 8px;
@@ -702,7 +703,111 @@
   font-weight: 500;
   max-width: 100%;
   overflow: hidden;
+  white-space: nowrap;
+  box-sizing: border-box;
+}
+
+.gtt-tag-chip-label {
+  display: inline-block;
+  min-width: 0;
+  overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Hover "×" button overlaid inside tag chip — never changes chip width or causes text wrapping */
+.gtt-tag-remove-btn {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  max-width: 100%;
+  padding: 0 3px 0 5px;
+  border: none;
+  border-radius: 0 12px 12px 0;
+  background: linear-gradient(
+    to right,
+    transparent 0%,
+    var(--gtt-tag-bg) 36%,
+    var(--gtt-tag-bg) 100%
+  );
+  color: var(--gtt-tag-text);
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 110ms ease, color 110ms ease;
+}
+
+.gtt-tag-chip:hover .gtt-tag-remove-btn,
+.gtt-tag-chip:focus-within .gtt-tag-remove-btn {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.gtt-tag-remove-btn:hover {
+  color: var(--gtt-danger);
+}
+
+/* Circular "+" button next to the last tag, revealed on task card hover */
+.gtt-tag-add-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  flex-shrink: 0;
+  border: 1px solid var(--gtt-border);
+  border-radius: 50%;
+  background-color: var(--gtt-tag-bg);
+  color: var(--gtt-tag-text);
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 110ms ease, background-color 110ms ease, border-color 110ms ease, color 110ms ease;
+}
+
+.gtt-tag-add-btn:hover {
+  border-color: var(--gtt-accent);
+  background-color: var(--gtt-nav-active-bg);
+  color: var(--gtt-nav-active-text);
+}
+
+.gtt-tag-add-btn:focus-visible {
+  outline: 2px solid var(--gtt-accent);
+  outline-offset: 1px;
+}
+
+.gtt-task-card:hover .gtt-tag-add-btn,
+.gtt-task-row:focus-within .gtt-tag-add-btn,
+.gtt-task-card[data-gtt-picker-open="true"] .gtt-tag-add-btn,
+[data-task-id]:hover .gtt-native-tags .gtt-tag-add-btn,
+.gtt-native-tags:focus-within .gtt-tag-add-btn,
+[data-task-id][data-gtt-picker-open="true"] .gtt-native-tags .gtt-tag-add-btn {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.gtt-task-meta.gtt-task-meta-only-add {
+  margin-top: 0;
+  max-height: 0;
+  overflow: hidden;
+  opacity: 0;
+  transition: max-height 120ms ease, margin-top 120ms ease, opacity 120ms ease;
+}
+
+.gtt-task-card:hover .gtt-task-meta.gtt-task-meta-only-add,
+.gtt-task-row:focus-within .gtt-task-meta.gtt-task-meta-only-add,
+.gtt-task-card[data-gtt-picker-open="true"] .gtt-task-meta.gtt-task-meta-only-add {
+  margin-top: 6px;
+  max-height: 26px;
+  overflow: visible;
+  opacity: 1;
 }
 
 /* Visual tag chips injected into native "Все задачи" and "Помеченные" cards */
@@ -722,11 +827,186 @@
   white-space: nowrap;
 }
 
+.gtt-native-tags.gtt-native-tags-empty {
+  margin-top: 0;
+  margin-bottom: 0;
+  max-height: 0;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transition: max-height 120ms ease, margin 120ms ease, opacity 120ms ease;
+}
+
+[data-task-id]:hover .gtt-native-tags.gtt-native-tags-empty,
+[data-task-id][data-gtt-picker-open="true"] .gtt-native-tags.gtt-native-tags-empty {
+  margin-top: 4px;
+  margin-bottom: 2px;
+  max-height: 26px;
+  overflow: visible;
+  opacity: 1;
+  pointer-events: auto;
+}
+
 .meoBpd .gtt-native-tags,
 .hH0tic .gtt-native-tags {
   opacity: 0.72;
 }
 
+/* Floating Tag Picker popup mounted on document.body */
+.gtt-tag-picker {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 2147483000;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  border: 1px solid var(--gtt-border);
+  border-radius: 12px;
+  background-color: var(--gtt-card-bg);
+  color: var(--gtt-text);
+  box-shadow: var(--gtt-shadow-popover);
+  font-family: "Google Sans Text", "Google Sans", Roboto, Arial, sans-serif;
+  box-sizing: border-box;
+  user-select: none;
+  animation: gtt-picker-fade-in 110ms ease-out;
+}
+
+@keyframes gtt-picker-fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.gtt-tag-picker-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.gtt-tag-picker-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 28px;
+  padding: 2px 8px;
+  border: 1px solid var(--gtt-border);
+  border-radius: 8px;
+  background-color: var(--gtt-surface-subtle);
+  color: var(--gtt-text);
+  font-family: inherit;
+  font-size: 12.5px;
+  outline: none;
+  box-sizing: border-box;
+}
+
+.gtt-tag-picker-input::placeholder {
+  color: var(--gtt-text-muted);
+}
+
+.gtt-tag-picker-input:focus {
+  border-color: var(--gtt-accent);
+  background-color: var(--gtt-card-bg);
+}
+
+.gtt-tag-picker-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  flex-shrink: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--gtt-text-muted);
+  cursor: pointer;
+  transition: background-color 110ms ease, color 110ms ease;
+}
+
+.gtt-tag-picker-close:hover {
+  background-color: var(--gtt-hover-bg);
+  color: var(--gtt-text);
+}
+
+.gtt-tag-picker-hint {
+  padding: 2px 6px;
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--gtt-text-muted);
+}
+
+.gtt-tag-picker-hint.gtt-tag-picker-hint-error {
+  color: var(--gtt-danger);
+}
+
+.gtt-tag-picker-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 196px;
+  overflow-y: auto;
+}
+
+.gtt-tag-picker-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--gtt-text);
+  font-family: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+  box-sizing: border-box;
+  transition: background-color 110ms ease;
+}
+
+.gtt-tag-picker-option:hover,
+.gtt-tag-picker-option:focus-visible {
+  background-color: var(--gtt-hover-bg);
+  outline: none;
+}
+
+.gtt-tag-picker-option svg {
+  flex-shrink: 0;
+  color: var(--gtt-tag-text);
+}
+
+.gtt-tag-picker-option-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gtt-tag-picker-create {
+  color: var(--gtt-accent);
+  font-weight: 500;
+}
+
+.gtt-tag-picker-create svg {
+  color: var(--gtt-accent);
+}
+
+.gtt-tag-picker-empty {
+  padding: 6px 8px;
+  font-size: 12px;
+  color: var(--gtt-text-muted);
+}
+
+/* Hide native tag chips & "+" button whenever a native task card is in edit mode */
 .Vc4gZd[inert] .gtt-native-tags,
 .KYeDle.YfT1Ke .gtt-native-tags,
 .og1JP.YfT1Ke .gtt-native-tags,
@@ -737,7 +1017,7 @@
 .Vc4gZd:has([data-is-editing="true"]) .gtt-native-tags,
 .Vc4gZd:has(textarea:focus) .gtt-native-tags,
 .Vc4gZd:has([contenteditable="true"]:focus) .gtt-native-tags {
-  display: none;
+  display: none !important;
 }
 
 .gtt-list-badge {
