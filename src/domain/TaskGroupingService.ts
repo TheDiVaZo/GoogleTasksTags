@@ -3,7 +3,7 @@ import type { TagColumnGroup, TaskTreeNode } from '../shared/types';
 export class TaskGroupingService {
   /**
    * Groups parent tasks by their unique tags.
-   * - One unique tag = one column (preserving first-seen order).
+   * - One unique tag = one column (sorted lexicographically).
    * - Tasks with multiple tags appear in each matching column.
    * - A task never appears more than once in the same column.
    * - Tasks without tags are omitted.
@@ -33,9 +33,14 @@ export class TaskGroupingService {
       }
     }
 
-    return Array.from(columns.entries()).map(([tag, bucket]) => ({
-      tag,
-      nodes: bucket.nodes,
-    }));
+    return Array.from(columns.entries())
+      .sort(([a], [b]) => {
+        const byBase = a.localeCompare(b, undefined, { sensitivity: 'base' });
+        return byBase !== 0 ? byBase : a.localeCompare(b);
+      })
+      .map(([tag, bucket]) => ({
+        tag,
+        nodes: bucket.nodes,
+      }));
   }
 }

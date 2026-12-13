@@ -28,7 +28,7 @@ function makeNode(
 describe('TaskGroupingService', () => {
   const service = new TaskGroupingService();
 
-  it('groups tasks matching section 5.3 specification example', () => {
+  it('groups tasks and sorts tag columns lexicographically regardless of input order', () => {
     const nodes: TaskTreeNode[] = [
       makeNode('1', 'Реализовать авторизацию', ['priority-one', 'work']),
       makeNode('2', 'Изучить Kotlin Coroutines', ['education']),
@@ -40,22 +40,31 @@ describe('TaskGroupingService', () => {
 
     const groups = service.groupByTags(nodes);
 
-    expect(groups.map((g) => g.tag)).toEqual(['priority-one', 'work', 'education', 'personal']);
+    expect(groups.map((g) => g.tag)).toEqual(['education', 'personal', 'priority-one', 'work']);
     expect(groups[0]?.nodes.map((n) => n.task.title)).toEqual([
-      'Реализовать авторизацию',
-      'Исправить ошибку сервера',
-    ]);
-    expect(groups[1]?.nodes.map((n) => n.task.title)).toEqual([
-      'Реализовать авторизацию',
-      'Исправить ошибку сервера',
-    ]);
-    expect(groups[2]?.nodes.map((n) => n.task.title)).toEqual([
       'Изучить Kotlin Coroutines',
       'Прочитать книгу',
     ]);
-    expect(groups[3]?.nodes.map((n) => n.task.title)).toEqual([
+    expect(groups[1]?.nodes.map((n) => n.task.title)).toEqual([
       'Прочитать книгу',
       'Купить продукты',
+    ]);
+    expect(groups[2]?.nodes.map((n) => n.task.title)).toEqual([
+      'Реализовать авторизацию',
+      'Исправить ошибку сервера',
+    ]);
+    expect(groups[3]?.nodes.map((n) => n.task.title)).toEqual([
+      'Реализовать авторизацию',
+      'Исправить ошибку сервера',
+    ]);
+
+    // Reversed input order must yield identical column ordering
+    const reversedGroups = service.groupByTags([...nodes].reverse());
+    expect(reversedGroups.map((g) => g.tag)).toEqual([
+      'education',
+      'personal',
+      'priority-one',
+      'work',
     ]);
   });
 
