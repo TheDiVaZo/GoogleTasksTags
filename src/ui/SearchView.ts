@@ -116,6 +116,7 @@ export class SearchView {
     const tree = this.props.store.getTaskTree();
     const matches = this.searchService.search(tree, this.query);
     const availableTags = Array.from(this.props.store.getAllTagCounts().keys());
+    const availableLists = this.props.store.getSnapshot().lists;
 
     const trimmed = this.query.trim();
     const column = new TaskColumn({
@@ -129,6 +130,7 @@ export class SearchView {
       highlightQuery: this.query,
       showListBadge: true,
       availableTags,
+      availableLists,
       emptyMessage: trimmed
         ? `По запросу «${trimmed}» ничего не найдено.`
         : 'Задач пока нет.',

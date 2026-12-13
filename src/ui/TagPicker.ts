@@ -1,5 +1,10 @@
 import { TagParser } from '../domain/TagParser';
 import { Icons } from './icons';
+import {
+  closeOtherFloatingPopups,
+  type FloatingPopupController,
+  registerFloatingPopup,
+} from './popupManager';
 
 export interface TagPickerOptions {
   anchorKey: string;
@@ -46,6 +51,13 @@ export function syncActiveTagPickerTheme(isDark: boolean): void {
   activePicker.element.classList.toggle('gtt-theme-light', !isDark);
 }
 
+const tagPopupController: FloatingPopupController = {
+  close: closeActiveTagPicker,
+  syncTheme: syncActiveTagPickerTheme,
+};
+
+registerFloatingPopup(tagPopupController);
+
 /**
  * Opens a floating Material 3 tag picker popup mounted on `document.body` (`position: fixed`)
  * anchored directly below the task card / "+" trigger button (automatically flipping above
@@ -62,6 +74,7 @@ export function openTagPickerPopup(options: TagPickerOptions): TagPickerHandle |
     activePicker.anchorKey === options.anchorKey;
 
   closeActiveTagPicker();
+  closeOtherFloatingPopups(tagPopupController);
   if (wasSameAnchor) {
     return null;
   }

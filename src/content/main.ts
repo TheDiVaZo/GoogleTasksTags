@@ -8,8 +8,8 @@ import { PageObserver } from '../integration/PageObserver';
 import { ThemeAdapter } from '../integration/ThemeAdapter';
 import type { ExtensionTab, TagFilterItem } from '../shared/types';
 import { createAuthBanner } from '../ui/AuthBanner';
+import { closeAllFloatingPopups, syncAllFloatingPopupThemes } from '../ui/popupManager';
 import { SearchView } from '../ui/SearchView';
-import { closeActiveTagPicker } from '../ui/TagPicker';
 import { TagsView } from '../ui/TagsView';
 
 type AppState =
@@ -38,6 +38,7 @@ class GoogleTasksTagsApp {
   private workspaceParentEl: HTMLElement | null = null;
 
   private detachRootTheme: (() => void) | null = null;
+  private unsubscribePopupTheme: (() => void) | null = null;
   private stopNativeObserver: (() => void) | null = null;
   private unsubscribeStore: (() => void) | null = null;
   private toastEl: HTMLElement | null = null;
@@ -77,10 +78,16 @@ class GoogleTasksTagsApp {
       },
     );
 
-    this.taskService = new TaskService(this.repository, this.store, this.domBridge, () => {
-      // Return to native view before delegating to Google Tasks' native date/time dialog
-      this.navigation.setActiveTab(null, true);
-    });
+    this.taskService = new TaskService(
+      this.repository,
+      this.store,
+      this.domBridge,
+      () => {
+        // Return to native view before delegating to Google Tasks' native date/time dialog
+        this.navigation.setActiveTab(null, true);
+      },
+      () => this.navigation.activateNativeAllTasksTab(),
+    );
 
     const handleNotify = (message: string, tone: 'info' | 'error' = 'info') => {
       this.showToast(message, tone);
@@ -127,6 +134,10 @@ class GoogleTasksTagsApp {
     this.nativeTagRenderer.start();
     this.syncSidebarTags();
 
+    this.unsubscribePopupTheme = this.themeAdapter.subscribe((isDark) => {
+      syncAllFloatingPopupThemes(isDark);
+    });
+
     this.unsubscribeStore = this.store.subscribe(() => {
       this.renderActiveView();
       this.syncSidebarTags();
@@ -153,9 +164,13 @@ class GoogleTasksTagsApp {
     }
     this.isRouteMounted = false;
 
+    closeAllFloatingPopups();
     window.removeEventListener('focus', this.handleWindowFocus);
     this.stopNativeObserver?.();
     this.stopNativeObserver = null;
+
+    this.unsubscribePopupTheme?.();
+    this.unsubscribePopupTheme = null;
 
     this.unsubscribeStore?.();
     this.unsubscribeStore = null;
@@ -298,7 +313,7 @@ class GoogleTasksTagsApp {
   };
 
   private handleTabChange(tab: ExtensionTab): void {
-    closeActiveTagPicker();
+    closeAllFloatingPopups();
     if (tab === null) {
       this.hideCustomWorkspace();
       this.nativeTagRenderer.scheduleSync();

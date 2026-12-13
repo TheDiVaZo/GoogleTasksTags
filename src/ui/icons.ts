@@ -109,4 +109,11 @@ export const Icons = {
   plus(size = 14): SVGSVGElement {
     return createSvg('M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z', size);
   },
+
+  list(size = 14): SVGSVGElement {
+    return createSvg(
+      'M3 13h2v-2H3v2zm0 4h2v-2H3v2zm0-8h2V7H3v2zm4 4h14v-2H7v2zm0 4h14v-2H7v2zM7 7v2h14V7H7z',
+      size,
+    );
+  },
 };

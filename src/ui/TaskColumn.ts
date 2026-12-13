@@ -1,5 +1,5 @@
 import type { TaskService } from '../data/TaskService';
-import type { TaskActionCapabilities, TaskTreeNode } from '../shared/types';
+import type { GoogleTaskList, TaskActionCapabilities, TaskTreeNode } from '../shared/types';
 import { Icons } from './icons';
 import { TaskCard } from './TaskCard';
 
@@ -16,6 +16,7 @@ export interface TaskColumnProps {
   highlightQuery?: string;
   showListBadge?: boolean;
   availableTags: string[];
+  availableLists: GoogleTaskList[];
   emptyMessage: string;
   variant: 'single' | 'board';
   completedExpandedState: Map<string, boolean>;
@@ -41,6 +42,7 @@ export class TaskColumn {
       highlightQuery = '',
       showListBadge = true,
       availableTags,
+      availableLists,
       emptyMessage,
       variant,
       completedExpandedState,
@@ -101,6 +103,7 @@ export class TaskColumn {
             forceExpandSubtasks: Boolean(item.forceExpandSubtasks),
             showListBadge,
             availableTags,
+            availableLists,
             taskService,
             onNotify,
           });
@@ -151,6 +154,7 @@ export class TaskColumn {
             forceExpandSubtasks: Boolean(item.forceExpandSubtasks),
             showListBadge,
             availableTags,
+            availableLists,
             taskService,
             onNotify,
           });

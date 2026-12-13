@@ -12,10 +12,10 @@
   display: none !important;
 }
 
-/* Visually de-emphasize native active nav item when a custom tab is selected */
+/* Visually de-emphasize native active primary nav tab ("Все задачи" / "Помеченные") when a custom tab is selected */
 .gtt-sidebar-custom-active [aria-current="true"]:not([data-gtt-nav-item]),
 .gtt-sidebar-custom-active [aria-current="page"]:not([data-gtt-nav-item]),
-.gtt-sidebar-custom-active [aria-selected="true"]:not([data-gtt-nav-item]) {
+.gtt-sidebar-custom-active [aria-selected="true"]:not([data-gtt-nav-item]):not([role="option"]):not([data-gtt-tag]) {
   background-color: transparent !important;
   color: var(--tasks-on-surface, var(--gm3-sys-color-on-surface, var(--gtt-text, inherit))) !important;
   font-weight: 400 !important;
@@ -29,7 +29,7 @@
 
 .gtt-sidebar-custom-active [aria-current="true"]:not([data-gtt-nav-item]) span,
 .gtt-sidebar-custom-active [aria-current="page"]:not([data-gtt-nav-item]) span,
-.gtt-sidebar-custom-active [aria-selected="true"]:not([data-gtt-nav-item]) span {
+.gtt-sidebar-custom-active [aria-selected="true"]:not([data-gtt-nav-item]):not([role="option"]):not([data-gtt-tag]) span {
   color: var(--tasks-on-surface, var(--gm3-sys-color-on-surface, inherit)) !important;
   font-weight: 400 !important;
 }
@@ -201,7 +201,13 @@
   display: flex;
   align-items: center;
   height: 40px;
+  border-radius: 100px;
   cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.gtt-tags-section-header:hover {
+  background-color: var(--gtt-hover-bg, rgba(31, 31, 31, 0.08));
 }
 
 .gtt-tags-section-title {
@@ -258,15 +264,19 @@
 .gtt-tag-filter-item {
   display: flex;
   align-items: center;
-  gap: 14px;
-  min-height: 32px;
+  gap: var(--gtt-tag-row-gap, 14px);
+  min-height: var(--gtt-tag-row-height, 32px);
+  height: var(--gtt-tag-row-height, 32px);
   margin: 0;
-  padding: 0 16px;
-  border-radius: 100px;
+  padding-left: var(--gtt-tag-row-pl, 16px);
+  padding-right: var(--gtt-tag-row-pr, 16px);
+  border-radius: var(--gtt-tag-row-radius, 100px);
+  background-color: transparent;
   color: var(--tasks-on-surface, var(--gtt-text, #1f1f1f));
-  font-size: 0.875rem;
+  font-family: var(--gtt-tag-font-family, "Google Sans Text", "Google Sans", Roboto, Arial, sans-serif);
+  font-size: var(--gtt-tag-font-size, 0.875rem);
   font-weight: 400;
-  line-height: 1.25rem;
+  line-height: var(--gtt-tag-line-height, 1.25rem);
   cursor: pointer;
   box-sizing: border-box;
   transition: background-color 120ms ease;
@@ -288,18 +298,15 @@
   width: 18px;
   height: 18px;
   flex-shrink: 0;
-  border: 2px solid var(--tasks-on-surface-variant, var(--gtt-text-muted, #444746));
-  border-radius: 2px;
   background-color: transparent;
-  color: transparent;
-  box-sizing: border-box;
-  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+  color: var(--tasks-on-surface-variant, var(--gtt-text-muted, #444746));
+  transition: color 120ms ease;
 }
 
-.gtt-tag-filter-item.gtt-tag-filter-checked .gtt-tag-checkbox {
-  background-color: var(--tasks-on-surface-variant, var(--gtt-text-muted, #444746));
-  border-color: var(--tasks-on-surface-variant, var(--gtt-text-muted, #444746));
-  color: var(--tasks-background, var(--gtt-card-bg, #ffffff));
+.gtt-tag-checkbox svg {
+  display: block;
+  width: 18px;
+  height: 18px;
 }
 
 .gtt-tag-filter-label {
@@ -1006,6 +1013,29 @@
   color: var(--gtt-text-muted);
 }
 
+.gtt-list-picker-current {
+  background-color: var(--gtt-nav-active-bg);
+  color: var(--gtt-nav-active-text);
+  font-weight: 500;
+}
+
+.gtt-list-picker-current:hover,
+.gtt-list-picker-current:focus-visible {
+  background-color: var(--gtt-nav-active-bg);
+}
+
+.gtt-list-picker-current svg {
+  color: var(--gtt-nav-active-text);
+}
+
+.gtt-list-picker-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--gtt-nav-active-text);
+}
+
 /* Hide native tag chips & "+" button whenever a native task card is in edit mode */
 .Vc4gZd[inert] .gtt-native-tags,
 .KYeDle.YfT1Ke .gtt-native-tags,
@@ -1021,11 +1051,52 @@
 }
 
 .gtt-list-badge {
-  padding: 1px 7px;
-  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 2px 7px 2px 6px;
+  border: 1px solid transparent;
+  border-radius: 10px;
   background-color: var(--gtt-surface-subtle);
   color: var(--gtt-text-muted);
+  font-family: inherit;
   font-size: 11px;
+  font-weight: 500;
+  line-height: 1.35;
+  white-space: nowrap;
+  overflow: hidden;
+  cursor: pointer;
+  transition: background-color 110ms ease, color 110ms ease, border-color 110ms ease;
+}
+
+.gtt-list-badge svg {
+  flex-shrink: 0;
+  opacity: 0.85;
+}
+
+.gtt-list-badge-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gtt-list-badge:hover,
+.gtt-list-badge[aria-expanded="true"] {
+  background-color: var(--gtt-hover-bg);
+  color: var(--gtt-text);
+  border-color: var(--gtt-border);
+}
+
+.gtt-list-badge:hover svg,
+.gtt-list-badge[aria-expanded="true"] svg {
+  opacity: 1;
+}
+
+.gtt-list-badge:focus-visible {
+  outline: 2px solid var(--gtt-accent);
+  outline-offset: 1px;
 }
 
 /* Search highlight */
@@ -1124,21 +1195,32 @@
   color: var(--gtt-star-active);
 }
 
-/* Inline due date popover */
+/* Floating due date popover mounted on document.body */
 .gtt-due-popover {
-  position: absolute;
-  top: calc(100% + 4px);
-  right: 8px;
-  z-index: 30;
-  width: 244px;
-  padding: 12px;
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 2147483000;
+  width: 256px;
+  padding: 10px 12px 12px;
   border-radius: 12px;
   background-color: var(--gtt-card-bg);
+  color: var(--gtt-text);
   border: 1px solid var(--gtt-border);
   box-shadow: var(--gtt-shadow-popover);
+  font-family: "Google Sans Text", "Google Sans", Roboto, Arial, sans-serif;
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   gap: 10px;
+  animation: gtt-picker-fade-in 110ms ease-out;
+}
+
+.gtt-popover-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 .gtt-popover-title {
@@ -1166,6 +1248,15 @@
   color: var(--gtt-text);
   font-family: inherit;
   font-size: 13px;
+  box-sizing: border-box;
+}
+
+.gtt-theme-dark .gtt-date-input {
+  color-scheme: dark;
+}
+
+.gtt-theme-light .gtt-date-input {
+  color-scheme: light;
 }
 
 .gtt-popover-footer {

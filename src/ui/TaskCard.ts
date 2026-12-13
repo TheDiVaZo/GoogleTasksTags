@@ -1,8 +1,15 @@
 import type { TaskService } from '../data/TaskService';
-import type { TaskActionCapabilities, TaskItem, TaskTreeNode } from '../shared/types';
-import { addDaysYmd, extractYmdFromDue, formatDueDate } from './dateUtils';
+import type {
+  GoogleTaskList,
+  TaskActionCapabilities,
+  TaskItem,
+  TaskTreeNode,
+} from '../shared/types';
+import { formatDueDate } from './dateUtils';
+import { openDueDatePickerPopup } from './DueDatePicker';
 import { renderHighlightedText } from './highlight';
 import { Icons } from './icons';
+import { openListPickerPopup } from './ListPicker';
 import { openTagPickerPopup } from './TagPicker';
 
 export interface TaskCardProps {
@@ -13,19 +20,17 @@ export interface TaskCardProps {
   forceExpandSubtasks: boolean;
   showListBadge: boolean;
   availableTags: string[];
+  availableLists: GoogleTaskList[];
   taskService: TaskService;
   onNotify: (message: string, tone?: 'info' | 'error') => void;
 }
 
 /**
  * Reusable task card component shared by SearchView ("Фильтр задач") and TagsView ("Задачи по тегам").
- * Renders parent task, interactive tag chips, due date chip, action toolbar, inline due-date popover,
- * floating tag picker popup, inline subtask creation form, and nested subtasks.
+ * Renders parent task, interactive tag chips, clickable list badge, due date chip, action toolbar,
+ * floating due-date/tag/list picker popups, inline subtask creation form, and nested subtasks.
  */
 export class TaskCard {
-  private activePopover: HTMLElement | null = null;
-  private documentClickCleanup: (() => void) | null = null;
-
   constructor(private readonly props: TaskCardProps) {}
 
   render(): HTMLElement {
@@ -49,6 +54,9 @@ export class TaskCard {
       },
       (triggerBtn, metaRow) => {
         this.toggleTagPicker(card, metaRow, triggerBtn, node.task);
+      },
+      (triggerBtn, metaRow) => {
+        this.toggleListPicker(card, metaRow, triggerBtn, node.task);
       },
     );
     card.appendChild(parentRow);
@@ -75,6 +83,7 @@ export class TaskCard {
     isSubtask: boolean,
     onRequestAddSubtask?: () => void,
     onRequestAddTag?: (triggerBtn: HTMLElement, anchorEl: HTMLElement) => void,
+    onRequestChangeList?: (triggerBtn: HTMLElement, anchorEl: HTMLElement) => void,
   ): HTMLElement {
     const { capabilities, highlightQuery, showListBadge, taskService, onNotify } = this.props;
     const isCompleted = task.status === 'completed';
@@ -151,6 +160,30 @@ export class TaskCard {
       metaRow.appendChild(dueBtn);
     }
 
+    // Source list badge (parent tasks only, always present before tag chips, opens ListPicker)
+    if (!isSubtask && showListBadge) {
+      const listTitle = task.listTitle || 'Список';
+      const listBadge = document.createElement('button');
+      listBadge.type = 'button';
+      listBadge.className = 'gtt-list-badge';
+      listBadge.title = 'Сменить список задачи';
+      listBadge.setAttribute('aria-label', `Список: ${listTitle}. Нажмите, чтобы сменить список`);
+
+      listBadge.appendChild(Icons.list(13));
+      const listBadgeLabel = document.createElement('span');
+      listBadgeLabel.className = 'gtt-list-badge-label';
+      listBadgeLabel.textContent = listTitle;
+      listBadge.appendChild(listBadgeLabel);
+
+      if (onRequestChangeList) {
+        listBadge.addEventListener('click', (event) => {
+          event.stopPropagation();
+          onRequestChangeList(listBadge, metaRow);
+        });
+      }
+      metaRow.appendChild(listBadge);
+    }
+
     // Tag chips + hover "+" add-tag button (parent tasks only)
     let addTagBtn: HTMLButtonElement | null = null;
     if (!isSubtask) {
@@ -194,14 +227,6 @@ export class TaskCard {
         });
         metaRow.appendChild(addTagBtn);
       }
-    }
-
-    // Source list badge (parent tasks only)
-    if (!isSubtask && showListBadge && task.listTitle) {
-      const listBadge = document.createElement('span');
-      listBadge.className = 'gtt-list-badge';
-      listBadge.textContent = task.listTitle;
-      metaRow.appendChild(listBadge);
     }
 
     if (metaRow.childElementCount > 0) {
@@ -262,7 +287,7 @@ export class TaskCard {
       actions.appendChild(deleteBtn);
     }
 
-    if (capabilities.canToggleStar) {
+    if (capabilities.canToggleStar && (!isCompleted || task.starred)) {
       const starBtn = document.createElement('button');
       starBtn.type = 'button';
       starBtn.className = task.starred ? 'gtt-icon-btn gtt-star-btn gtt-starred' : 'gtt-icon-btn gtt-star-btn';
@@ -285,134 +310,38 @@ export class TaskCard {
   }
 
   private toggleDuePopover(row: HTMLElement, anchor: HTMLElement, task: TaskItem): void {
-    const existing = this.activePopover;
-    this.closePopover();
-    if (existing && existing.dataset.gttAnchorTaskId === task.id) {
-      return;
-    }
+    const { columnKey, capabilities, taskService, onNotify } = this.props;
+    const card = row.closest<HTMLElement>('.gtt-task-card') ?? row;
+    const isDark = card.closest('.gtt-theme-dark') !== null;
 
-    const { capabilities, taskService, onNotify } = this.props;
-    const popover = document.createElement('div');
-    popover.className = 'gtt-due-popover';
-    popover.dataset.gttAnchorTaskId = task.id;
-    popover.addEventListener('click', (e) => e.stopPropagation());
-
-    const header = document.createElement('div');
-    header.className = 'gtt-popover-title';
-    header.textContent = 'Срок и дата';
-    popover.appendChild(header);
-
-    const quickRow = document.createElement('div');
-    quickRow.className = 'gtt-popover-quick';
-
-    const quickPresets: Array<{ label: string; ymd: string }> = [
-      { label: 'Сегодня', ymd: addDaysYmd(0) },
-      { label: 'Завтра', ymd: addDaysYmd(1) },
-      { label: '+7 дней', ymd: addDaysYmd(7) },
-    ];
-
-    for (const preset of quickPresets) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'gtt-btn gtt-btn-subtle';
-      btn.textContent = preset.label;
-      btn.addEventListener('click', async () => {
-        this.closePopover();
-        const res = await taskService.setDueDate(task, preset.ymd);
+    const handle = openDueDatePickerPopup({
+      anchorKey: `due:${columnKey}:${task.id}`,
+      triggerEl: anchor,
+      currentDue: task.due,
+      canOpenNativeDateTime: capabilities.canOpenNativeDateTime,
+      isDark,
+      onSelectDueDate: async (dateYmd) => {
+        const res = await taskService.setDueDate(task, dateYmd);
         if (!res.ok && res.message) {
           onNotify(res.message, 'error');
         }
-      });
-      quickRow.appendChild(btn);
-    }
-    popover.appendChild(quickRow);
-
-    const dateRow = document.createElement('div');
-    dateRow.className = 'gtt-popover-date-row';
-
-    const dateInput = document.createElement('input');
-    dateInput.type = 'date';
-    dateInput.className = 'gtt-date-input';
-    dateInput.value = extractYmdFromDue(task.due) ?? '';
-    dateInput.addEventListener('change', async () => {
-      const value = dateInput.value || null;
-      this.closePopover();
-      const res = await taskService.setDueDate(task, value);
-      if (!res.ok && res.message) {
-        onNotify(res.message, 'error');
-      }
-    });
-    dateRow.appendChild(dateInput);
-    popover.appendChild(dateRow);
-
-    const footer = document.createElement('div');
-    footer.className = 'gtt-popover-footer';
-
-    if (capabilities.canOpenNativeDateTime) {
-      const nativeTimeBtn = document.createElement('button');
-      nativeTimeBtn.type = 'button';
-      nativeTimeBtn.className = 'gtt-btn gtt-btn-text';
-      nativeTimeBtn.appendChild(Icons.schedule(15));
-      const span = document.createElement('span');
-      span.textContent = 'Время в Google Tasks';
-      nativeTimeBtn.appendChild(span);
-      nativeTimeBtn.addEventListener('click', () => {
-        this.closePopover();
-        const res = taskService.openNativeDateTime(task);
+      },
+      onOpenNativeDateTime: async () => {
+        const res = await taskService.openNativeDateTime(task);
         if (res.message) {
           onNotify(res.message, res.ok ? 'info' : 'error');
         }
-      });
-      footer.appendChild(nativeTimeBtn);
+      },
+      onClose: () => {
+        delete card.dataset.gttPickerOpen;
+      },
+    });
+
+    if (handle) {
+      card.dataset.gttPickerOpen = 'true';
+    } else {
+      delete card.dataset.gttPickerOpen;
     }
-
-    if (task.due) {
-      const clearBtn = document.createElement('button');
-      clearBtn.type = 'button';
-      clearBtn.className = 'gtt-btn gtt-btn-text gtt-btn-danger-text';
-      clearBtn.textContent = 'Сбросить';
-      clearBtn.addEventListener('click', async () => {
-        this.closePopover();
-        const res = await taskService.setDueDate(task, null);
-        if (!res.ok && res.message) {
-          onNotify(res.message, 'error');
-        }
-      });
-      footer.appendChild(clearBtn);
-    }
-
-    if (footer.childElementCount > 0) {
-      popover.appendChild(footer);
-    }
-
-    row.appendChild(popover);
-    this.activePopover = popover;
-
-    // Position popover cleanly near the clicked trigger if needed
-    anchor.setAttribute('aria-expanded', 'true');
-
-    const handleDocClick = () => {
-      anchor.removeAttribute('aria-expanded');
-      this.closePopover();
-    };
-    const handleEsc = (e: KeyboardEvent) => {
-      if (!popover.isConnected || e.key === 'Escape') {
-        handleDocClick();
-      }
-    };
-    document.addEventListener('click', handleDocClick);
-    document.addEventListener('keydown', handleEsc);
-    this.documentClickCleanup = () => {
-      document.removeEventListener('click', handleDocClick);
-      document.removeEventListener('keydown', handleEsc);
-    };
-  }
-
-  private closePopover(): void {
-    this.activePopover?.remove();
-    this.activePopover = null;
-    this.documentClickCleanup?.();
-    this.documentClickCleanup = null;
   }
 
   private toggleAddSubtaskForm(slot: HTMLElement, parentTask: TaskItem): void {
@@ -485,7 +414,6 @@ export class TaskCard {
     task: TaskItem,
   ): void {
     const { columnKey, availableTags, taskService, onNotify } = this.props;
-    this.closePopover();
     const isDark = card.closest('.gtt-theme-dark') !== null;
 
     const handle = openTagPickerPopup({
@@ -497,6 +425,46 @@ export class TaskCard {
       isDark,
       onSelectTag: async (tag) => {
         const res = await taskService.addTag(task, tag);
+        if (res.message) {
+          onNotify(res.message, res.ok ? 'info' : 'error');
+        }
+      },
+      onClose: () => {
+        delete card.dataset.gttPickerOpen;
+      },
+    });
+
+    if (handle) {
+      card.dataset.gttPickerOpen = 'true';
+    } else {
+      delete card.dataset.gttPickerOpen;
+    }
+  }
+
+  private toggleListPicker(
+    card: HTMLElement,
+    anchorEl: HTMLElement,
+    triggerBtn: HTMLElement,
+    task: TaskItem,
+  ): void {
+    const { columnKey, availableLists, taskService, onNotify } = this.props;
+    const isDark = card.closest('.gtt-theme-dark') !== null;
+
+    const handle = openListPickerPopup({
+      anchorKey: `custom-list:${columnKey}:${task.id}`,
+      anchorEl,
+      triggerEl: triggerBtn,
+      currentListId: task.listId,
+      availableLists,
+      isDark,
+      onSelectList: async (list) => {
+        const res = await taskService.moveTaskToList(task, list);
+        if (res.message) {
+          onNotify(res.message, res.ok ? 'info' : 'error');
+        }
+      },
+      onCreateList: async (title) => {
+        const res = await taskService.moveTaskToNewList(task, title);
         if (res.message) {
           onNotify(res.message, res.ok ? 'info' : 'error');
         }
