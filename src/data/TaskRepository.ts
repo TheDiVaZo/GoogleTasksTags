@@ -1,7 +1,7 @@
 import { TagParser } from '../domain/TagParser';
 import type { AllTasksPayload, BackgroundRequest, BackgroundResponse } from '../shared/messages';
-import type { GoogleTaskRaw, TaskItem, TaskStatus } from '../shared/types';
-import type { DomBridge } from '../integration/DomBridge';
+import type { GoogleTaskList, GoogleTaskRaw, TaskItem, TaskStatus } from '../shared/types';
+import { type DomBridge, matchesTaskInDomIdSet } from '../integration/DomBridge';
 import type { TaskStore } from './TaskStore';
 
 export class RepositoryError extends Error {
@@ -114,6 +114,40 @@ export class TaskRepository {
     }
   }
 
+  async moveTask(
+    sourceListId: string,
+    taskId: string,
+    destinationList: GoogleTaskList,
+  ): Promise<TaskItem> {
+    const existing = this.store.getTaskById(sourceListId, taskId);
+    const response = await this.sendMessage<GoogleTaskRaw>({
+      type: 'MOVE_TASK',
+      sourceListId,
+      taskId,
+      destinationListId: destinationList.id,
+    });
+    if (!response.ok) {
+      throw new RepositoryError(response.error, response.code);
+    }
+    return this.mapRawTask(
+      response.data,
+      destinationList.id,
+      destinationList.title,
+      existing?.starred ?? false,
+    );
+  }
+
+  async createTaskList(title: string): Promise<GoogleTaskList> {
+    const response = await this.sendMessage<GoogleTaskList>({
+      type: 'CREATE_TASK_LIST',
+      title,
+    });
+    if (!response.ok) {
+      throw new RepositoryError(response.error, response.code);
+    }
+    return response.data;
+  }
+
   syncStarredFromDom(): void {
     const starredIds = this.domBridge.collectStarredTaskIds();
     this.store.applyStarredStates(starredIds);
@@ -132,7 +166,8 @@ export class TaskRepository {
     for (const list of lists) {
       const rawTasks = tasksByList[list.id] ?? [];
       for (const raw of rawTasks) {
-        allTasks.push(this.mapRawTask(raw, list.id, list.title, starredIds.has(raw.id)));
+        const isStarred = matchesTaskInDomIdSet(raw.id, raw.webViewLink, starredIds);
+        allTasks.push(this.mapRawTask(raw, list.id, list.title, isStarred));
       }
     }
 

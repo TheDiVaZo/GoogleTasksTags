@@ -377,6 +377,64 @@ export class TaskStore {
     }
   }
 
+  isListHiddenBySidebar(listId: string): boolean {
+    return this.getHiddenListIds().has(listId);
+  }
+
+  addList(list: GoogleTaskList): void {
+    if (this.lists.some((item) => item.id === list.id)) {
+      return;
+    }
+    this.lists = [...this.lists, list];
+    this.emit();
+  }
+
+  moveTaskLocal(sourceListId: string, taskId: string, destinationList: GoogleTaskList): boolean {
+    let changed = false;
+    this.tasks = this.tasks.map((item) => {
+      if (item.listId === sourceListId && (item.id === taskId || item.parent === taskId)) {
+        changed = true;
+        return {
+          ...item,
+          listId: destinationList.id,
+          listTitle: destinationList.title,
+        };
+      }
+      return item;
+    });
+    if (changed) {
+      this.emit();
+    }
+    return changed;
+  }
+
+  commitMovedTask(
+    currentListId: string,
+    previousTaskId: string,
+    movedTask: TaskItem,
+  ): void {
+    let updatedParent = false;
+    this.tasks = this.tasks.map((item) => {
+      if (item.listId === currentListId && item.id === previousTaskId) {
+        updatedParent = true;
+        return movedTask;
+      }
+      if (item.listId === currentListId && item.parent === previousTaskId) {
+        return {
+          ...item,
+          listId: movedTask.listId,
+          listTitle: movedTask.listTitle,
+          parent: movedTask.id,
+        };
+      }
+      return item;
+    });
+    if (!updatedParent) {
+      this.tasks = [...this.tasks, movedTask];
+    }
+    this.emit();
+  }
+
   removeTask(listId: string, taskId: string): void {
     const next = this.tasks.filter(
       (item) => !(item.listId === listId && (item.id === taskId || item.parent === taskId)),
@@ -390,7 +448,15 @@ export class TaskStore {
   applyStarredStates(starredIds: ReadonlySet<string>): void {
     let changed = false;
     this.tasks = this.tasks.map((item) => {
-      const nextStarred = starredIds.has(item.id);
+      let nextStarred = starredIds.has(item.id);
+      if (!nextStarred && starredIds.size > 0) {
+        for (const starredId of starredIds) {
+          if (matchesDomTaskId(item, starredId)) {
+            nextStarred = true;
+            break;
+          }
+        }
+      }
       if (item.starred !== nextStarred) {
         changed = true;
         return { ...item, starred: nextStarred };

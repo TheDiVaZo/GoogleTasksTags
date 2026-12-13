@@ -37,6 +37,18 @@ async function handleRequest(message: BackgroundRequest): Promise<BackgroundResp
         await apiClient.deleteTask(message.listId, message.taskId);
         return { ok: true, data: { deleted: true } };
       }
+      case 'MOVE_TASK': {
+        const moved = await apiClient.moveTask(
+          message.sourceListId,
+          message.taskId,
+          message.destinationListId,
+        );
+        return { ok: true, data: moved };
+      }
+      case 'CREATE_TASK_LIST': {
+        const createdList = await apiClient.createTaskList(message.title);
+        return { ok: true, data: createdList };
+      }
       default: {
         return { ok: false, error: 'Неизвестный тип запроса', code: 'API_ERROR' };
       }

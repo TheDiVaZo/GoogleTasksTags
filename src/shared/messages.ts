@@ -28,6 +28,16 @@ export type BackgroundRequest =
       type: 'DELETE_TASK';
       listId: string;
       taskId: string;
+    }
+  | {
+      type: 'MOVE_TASK';
+      sourceListId: string;
+      taskId: string;
+      destinationListId: string;
+    }
+  | {
+      type: 'CREATE_TASK_LIST';
+      title: string;
     };
 
 export interface AllTasksPayload {

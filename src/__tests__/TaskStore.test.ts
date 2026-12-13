@@ -281,4 +281,52 @@ describe('TaskStore', () => {
       })?.id,
     ).toBe('opaque-api-id-3');
   });
+
+  it('adds a new list and moves a parent task with subtasks between lists, updating server-assigned ID', () => {
+    const store = new TaskStore();
+    store.replaceAll(
+      [
+        { id: 'list-1', title: 'Работа' },
+        { id: 'list-2', title: 'Дом' },
+      ],
+      [
+        makeTask({ id: 'p1', listId: 'list-1', listTitle: 'Работа', title: 'Отчёт', tags: ['urgent'] }),
+        makeTask({ id: 's1', listId: 'list-1', listTitle: 'Работа', parent: 'p1', title: 'Собрать данные' }),
+        makeTask({ id: 'p2', listId: 'list-1', listTitle: 'Работа', title: 'Другая задача' }),
+      ],
+    );
+
+    const createdList = { id: 'list-3', title: 'Проекты' };
+    store.addList(createdList);
+    expect(store.getSnapshot().lists.map((l) => l.id)).toEqual(['list-1', 'list-2', 'list-3']);
+
+    // Optimistic local move relocates parent + subtask
+    expect(store.moveTaskLocal('list-1', 'p1', createdList)).toBe(true);
+    const afterLocal = store.getSnapshot().tasks;
+    expect(afterLocal.find((t) => t.id === 'p1')?.listId).toBe('list-3');
+    expect(afterLocal.find((t) => t.id === 'p1')?.listTitle).toBe('Проекты');
+    expect(afterLocal.find((t) => t.id === 's1')?.listId).toBe('list-3');
+    expect(afterLocal.find((t) => t.id === 'p2')?.listId).toBe('list-1');
+
+    // Commit server response with a newly assigned task ID -> subtask parent pointer updates too
+    store.commitMovedTask(
+      'list-3',
+      'p1',
+      makeTask({
+        id: 'p1-moved',
+        listId: 'list-3',
+        listTitle: 'Проекты',
+        title: 'Отчёт',
+        tags: ['urgent'],
+      }),
+    );
+
+    const tree = store.getTaskTree();
+    const movedNode = tree.find((n) => n.task.id === 'p1-moved');
+    expect(movedNode?.task.listId).toBe('list-3');
+    expect(movedNode?.task.listTitle).toBe('Проекты');
+    expect(movedNode?.subtasks.map((s) => s.id)).toEqual(['s1']);
+    expect(movedNode?.subtasks[0]?.parent).toBe('p1-moved');
+    expect(movedNode?.subtasks[0]?.listId).toBe('list-3');
+  });
 });

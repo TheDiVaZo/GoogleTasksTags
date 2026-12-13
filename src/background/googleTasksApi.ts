@@ -22,15 +22,19 @@ export class GoogleTasksApiClient {
   ): Promise<T> {
     let token = await getAuthToken(interactive);
 
-    const execute = (accessToken: string) =>
-      fetch(`${TASKS_API_BASE}${path}`, {
+    const execute = (accessToken: string) => {
+      const headers: Record<string, string> = {
+        Authorization: `Bearer ${accessToken}`,
+        ...(init.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+      };
+      return fetch(`${TASKS_API_BASE}${path}`, {
         ...init,
         headers: {
-          Authorization: `Bearer ${accessToken}`,
-          'Content-Type': 'application/json',
+          ...headers,
           ...(init.headers ?? {}),
         },
       });
+    };
 
     let response = await execute(token);
 
@@ -175,5 +179,24 @@ export class GoogleTasksApiClient {
       `/lists/${encodeURIComponent(listId)}/tasks/${encodeURIComponent(taskId)}`,
       { method: 'DELETE' },
     );
+  }
+
+  async moveTask(
+    sourceListId: string,
+    taskId: string,
+    destinationListId: string,
+  ): Promise<GoogleTaskRaw> {
+    const params = new URLSearchParams({ destinationTasklist: destinationListId });
+    return this.request<GoogleTaskRaw>(
+      `/lists/${encodeURIComponent(sourceListId)}/tasks/${encodeURIComponent(taskId)}/move?${params.toString()}`,
+      { method: 'POST' },
+    );
+  }
+
+  async createTaskList(title: string): Promise<GoogleTaskList> {
+    return this.request<GoogleTaskList>('/users/@me/lists', {
+      method: 'POST',
+      body: JSON.stringify({ title }),
+    });
   }
 }
