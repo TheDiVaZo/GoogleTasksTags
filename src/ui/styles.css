@@ -179,6 +179,11 @@
   white-space: nowrap;
 }
 
+/* Native task items hidden by disabled sidebar tag filters */
+.gtt-native-task-hidden {
+  display: none !important;
+}
+
 /* ==========================================================================
    Root Workspace Container
    ========================================================================== */
@@ -559,6 +564,41 @@
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* Visual tag chips injected into native "Все задачи" and "Помеченные" cards */
+.gtt-native-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+  margin-bottom: 2px;
+  font-family: "Google Sans Text", "Google Sans", Roboto, Arial, sans-serif;
+  line-height: 1.35;
+  user-select: none;
+}
+
+.gtt-native-tags .gtt-tag-chip {
+  white-space: nowrap;
+}
+
+.meoBpd .gtt-native-tags,
+.hH0tic .gtt-native-tags {
+  opacity: 0.72;
+}
+
+.Vc4gZd[inert] .gtt-native-tags,
+.KYeDle.YfT1Ke .gtt-native-tags,
+.og1JP.YfT1Ke .gtt-native-tags,
+.klpo9c .gtt-native-tags,
+.KYeDle:has(.LdVcde) .gtt-native-tags,
+.KYeDle:has([data-is-editing="true"]) .gtt-native-tags,
+.KYeDle:has(textarea:focus) .gtt-native-tags,
+.Vc4gZd:has([data-is-editing="true"]) .gtt-native-tags,
+.Vc4gZd:has(textarea:focus) .gtt-native-tags,
+.Vc4gZd:has([contenteditable="true"]:focus) .gtt-native-tags {
+  display: none;
 }
 
 .gtt-list-badge {

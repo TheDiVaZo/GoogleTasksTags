@@ -1,0 +1,450 @@
+import { TagParser } from '../domain/TagParser';
+import type { ThemeAdapter } from './ThemeAdapter';
+
+const TITLE_FIELD_PATTERN = /название|title/i;
+const NOTES_FIELD_PATTERN = /описан|информац|detail|note|desc/i;
+
+function isOwnTagNode(node: Node): boolean {
+  return node instanceof Element && node.matches('[data-gtt-native-tags]');
+}
+
+function isOnlyOwnTagMutation(mutation: MutationRecord): boolean {
+  if (mutation.type !== 'childList') {
+    return false;
+  }
+  const changedCount = mutation.addedNodes.length + mutation.removedNodes.length;
+  if (changedCount === 0) {
+    return false;
+  }
+  for (const node of Array.from(mutation.addedNodes)) {
+    if (!isOwnTagNode(node)) {
+      return false;
+    }
+  }
+  for (const node of Array.from(mutation.removedNodes)) {
+    if (!isOwnTagNode(node)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export interface NativeTagRendererOptions {
+  onDomTagsChange?: (counts: Map<string, number>) => void;
+  getFallbackTagsByTaskId?: (taskId: string) => string[] | null;
+}
+
+/**
+ * Renders visual `.gtt-tag-chip` badges on native Google Tasks cards in both
+ * "Все задачи" (`A2loib`) and "Помеченные" (`dtz5Jf` / `Vc4gZd`) views,
+ * hides tasks (and their subtasks) whose tags are disabled in the sidebar "Теги" section,
+ * and reports DOM-discovered tags without altering Google's raw task description text.
+ */
+export class NativeTagRenderer {
+  private observer: MutationObserver | null = null;
+  private unsubscribeTheme: (() => void) | null = null;
+  private rafId: number | null = null;
+  private isDarkTheme = false;
+  private started = false;
+  private hiddenTags = new Set<string>();
+  private lastDomTagsSignature = '';
+
+  constructor(
+    private readonly themeAdapter: ThemeAdapter,
+    private readonly options: NativeTagRendererOptions = {},
+  ) {}
+
+  start(): void {
+    if (this.started) {
+      return;
+    }
+    this.started = true;
+
+    this.unsubscribeTheme = this.themeAdapter.subscribe((isDark) => {
+      this.isDarkTheme = isDark;
+      this.syncThemeClasses();
+    });
+
+    this.syncAll();
+
+    this.observer = new MutationObserver((mutations) => {
+      for (const mutation of mutations) {
+        if (isOnlyOwnTagMutation(mutation)) {
+          continue;
+        }
+        const target =
+          mutation.target instanceof Element ? mutation.target : mutation.target.parentElement;
+        if (
+          target?.closest(
+            '.gtt-root, [data-gtt-nav-list], [data-gtt-nav-item], [data-gtt-tags-section], [data-gtt-native-tags]',
+          )
+        ) {
+          continue;
+        }
+        this.scheduleSync();
+        break;
+      }
+    });
+
+    if (document.body) {
+      this.observer.observe(document.body, {
+        childList: true,
+        subtree: true,
+        characterData: true,
+        attributes: true,
+        attributeFilter: [
+          'data-rendered-value',
+          'data-is-empty',
+          'data-is-editing',
+          'data-parent-task-id',
+          'data-is-subtask',
+          'title',
+        ],
+      });
+    }
+
+    document.addEventListener('input', this.handleNativeInput, true);
+  }
+
+  stop(): void {
+    if (!this.started) {
+      return;
+    }
+    this.started = false;
+
+    document.removeEventListener('input', this.handleNativeInput, true);
+    this.observer?.disconnect();
+    this.observer = null;
+    this.unsubscribeTheme?.();
+    this.unsubscribeTheme = null;
+
+    if (this.rafId !== null) {
+      window.cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+
+    this.lastDomTagsSignature = '';
+    document.querySelectorAll('[data-gtt-native-tags]').forEach((el) => el.remove());
+    document.querySelectorAll('.gtt-native-task-hidden').forEach((el) => {
+      el.classList.remove('gtt-native-task-hidden');
+    });
+  }
+
+  setHiddenTags(hiddenTags: ReadonlySet<string>): void {
+    this.hiddenTags = new Set(hiddenTags);
+    if (this.started) {
+      this.syncAll();
+    }
+  }
+
+  scheduleSync(): void {
+    if (!this.started || this.rafId !== null) {
+      return;
+    }
+    this.rafId = window.requestAnimationFrame(() => {
+      this.rafId = null;
+      this.syncAll();
+    });
+  }
+
+  private readonly handleNativeInput = (event: Event): void => {
+    const target = event.target;
+    if (!(target instanceof HTMLTextAreaElement)) {
+      return;
+    }
+    if (target.closest('.gtt-root')) {
+      return;
+    }
+    if (target.closest('[data-task-id]')) {
+      this.scheduleSync();
+    }
+  };
+
+  private syncThemeClasses(): void {
+    document.querySelectorAll<HTMLElement>('[data-gtt-native-tags]').forEach((el) => {
+      el.classList.toggle('gtt-theme-dark', this.isDarkTheme);
+      el.classList.toggle('gtt-theme-light', !this.isDarkTheme);
+    });
+  }
+
+  private syncAll(): void {
+    const taskNodes = document.querySelectorAll<HTMLElement>('[data-task-id]');
+    const parentTasks: HTMLElement[] = [];
+    const subtasks: HTMLElement[] = [];
+
+    for (const taskEl of taskNodes) {
+      if (taskEl.closest('.gtt-root')) {
+        continue;
+      }
+      // Google Tasks attaches `data-task-id` to nested date/menu sub-controllers as well;
+      // only process the outermost task card element.
+      if (taskEl.parentElement?.closest('[data-task-id]')) {
+        continue;
+      }
+      if (this.isSubtaskElement(taskEl)) {
+        subtasks.push(taskEl);
+      } else {
+        parentTasks.push(taskEl);
+      }
+    }
+
+    const hiddenParentIds = new Set<string>();
+    const domTagCounts = new Map<string, number>();
+
+    for (const taskEl of parentTasks) {
+      const taskId = taskEl.getAttribute('data-task-id')?.trim() ?? '';
+      const tags = this.syncParentTaskElement(taskEl, taskId);
+
+      if (tags.length > 0) {
+        const isCompleted = this.isCompletedTaskElement(taskEl);
+        const increment = isCompleted ? 0 : 1;
+        for (const tag of tags) {
+          domTagCounts.set(tag, (domTagCounts.get(tag) ?? 0) + increment);
+        }
+      }
+
+      const shouldHide =
+        this.hiddenTags.size > 0 &&
+        tags.some((tag) => this.hiddenTags.has(tag)) &&
+        !this.isActivelyEditingTask(taskEl);
+
+      this.setTaskHidden(taskEl, shouldHide);
+      if (shouldHide && taskId) {
+        hiddenParentIds.add(taskId);
+      }
+    }
+
+    for (const subtaskEl of subtasks) {
+      this.removeTagsContainer(subtaskEl);
+      const parentId = subtaskEl.getAttribute('data-parent-task-id')?.trim() ?? '';
+      this.setTaskHidden(subtaskEl, parentId.length > 0 && hiddenParentIds.has(parentId));
+    }
+
+    if (this.options.onDomTagsChange) {
+      const signature = Array.from(domTagCounts.entries())
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([tag, count]) => `${tag}:${count}`)
+        .join('|');
+      if (signature !== this.lastDomTagsSignature) {
+        this.lastDomTagsSignature = signature;
+        this.options.onDomTagsChange(domTagCounts);
+      }
+    }
+  }
+
+  private syncParentTaskElement(taskEl: HTMLElement, taskId: string): string[] {
+    const rawNotes = this.extractDescriptionText(taskEl);
+    let { tags } = TagParser.parse(rawNotes);
+
+    if (tags.length === 0 && !rawNotes.trim() && taskId && this.options.getFallbackTagsByTaskId) {
+      const fallback = this.options.getFallbackTagsByTaskId(taskId);
+      if (fallback && fallback.length > 0) {
+        tags = fallback;
+      }
+    }
+
+    if (tags.length === 0) {
+      this.removeTagsContainer(taskEl);
+      return [];
+    }
+
+    const mount = this.findMountTarget(taskEl);
+    if (!mount) {
+      return tags;
+    }
+
+    const tagsKey = tags.join('\0');
+    const existing = taskEl.querySelector<HTMLElement>('[data-gtt-native-tags]');
+
+    if (existing && existing.parentElement === mount.parent && existing.dataset.gttTagsKey === tagsKey) {
+      existing.classList.toggle('gtt-theme-dark', this.isDarkTheme);
+      existing.classList.toggle('gtt-theme-light', !this.isDarkTheme);
+      return tags;
+    }
+
+    const container = existing ?? document.createElement('div');
+    container.className = this.isDarkTheme
+      ? 'gtt-native-tags gtt-theme-dark'
+      : 'gtt-native-tags gtt-theme-light';
+    container.dataset.gttNativeTags = 'true';
+    container.dataset.gttTagsKey = tagsKey;
+
+    const fragment = document.createDocumentFragment();
+    for (const tag of tags) {
+      const chip = document.createElement('span');
+      chip.className = 'gtt-tag-chip';
+      chip.textContent = tag;
+      fragment.appendChild(chip);
+    }
+    container.replaceChildren(fragment);
+
+    if (mount.afterElement && mount.afterElement.parentElement === mount.parent) {
+      if (container.previousElementSibling !== mount.afterElement) {
+        mount.afterElement.insertAdjacentElement('afterend', container);
+      }
+    } else if (container.parentElement !== mount.parent) {
+      mount.parent.appendChild(container);
+    }
+
+    return tags;
+  }
+
+  private setTaskHidden(taskEl: HTMLElement, hidden: boolean): void {
+    const host = taskEl.closest<HTMLElement>('[role="listitem"]') ?? taskEl;
+    if (host.classList.contains('gtt-native-task-hidden') !== hidden) {
+      host.classList.toggle('gtt-native-task-hidden', hidden);
+    }
+  }
+
+  private isCompletedTaskElement(taskEl: HTMLElement): boolean {
+    return (
+      taskEl.classList.contains('meoBpd') ||
+      taskEl.classList.contains('hH0tic') ||
+      taskEl.closest('.meoBpd, .hH0tic') !== null
+    );
+  }
+
+  private isActivelyEditingTask(taskEl: HTMLElement): boolean {
+    if (taskEl.querySelector('[data-is-editing="true"]')) {
+      return true;
+    }
+    const active = document.activeElement;
+    if (
+      active instanceof HTMLElement &&
+      taskEl.contains(active) &&
+      active.matches('textarea, input, [contenteditable="true"]')
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  private removeTagsContainer(taskEl: HTMLElement): void {
+    taskEl.querySelectorAll('[data-gtt-native-tags]').forEach((el) => el.remove());
+  }
+
+  private isSubtaskElement(taskEl: HTMLElement): boolean {
+    const parentId = taskEl.getAttribute('data-parent-task-id');
+    if (parentId && parentId.trim().length > 0) {
+      return true;
+    }
+    return taskEl.getAttribute('data-is-subtask') === 'true';
+  }
+
+  /**
+   * Reads the raw task description from native Google Tasks DOM without modifying it.
+   * Supports both "Все задачи" (`A2loib`) and "Помеченные" (`Vc4gZd`) card structures,
+   * in read mode and live inline edit mode.
+   */
+  private extractDescriptionText(taskEl: HTMLElement): string {
+    // 1. "Все задачи" layout (`[jsname="ij8cu"]` / `[jsname="NorrI"]`)
+    const allTasksDescBox = taskEl.querySelector<HTMLElement>('[jsname="ij8cu"]');
+    if (allTasksDescBox) {
+      const descGroup = allTasksDescBox.querySelector<HTMLElement>('[jsname="NorrI"]');
+      if (descGroup?.getAttribute('data-is-editing') === 'true') {
+        const activeTextarea = descGroup.querySelector<HTMLTextAreaElement>('textarea');
+        if (activeTextarea) {
+          return activeTextarea.value;
+        }
+      }
+      if (allTasksDescBox.getAttribute('data-is-empty') === 'true') {
+        return '';
+      }
+      if (descGroup) {
+        const rendered = descGroup.getAttribute('data-rendered-value');
+        if (rendered !== null) {
+          return rendered;
+        }
+        const blob = descGroup.querySelector<HTMLElement>('[jsname="ok3btb"]');
+        if (blob) {
+          return blob.textContent ?? '';
+        }
+      }
+      const fallbackTextarea = allTasksDescBox.querySelector<HTMLTextAreaElement>('textarea');
+      if (fallbackTextarea && !fallbackTextarea.closest('[data-is-editing="false"]')) {
+        return fallbackTextarea.value;
+      }
+      return allTasksDescBox.textContent ?? '';
+    }
+
+    // 2. "Помеченные" layout (`.Vc4gZd` / `.lRTrVc` / inline edit `<textarea>`)
+    const starredDesc = taskEl.querySelector<HTMLElement>('.lRTrVc');
+    if (starredDesc) {
+      const textarea = starredDesc.querySelector<HTMLTextAreaElement>('textarea');
+      return textarea ? textarea.value : (starredDesc.textContent ?? '');
+    }
+
+    // Live edit textarea in "Помеченные" or alternative layout
+    const textareas = taskEl.querySelectorAll<HTMLTextAreaElement>('textarea');
+    for (const ta of textareas) {
+      const label = `${ta.getAttribute('aria-label') ?? ''} ${ta.placeholder ?? ''}`;
+      if (TITLE_FIELD_PATTERN.test(label)) {
+        continue;
+      }
+      if (NOTES_FIELD_PATTERN.test(label) || ta.value.includes(':tags:')) {
+        return ta.value;
+      }
+    }
+
+    // Resilient fallback if Google renames `.lRTrVc` in "Помеченные":
+    // look inside the text column (`.Im3aY` / `.jl0T2c`), skipping title, chips, and menus.
+    const textColumn = taskEl.querySelector<HTMLElement>('.Im3aY, .jl0T2c');
+    if (textColumn) {
+      for (const child of Array.from(textColumn.children)) {
+        if (!(child instanceof HTMLElement)) {
+          continue;
+        }
+        if (
+          child.classList.contains('tpCEjc') ||
+          child.classList.contains('IBSSZb') ||
+          child.classList.contains('rLmHQ') ||
+          child.hasAttribute('data-gtt-native-tags') ||
+          child.matches('button, [role="menu"]')
+        ) {
+          continue;
+        }
+        const ariaLabel = child.getAttribute('aria-label') ?? '';
+        if (TITLE_FIELD_PATTERN.test(ariaLabel)) {
+          continue;
+        }
+        const text = child.textContent ?? '';
+        if (text.includes(':tags:')) {
+          return text;
+        }
+      }
+    }
+
+    return '';
+  }
+
+  private findMountTarget(
+    taskEl: HTMLElement,
+  ): { parent: HTMLElement; afterElement: HTMLElement | null } | null {
+    // 1. "Все задачи" layout: mount inside `.bZ0Lef` right after `[jsname="o1L2mb"]` (or `[jsname="ij8cu"]`)
+    const allTasksMeta = taskEl.querySelector<HTMLElement>('[jsname="o1L2mb"]');
+    if (allTasksMeta?.parentElement) {
+      return { parent: allTasksMeta.parentElement, afterElement: allTasksMeta };
+    }
+    const allTasksDesc = taskEl.querySelector<HTMLElement>('[jsname="ij8cu"]');
+    if (allTasksDesc?.parentElement) {
+      return { parent: allTasksDesc.parentElement, afterElement: allTasksDesc };
+    }
+
+    // 2. "Помеченные" layout: mount inside `.Im3aY` right after `.IBSSZb` (or at end of `.Im3aY`)
+    const starredBody = taskEl.querySelector<HTMLElement>('.Im3aY');
+    if (starredBody) {
+      const chipsRow = starredBody.querySelector<HTMLElement>('.IBSSZb');
+      return {
+        parent: starredBody,
+        afterElement: chipsRow && chipsRow.parentElement === starredBody ? chipsRow : null,
+      };
+    }
+
+    const starredColumn = taskEl.querySelector<HTMLElement>('.jl0T2c');
+    if (starredColumn) {
+      return { parent: starredColumn, afterElement: null };
+    }
+
+    return null;
+  }
+}

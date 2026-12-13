@@ -160,11 +160,27 @@ export class DomBridge {
       }, 1500);
     };
 
+    const isExtensionNode = (node: Node): boolean =>
+      node instanceof Element &&
+      node.matches(
+        '[data-gtt-native-tags], [data-gtt-nav-list], [data-gtt-nav-item], [data-gtt-tags-section], .gtt-root',
+      );
+
     const observer = new MutationObserver((mutations) => {
       for (const mutation of mutations) {
         const target = mutation.target as Element | null;
-        if (target?.closest?.('.gtt-root') || target?.closest?.('[data-gtt-nav-item]')) {
+        if (
+          target?.closest?.(
+            '.gtt-root, [data-gtt-nav-item], [data-gtt-nav-list], [data-gtt-tags-section], [data-gtt-native-tags]',
+          )
+        ) {
           continue;
+        }
+        if (mutation.type === 'childList') {
+          const nodes = [...Array.from(mutation.addedNodes), ...Array.from(mutation.removedNodes)];
+          if (nodes.length > 0 && nodes.every(isExtensionNode)) {
+            continue;
+          }
         }
         schedule();
         break;
