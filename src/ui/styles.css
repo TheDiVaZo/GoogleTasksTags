@@ -61,8 +61,10 @@
 .gtt-nav-item.gtt-theme-light {
   --gtt-bg: #f8fafd;
   --gtt-card-bg: #ffffff;
+  --gtt-column-border: #f1f3f4;
+  --gtt-row-hover-bg: #f0f4f9;
   --gtt-surface-subtle: #f0f4f9;
-  --gtt-hover-bg: rgba(31, 31, 31, 0.06);
+  --gtt-hover-bg: rgba(31, 31, 31, 0.08);
   --gtt-text: #1f1f1f;
   --gtt-text-muted: #444746;
   --gtt-border: #e0e3eb;
@@ -84,16 +86,18 @@
 .gtt-nav-item.gtt-theme-dark {
   --gtt-bg: #1b1b1b;
   --gtt-card-bg: #131314;
-  --gtt-surface-subtle: #282a2d;
-  --gtt-hover-bg: rgba(232, 234, 237, 0.08);
+  --gtt-column-border: transparent;
+  --gtt-row-hover-bg: #1e1f20;
+  --gtt-surface-subtle: #282a2c;
+  --gtt-hover-bg: rgba(232, 234, 237, 0.1);
   --gtt-text: #e3e3e3;
-  --gtt-text-muted: #9aa0a6;
-  --gtt-border: #3c4043;
+  --gtt-text-muted: #c4c7c5;
+  --gtt-border: #444746;
   --gtt-accent: #a8c7fa;
   --gtt-accent-text: #062e6f;
   --gtt-nav-active-bg: #004a77;
   --gtt-nav-active-text: #c2e7ff;
-  --gtt-tag-bg: #282a2d;
+  --gtt-tag-bg: #282a2c;
   --gtt-tag-text: #a8c7fa;
   --gtt-highlight-bg: #fbbc04;
   --gtt-highlight-text: #1f1f1f;
@@ -240,9 +244,8 @@
   gap: 8px;
   padding: 6px 12px 6px 16px;
   background-color: var(--gtt-card-bg);
-  border: 1px solid var(--gtt-border);
+  border: 1px solid var(--gtt-column-border);
   border-radius: 28px;
-  box-shadow: var(--gtt-shadow-card);
   transition: border-color 140ms ease, box-shadow 140ms ease;
 }
 
@@ -339,9 +342,8 @@
   height: fit-content;
   max-height: 100%;
   background-color: var(--gtt-card-bg);
-  border: 1px solid var(--gtt-border);
+  border: 1px solid var(--gtt-column-border);
   border-radius: 16px;
-  box-shadow: var(--gtt-shadow-card);
   overflow: hidden;
 }
 
@@ -428,9 +430,13 @@
   transition: background-color 110ms ease;
 }
 
+.gtt-task-row:has(.gtt-starred) {
+  padding-right: 38px;
+}
+
 .gtt-task-row:hover,
 .gtt-task-row:focus-within {
-  background-color: var(--gtt-hover-bg);
+  background-color: var(--gtt-row-hover-bg);
 }
 
 .gtt-subtasks-list {
@@ -444,6 +450,10 @@
 
 .gtt-subtask-row {
   padding: 6px 8px;
+}
+
+.gtt-subtask-row:has(.gtt-starred) {
+  padding-right: 34px;
 }
 
 .gtt-check-btn {
@@ -567,12 +577,36 @@
   border-radius: 2px;
 }
 
-/* Task row hover actions */
+/* Task row hover actions — overlay over text on hover like native Google Tasks */
 .gtt-task-actions {
-  flex-shrink: 0;
+  position: absolute;
+  top: 5px;
+  right: 6px;
+  z-index: 2;
   display: flex;
   align-items: center;
   gap: 2px;
+  padding-left: 2px;
+  border-radius: 0 8px 8px 0;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease, background-color 110ms ease;
+}
+
+.gtt-subtask-row .gtt-task-actions {
+  top: 3px;
+  right: 4px;
+}
+
+.gtt-task-actions::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -24px;
+  width: 24px;
+  background: linear-gradient(to right, transparent, var(--gtt-row-hover-bg));
+  pointer-events: none;
   opacity: 0;
   transition: opacity 120ms ease;
 }
@@ -580,10 +614,27 @@
 .gtt-task-row:hover .gtt-task-actions,
 .gtt-task-row:focus-within .gtt-task-actions {
   opacity: 1;
+  pointer-events: auto;
+  background-color: var(--gtt-row-hover-bg);
 }
 
-.gtt-task-actions:has(.gtt-starred) {
+.gtt-task-row:hover .gtt-task-actions::before,
+.gtt-task-row:focus-within .gtt-task-actions::before {
   opacity: 1;
+}
+
+.gtt-task-row:not(:hover):not(:focus-within) .gtt-task-actions:has(.gtt-starred) {
+  opacity: 1;
+  pointer-events: auto;
+  background-color: transparent;
+}
+
+.gtt-task-row:not(:hover):not(:focus-within) .gtt-task-actions:has(.gtt-starred)::before {
+  opacity: 0;
+}
+
+.gtt-task-row:not(:hover):not(:focus-within) .gtt-task-actions:has(.gtt-starred) .gtt-icon-btn:not(.gtt-starred) {
+  display: none;
 }
 
 .gtt-icon-btn {

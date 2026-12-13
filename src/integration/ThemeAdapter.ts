@@ -20,6 +20,11 @@ export class ThemeAdapter {
   private mediaQuery: MediaQueryList | null = null;
   private observer: MutationObserver | null = null;
   private targets = new Set<HTMLElement>();
+  private listeners = new Set<(isDark: boolean) => void>();
+
+  isDark(): boolean {
+    return this.detectDarkTheme();
+  }
 
   attach(target: HTMLElement): () => void {
     this.targets.add(target);
@@ -31,15 +36,35 @@ export class ThemeAdapter {
 
     return () => {
       this.targets.delete(target);
-      if (this.targets.size === 0) {
+      if (this.targets.size === 0 && this.listeners.size === 0) {
+        this.stopWatching();
+      }
+    };
+  }
+
+  subscribe(listener: (isDark: boolean) => void): () => void {
+    this.listeners.add(listener);
+    listener(this.detectDarkTheme());
+
+    if (!this.observer) {
+      this.startWatching();
+    }
+
+    return () => {
+      this.listeners.delete(listener);
+      if (this.targets.size === 0 && this.listeners.size === 0) {
         this.stopWatching();
       }
     };
   }
 
   syncAll(): void {
+    const isDark = this.detectDarkTheme();
     for (const target of this.targets) {
-      this.applyToTarget(target);
+      this.applyToTarget(target, isDark);
+    }
+    for (const listener of this.listeners) {
+      listener(isDark);
     }
   }
 
@@ -83,20 +108,26 @@ export class ThemeAdapter {
     return null;
   }
 
-  private applyToTarget(target: HTMLElement): void {
-    const isDark = this.detectDarkTheme();
+  private applyToTarget(target: HTMLElement, isDark = this.detectDarkTheme()): void {
     target.classList.toggle('gtt-theme-dark', isDark);
     target.classList.toggle('gtt-theme-light', !isDark);
 
+    // Native Google Tasks uses --tasks-surface-container-low for the outer board backdrop
+    // (#f8fafd light / #1b1b1b dark) and --tasks-list-background for the column cards
+    // (#ffffff light / #131314 dark).
     const surfaceBg = this.readHostVar([
-      '--tasks-body-background',
+      '--tasks-surface-container-low',
       '--gm3-sys-color-surface-container-low',
-      '--gm3-sys-color-background',
     ]);
     const cardBg = this.readHostVar([
-      '--tasks-surface-container-low',
+      '--tasks-list-background',
       '--gm3-sys-color-surface',
-      '--gm3-sys-color-surface-container-lowest',
+      '--gm3-sys-color-background',
+    ]);
+    const columnBorder = this.readHostVar(['--multilist-el-list-layout-border-color']);
+    const rowHoverBg = this.readHostVar([
+      '--tasks-editing-task-background',
+      '--gm3-sys-color-surface-container',
     ]);
     const textPrimary = this.readHostVar(['--gm3-sys-color-on-surface']);
     const textSecondary = this.readHostVar(['--gm3-sys-color-on-surface-variant']);
@@ -115,6 +146,8 @@ export class ThemeAdapter {
 
     setOrClear('--gtt-bg', surfaceBg);
     setOrClear('--gtt-card-bg', cardBg);
+    setOrClear('--gtt-column-border', columnBorder);
+    setOrClear('--gtt-row-hover-bg', rowHoverBg);
     setOrClear('--gtt-text', textPrimary);
     setOrClear('--gtt-text-muted', textSecondary);
     setOrClear('--gtt-accent', accent);
