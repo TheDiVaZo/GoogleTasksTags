@@ -1,11 +1,14 @@
 import { RepositoryError, TaskRepository } from '../data/TaskRepository';
 import { TaskService } from '../data/TaskService';
 import { type NativeTaskLookup, TaskStore } from '../data/TaskStore';
+import { i18n, t } from '../i18n/i18n';
 import { DomBridge } from '../integration/DomBridge';
 import { NativeTagRenderer } from '../integration/NativeTagRenderer';
 import { Navigation } from '../integration/Navigation';
 import { PageObserver } from '../integration/PageObserver';
 import { ThemeAdapter } from '../integration/ThemeAdapter';
+import type { ExtensionSettings } from '../settings/settingsSchema';
+import { SettingsStore } from '../settings/SettingsStore';
 import type { ExtensionTab, TagFilterItem } from '../shared/types';
 import { createAuthBanner } from '../ui/AuthBanner';
 import { closeAllFloatingPopups, syncAllFloatingPopupThemes } from '../ui/popupManager';
@@ -21,6 +24,7 @@ type AppState =
 
 class GoogleTasksTagsApp {
   private readonly store = new TaskStore();
+  private readonly settingsStore = new SettingsStore();
   private readonly domBridge = new DomBridge();
   private readonly themeAdapter = new ThemeAdapter();
   private readonly nativeTagRenderer: NativeTagRenderer;
@@ -41,11 +45,15 @@ class GoogleTasksTagsApp {
   private unsubscribePopupTheme: (() => void) | null = null;
   private stopNativeObserver: (() => void) | null = null;
   private unsubscribeStore: (() => void) | null = null;
+  private unsubscribeSettings: (() => void) | null = null;
+  private unsubscribeHiddenTags: (() => void) | null = null;
   private toastEl: HTMLElement | null = null;
   private toastTimer: number | null = null;
 
   private appState: AppState = { status: 'ready' };
   private domTagCounts = new Map<string, number>();
+  private lastPersistHiddenTags = this.settingsStore.get().persistHiddenTags;
+  private settingsLoaded = false;
   private isRouteMounted = false;
   private hasLoadedOnce = false;
   private nativeChangedWhileAway = false;
@@ -129,6 +137,16 @@ class GoogleTasksTagsApp {
     }
     this.isRouteMounted = true;
 
+    this.settingsLoaded = false;
+    this.applySettings(this.settingsStore.get(), false);
+    this.settingsStore.startSyncListener();
+    this.unsubscribeSettings = this.settingsStore.subscribe((settings) => {
+      this.applySettings(settings, this.settingsLoaded);
+    });
+    this.unsubscribeHiddenTags = this.settingsStore.subscribeHiddenTags((tags) => {
+      this.applyExternalHiddenTags(tags);
+    });
+
     this.navigation.start();
     this.nativeTagRenderer.setHiddenTags(this.store.getHiddenTags());
     this.nativeTagRenderer.start();
@@ -153,6 +171,8 @@ class GoogleTasksTagsApp {
 
     window.addEventListener('focus', this.handleWindowFocus);
 
+    void this.initSettings();
+
     if (!this.hasLoadedOnce) {
       void this.trySilentInitialLoad();
     }
@@ -163,6 +183,7 @@ class GoogleTasksTagsApp {
       return;
     }
     this.isRouteMounted = false;
+    this.settingsLoaded = false;
 
     closeAllFloatingPopups();
     window.removeEventListener('focus', this.handleWindowFocus);
@@ -175,10 +196,102 @@ class GoogleTasksTagsApp {
     this.unsubscribeStore?.();
     this.unsubscribeStore = null;
 
+    this.unsubscribeSettings?.();
+    this.unsubscribeSettings = null;
+
+    this.unsubscribeHiddenTags?.();
+    this.unsubscribeHiddenTags = null;
+    this.settingsStore.stopSyncListener();
+
     this.nativeTagRenderer.stop();
     this.navigation.setActiveTab(null, false);
     this.navigation.stop();
     this.teardownOverlay();
+  }
+
+  private async initSettings(): Promise<void> {
+    const settings = await this.settingsStore.load();
+    if (!this.isRouteMounted) {
+      return;
+    }
+    this.settingsLoaded = true;
+    this.applySettings(settings, false);
+
+    if (settings.persistHiddenTags) {
+      const savedHiddenTags = await this.settingsStore.loadHiddenTags();
+      if (!this.isRouteMounted || !this.settingsStore.get().persistHiddenTags) {
+        return;
+      }
+      this.applyHiddenTags(savedHiddenTags);
+    }
+  }
+
+  private applySettings(settings: ExtensionSettings, handlePersistTransition: boolean): void {
+    const localeChanged = i18n.setLanguageSetting(settings.language, { includePageLocale: true });
+
+    this.navigation.setVisibilitySettings({
+      showSearchTab: settings.showSearchTab,
+      showTagsTab: settings.showTagsTab,
+      showSidebarTagsSection: settings.showSidebarTagsSection,
+    });
+
+    this.nativeTagRenderer.setSettings({
+      showNativeTags: settings.showNativeTags,
+      showNativeColumnCounts: settings.showNativeColumnCounts,
+      showNativeListsToolbar: settings.showNativeListsToolbar,
+    });
+
+    this.searchView.setSettings({
+      showListBadge: settings.showListBadge,
+      showListBadgeIcon: settings.showListBadgeIcon,
+    });
+
+    this.tagsView.setSettings({
+      tagsSortOrder: settings.tagsSortOrder,
+      showListBadge: settings.showListBadge,
+      showListBadgeIcon: settings.showListBadgeIcon,
+    });
+
+    if (localeChanged) {
+      closeAllFloatingPopups();
+      this.navigation.refreshLocale();
+      this.nativeTagRenderer.refreshLocale();
+      this.searchView.refreshLocale();
+      this.tagsView.refreshLocale();
+      this.renderActiveView();
+    }
+
+    if (handlePersistTransition) {
+      if (this.lastPersistHiddenTags && !settings.persistHiddenTags) {
+        void this.settingsStore.clearHiddenTags();
+      } else if (!this.lastPersistHiddenTags && settings.persistHiddenTags) {
+        const currentHidden = this.store.getHiddenTags();
+        if (currentHidden.size > 0) {
+          void this.settingsStore.saveHiddenTags(currentHidden);
+        } else {
+          void this.settingsStore.loadHiddenTags().then((savedHiddenTags) => {
+            if (this.isRouteMounted && this.settingsStore.get().persistHiddenTags) {
+              this.applyHiddenTags(savedHiddenTags);
+            }
+          });
+        }
+      }
+    }
+
+    this.lastPersistHiddenTags = settings.persistHiddenTags;
+  }
+
+  private applyExternalHiddenTags(tags: string[]): void {
+    if (!this.settingsStore.get().persistHiddenTags) {
+      return;
+    }
+    this.applyHiddenTags(tags);
+  }
+
+  private applyHiddenTags(tags: string[]): void {
+    this.store.setHiddenTags(new Set(tags));
+    this.nativeTagRenderer.setHiddenTags(this.store.getHiddenTags());
+    this.syncSidebarTags();
   }
 
   private async trySilentInitialLoad(): Promise<void> {
@@ -196,8 +309,12 @@ class GoogleTasksTagsApp {
 
   private handleTagToggle(tag: string): void {
     this.store.toggleTagVisibility(tag);
-    this.nativeTagRenderer.setHiddenTags(this.store.getHiddenTags());
+    const hiddenTags = this.store.getHiddenTags();
+    this.nativeTagRenderer.setHiddenTags(hiddenTags);
     this.syncSidebarTags();
+    if (this.settingsStore.get().persistHiddenTags) {
+      void this.settingsStore.saveHiddenTags(hiddenTags);
+    }
   }
 
   private syncSidebarTags(): void {
@@ -275,13 +392,13 @@ class GoogleTasksTagsApp {
             const msg =
               signInError instanceof Error
                 ? signInError.message
-                : 'Не удалось войти в Google Tasks для изменения тегов.';
+                : t('service.error.sign_in_tags');
             this.showToast(msg, 'error');
             return false;
           }
         } else {
           const msg =
-            error instanceof Error ? error.message : 'Не удалось синхронизировать задачи.';
+            error instanceof Error ? error.message : t('service.error.sync_tasks');
           this.showToast(msg, 'error');
           return false;
         }
@@ -290,7 +407,7 @@ class GoogleTasksTagsApp {
     }
 
     if (!task) {
-      this.showToast('Не удалось найти задачу для обновления тегов.', 'error');
+      this.showToast(t('service.error.task_not_found_tags'), 'error');
       return false;
     }
 
@@ -450,7 +567,7 @@ class GoogleTasksTagsApp {
       this.hasLoadedOnce = true;
       this.appState = { status: 'ready' };
       if (showLoadingToast) {
-        this.showToast('Задачи синхронизированы с Google Tasks', 'info');
+        this.showToast(t('service.toast.synced'), 'info');
       }
     } catch (error) {
       if (error instanceof RepositoryError) {
@@ -464,7 +581,7 @@ class GoogleTasksTagsApp {
       } else {
         this.appState = {
           status: 'api_error',
-          message: error instanceof Error ? error.message : 'Ошибка загрузки задач.',
+          message: error instanceof Error ? error.message : t('service.error.load_tasks'),
         };
       }
     } finally {
@@ -480,7 +597,7 @@ class GoogleTasksTagsApp {
       await this.repository.signIn();
       await this.loadTasks(false);
     } catch (error) {
-      const msg = error instanceof Error ? error.message : 'Не удалось выполнить вход.';
+      const msg = error instanceof Error ? error.message : t('service.error.sign_in');
       this.showToast(msg, 'error');
     }
   }

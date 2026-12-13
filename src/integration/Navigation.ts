@@ -1,3 +1,4 @@
+import { t } from '../i18n/i18n';
 import type { ExtensionTab, SidebarListVisibilityEntry, TagFilterItem } from '../shared/types';
 import { simulateUserClick } from './DomBridge';
 import type { ThemeAdapter } from './ThemeAdapter';
@@ -5,6 +6,12 @@ import { Icons } from '../ui/icons';
 
 const STARRED_LABELS = new Set(['помеченные', 'starred', 'избранные']);
 const ALL_TASKS_LABELS = new Set(['все задачи', 'all tasks']);
+
+export interface NavigationVisibilitySettings {
+  showSearchTab: boolean;
+  showTagsTab: boolean;
+  showSidebarTagsSection: boolean;
+}
 
 interface NavAnchor {
   anchorRow: HTMLElement;
@@ -30,6 +37,11 @@ export class Navigation {
   private tagsListEl: HTMLElement | null = null;
   private tagsSectionExpanded = true;
   private tagFilterItems: TagFilterItem[] = [];
+  private visibilitySettings: NavigationVisibilitySettings = {
+    showSearchTab: true,
+    showTagsTab: true,
+    showSidebarTagsSection: true,
+  };
   private detachTagsSectionTheme: (() => void) | null = null;
   private themeDetachers: Array<() => void> = [];
   private remountRafId: number | null = null;
@@ -146,6 +158,73 @@ export class Navigation {
     }
   }
 
+  setVisibilitySettings(settings: NavigationVisibilitySettings): void {
+    const changed =
+      this.visibilitySettings.showSearchTab !== settings.showSearchTab ||
+      this.visibilitySettings.showTagsTab !== settings.showTagsTab ||
+      this.visibilitySettings.showSidebarTagsSection !== settings.showSidebarTagsSection;
+    if (!changed) {
+      return;
+    }
+
+    this.visibilitySettings = { ...settings };
+
+    if (
+      (this.activeTab === 'search' && !this.visibilitySettings.showSearchTab) ||
+      (this.activeTab === 'tags' && !this.visibilitySettings.showTagsTab)
+    ) {
+      this.setActiveTab(null, true);
+    }
+
+    this.applyNavVisibility();
+
+    if (this.started) {
+      if (!this.isNavMounted()) {
+        this.ensureMounted();
+      }
+      this.ensureTagsSectionMounted();
+    }
+  }
+
+  refreshLocale(): void {
+    if (this.searchNavBtn) {
+      const searchLabel = t('nav.tab.search');
+      this.searchNavBtn.setAttribute('aria-label', searchLabel);
+      const labelEl = this.searchNavBtn.querySelector<HTMLElement>('.gtt-nav-label');
+      if (labelEl) {
+        labelEl.textContent = searchLabel;
+      }
+    }
+
+    if (this.tagsNavBtn) {
+      const tagsLabel = t('nav.tab.tags');
+      this.tagsNavBtn.setAttribute('aria-label', tagsLabel);
+      const labelEl = this.tagsNavBtn.querySelector<HTMLElement>('.gtt-nav-label');
+      if (labelEl) {
+        labelEl.textContent = tagsLabel;
+      }
+    }
+
+    if (this.tagsSectionEl) {
+      const sectionTitle = t('nav.tags_section.title');
+      this.tagsSectionEl.setAttribute('aria-label', sectionTitle);
+      const titleEl = this.tagsSectionEl.querySelector<HTMLElement>('.gtt-tags-section-title');
+      if (titleEl) {
+        titleEl.textContent = sectionTitle;
+      }
+      const toggleBtn = this.tagsSectionEl.querySelector<HTMLElement>('.gtt-tags-section-toggle');
+      if (toggleBtn) {
+        toggleBtn.setAttribute('aria-label', t('nav.tags_section.toggle_aria'));
+      }
+    }
+
+    if (this.tagsListEl) {
+      this.tagsListEl.setAttribute('aria-label', t('nav.tags_section.list_aria'));
+    }
+
+    this.renderTagFilterItems();
+  }
+
   /**
    * Switches Google Tasks' native sidebar to "Все задачи" ("All tasks") if it is not already active.
    * Returns true when a tab switch click was dispatched.
@@ -231,7 +310,9 @@ export class Navigation {
       return false;
     }
 
-    if (!this.isElementVisible(this.navListEl)) {
+    const anyCustomTabVisible =
+      this.visibilitySettings.showSearchTab || this.visibilitySettings.showTagsTab;
+    if (anyCustomTabVisible && !this.isElementVisible(this.navListEl)) {
       return false;
     }
 
@@ -247,6 +328,19 @@ export class Navigation {
     }
 
     return true;
+  }
+
+  private applyNavVisibility(): void {
+    const { showSearchTab, showTagsTab } = this.visibilitySettings;
+    if (this.searchNavBtn) {
+      this.searchNavBtn.hidden = !showSearchTab;
+    }
+    if (this.tagsNavBtn) {
+      this.tagsNavBtn.hidden = !showTagsTab;
+    }
+    if (this.navListEl) {
+      this.navListEl.hidden = !showSearchTab && !showTagsTab;
+    }
   }
 
   private ensureMounted(retryCount = 0): void {
@@ -290,14 +384,14 @@ export class Navigation {
 
     const searchBtn = this.createNavItem(
       'search',
-      'Фильтр задач',
+      t('nav.tab.search'),
       Icons.filterSearch(20),
       anchor,
       useListItem,
     );
     const tagsBtn = this.createNavItem(
       'tags',
-      'Задачи по тегам',
+      t('nav.tab.tags'),
       Icons.labelTag(20),
       anchor,
       useListItem,
@@ -342,6 +436,7 @@ export class Navigation {
     this.navListEl = navList;
     this.searchNavBtn = searchBtn;
     this.tagsNavBtn = tagsBtn;
+    this.applyNavVisibility();
     this.bindSidebarNativeClicks(anchor.sidebarContainer);
     this.updateButtonStates();
     this.setNativeActiveDimmed(this.activeTab !== null || this.pendingNativeSwitch !== null);
@@ -362,6 +457,16 @@ export class Navigation {
   }
 
   private ensureTagsSectionMounted(): void {
+    if (!this.visibilitySettings.showSidebarTagsSection) {
+      this.detachTagsSectionTheme?.();
+      this.detachTagsSectionTheme = null;
+      this.tagsSectionEl?.remove();
+      this.tagsSectionEl = null;
+      this.tagsListEl = null;
+      document.querySelectorAll('[data-gtt-tags-section]').forEach((el) => el.remove());
+      return;
+    }
+
     const sidebar = this.getActiveSidebar();
     if (!sidebar) {
       return;
@@ -386,24 +491,25 @@ export class Navigation {
     this.tagsSectionEl?.remove();
     document.querySelectorAll('[data-gtt-tags-section]').forEach((el) => el.remove());
 
+    const sectionTitle = t('nav.tags_section.title');
     const section = document.createElement('section');
     section.className = this.tagsSectionExpanded
       ? 'gtt-tags-sidebar-section'
       : 'gtt-tags-sidebar-section gtt-tags-section-collapsed';
     section.dataset.gttTagsSection = 'true';
-    section.setAttribute('aria-label', 'Теги');
+    section.setAttribute('aria-label', sectionTitle);
 
     const header = document.createElement('div');
     header.className = 'gtt-tags-section-header';
 
     const title = document.createElement('div');
     title.className = 'gtt-tags-section-title';
-    title.textContent = 'Теги';
+    title.textContent = sectionTitle;
 
     const toggleBtn = document.createElement('button');
     toggleBtn.type = 'button';
     toggleBtn.className = 'gtt-tags-section-toggle';
-    toggleBtn.setAttribute('aria-label', 'Развернуть или свернуть теги');
+    toggleBtn.setAttribute('aria-label', t('nav.tags_section.toggle_aria'));
     toggleBtn.setAttribute('aria-expanded', String(this.tagsSectionExpanded));
     toggleBtn.appendChild(Icons.chevronDown(20));
 
@@ -414,7 +520,7 @@ export class Navigation {
     listEl.className = 'gtt-tags-sidebar-list';
     listEl.setAttribute('role', 'listbox');
     listEl.setAttribute('aria-multiselectable', 'true');
-    listEl.setAttribute('aria-label', 'Выберите, какие теги показывать');
+    listEl.setAttribute('aria-label', t('nav.tags_section.list_aria'));
     listEl.hidden = !this.tagsSectionExpanded;
 
     const toggleSection = (event: Event) => {
@@ -546,7 +652,7 @@ export class Navigation {
     if (this.tagFilterItems.length === 0) {
       const empty = document.createElement('li');
       empty.className = 'gtt-tags-sidebar-empty';
-      empty.textContent = 'Нет тегов';
+      empty.textContent = t('nav.tags_section.empty');
       this.tagsListEl.replaceChildren(empty);
       return;
     }
@@ -559,7 +665,10 @@ export class Navigation {
         : 'gtt-tag-filter-item';
       li.setAttribute('role', 'option');
       li.setAttribute('aria-selected', String(item.visible));
-      li.setAttribute('aria-label', `${item.tag}. Активных задач: ${item.activeCount}.`);
+      li.setAttribute(
+        'aria-label',
+        t('nav.tags_section.item_aria', { tag: item.tag, count: item.activeCount }),
+      );
       li.tabIndex = 0;
       li.dataset.gttTag = item.tag;
 

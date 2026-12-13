@@ -1,9 +1,15 @@
 import type { TaskService } from '../data/TaskService';
 import type { TaskStore } from '../data/TaskStore';
 import { TaskSearchService } from '../domain/TaskSearchService';
+import { t } from '../i18n/i18n';
 import { V1_TASK_CAPABILITIES } from '../shared/types';
 import { Icons } from './icons';
 import { TaskColumn } from './TaskColumn';
+
+export interface SearchViewSettings {
+  showListBadge: boolean;
+  showListBadgeIcon: boolean;
+}
 
 export interface SearchViewProps {
   store: TaskStore;
@@ -13,9 +19,9 @@ export interface SearchViewProps {
 }
 
 /**
- * "Фильтр задач" tab view:
+ * "Task Filter" tab view:
  * - Search bar fixed directly above the column (always accessible while scrolling).
- * - Single dynamic-height column matching Google Tasks' "Помеченные" layout.
+ * - Single dynamic-height column matching Google Tasks' "Starred" layout.
  * - Live case-insensitive substring search with yellow highlighting.
  */
 export class SearchView {
@@ -24,8 +30,13 @@ export class SearchView {
   private readonly root: HTMLElement;
   private readonly inputEl: HTMLInputElement;
   private readonly clearBtn: HTMLButtonElement;
+  private readonly refreshBtn: HTMLButtonElement;
   private readonly columnHost: HTMLElement;
   private query = '';
+  private settings: SearchViewSettings = {
+    showListBadge: true,
+    showListBadgeIcon: true,
+  };
 
   constructor(private readonly props: SearchViewProps) {
     this.root = document.createElement('div');
@@ -46,8 +57,6 @@ export class SearchView {
     this.inputEl = document.createElement('input');
     this.inputEl.type = 'text';
     this.inputEl.className = 'gtt-search-input';
-    this.inputEl.placeholder = 'Поиск по задачам, описаниям, тегам и подзадачам...';
-    this.inputEl.setAttribute('aria-label', 'Поиск задач');
     this.inputEl.addEventListener('input', () => {
       this.query = this.inputEl.value;
       this.clearBtn.hidden = this.query.length === 0;
@@ -63,8 +72,6 @@ export class SearchView {
     this.clearBtn = document.createElement('button');
     this.clearBtn.type = 'button';
     this.clearBtn.className = 'gtt-icon-btn gtt-search-clear';
-    this.clearBtn.title = 'Очистить поиск';
-    this.clearBtn.setAttribute('aria-label', 'Очистить поиск');
     this.clearBtn.hidden = true;
     this.clearBtn.appendChild(Icons.close(18));
     this.clearBtn.addEventListener('click', () => {
@@ -73,16 +80,14 @@ export class SearchView {
     });
     searchBar.appendChild(this.clearBtn);
 
-    const refreshBtn = document.createElement('button');
-    refreshBtn.type = 'button';
-    refreshBtn.className = 'gtt-icon-btn';
-    refreshBtn.title = 'Обновить задачи из Google Tasks';
-    refreshBtn.setAttribute('aria-label', 'Обновить задачи');
-    refreshBtn.appendChild(Icons.refresh(18));
-    refreshBtn.addEventListener('click', () => {
+    this.refreshBtn = document.createElement('button');
+    this.refreshBtn.type = 'button';
+    this.refreshBtn.className = 'gtt-icon-btn';
+    this.refreshBtn.appendChild(Icons.refresh(18));
+    this.refreshBtn.addEventListener('click', () => {
       this.props.onRefresh();
     });
-    searchBar.appendChild(refreshBtn);
+    searchBar.appendChild(this.refreshBtn);
 
     inner.appendChild(searchBar);
 
@@ -91,6 +96,7 @@ export class SearchView {
     inner.appendChild(this.columnHost);
 
     this.root.appendChild(inner);
+    this.applyStaticTexts();
   }
 
   getElement(): HTMLElement {
@@ -101,8 +107,37 @@ export class SearchView {
     this.inputEl.focus();
   }
 
+  setSettings(settings: SearchViewSettings): void {
+    const changed =
+      this.settings.showListBadge !== settings.showListBadge ||
+      this.settings.showListBadgeIcon !== settings.showListBadgeIcon;
+    if (!changed) {
+      return;
+    }
+    this.settings = { ...settings };
+    if (this.root.isConnected) {
+      this.renderColumn();
+    }
+  }
+
+  refreshLocale(): void {
+    this.applyStaticTexts();
+    if (this.root.isConnected) {
+      this.renderColumn();
+    }
+  }
+
   update(): void {
     this.renderColumn();
+  }
+
+  private applyStaticTexts(): void {
+    this.inputEl.placeholder = t('search.placeholder');
+    this.inputEl.setAttribute('aria-label', t('search.input_aria'));
+    this.clearBtn.title = t('search.clear');
+    this.clearBtn.setAttribute('aria-label', t('search.clear'));
+    this.refreshBtn.title = t('search.refresh_title');
+    this.refreshBtn.setAttribute('aria-label', t('search.refresh_aria'));
   }
 
   private clearQuery(): void {
@@ -121,19 +156,20 @@ export class SearchView {
     const trimmed = this.query.trim();
     const column = new TaskColumn({
       columnKey: 'search-results',
-      title: trimmed ? 'Результаты поиска' : 'Все задачи',
+      title: trimmed ? t('search.title.results') : t('search.title.all'),
       items: matches.map((m) => ({
         node: m.node,
         forceExpandSubtasks: m.matchedInSubtask,
       })),
       capabilities: V1_TASK_CAPABILITIES,
       highlightQuery: this.query,
-      showListBadge: true,
+      showListBadge: this.settings.showListBadge,
+      showListBadgeIcon: this.settings.showListBadgeIcon,
       availableTags,
       availableLists,
       emptyMessage: trimmed
-        ? `По запросу «${trimmed}» ничего не найдено.`
-        : 'Задач пока нет.',
+        ? t('search.empty.results', { query: trimmed })
+        : t('search.empty.no_tasks'),
       variant: 'single',
       completedExpandedState: this.completedExpandedState,
       taskService: this.props.taskService,

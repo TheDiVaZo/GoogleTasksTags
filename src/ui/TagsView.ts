@@ -1,9 +1,17 @@
 import type { TaskService } from '../data/TaskService';
 import type { TaskStore } from '../data/TaskStore';
 import { TaskGroupingService } from '../domain/TaskGroupingService';
+import { t } from '../i18n/i18n';
+import type { TagsSortOrder } from '../settings/settingsSchema';
 import { V1_TASK_CAPABILITIES } from '../shared/types';
 import { Icons } from './icons';
 import { TaskColumn } from './TaskColumn';
+
+export interface TagsViewSettings {
+  tagsSortOrder: TagsSortOrder;
+  showListBadge: boolean;
+  showListBadgeIcon: boolean;
+}
 
 export interface TagsViewProps {
   store: TaskStore;
@@ -13,8 +21,8 @@ export interface TagsViewProps {
 }
 
 /**
- * "Задачи по тегам" tab view:
- * Horizontal board of columns matching Google Tasks' "Все задачи" view,
+ * "Tasks by Tags" tab view:
+ * Horizontal board of columns matching Google Tasks' "All tasks" view,
  * with one column per unique tag from parent tasks.
  */
 export class TagsView {
@@ -22,7 +30,13 @@ export class TagsView {
   private readonly completedExpandedState = new Map<string, boolean>();
   private readonly root: HTMLElement;
   private readonly toolbarStatus: HTMLElement;
+  private readonly refreshBtn: HTMLButtonElement;
   private readonly boardHost: HTMLElement;
+  private settings: TagsViewSettings = {
+    tagsSortOrder: 'asc',
+    showListBadge: true,
+    showListBadgeIcon: true,
+  };
 
   constructor(private readonly props: TagsViewProps) {
     this.root = document.createElement('div');
@@ -44,36 +58,58 @@ export class TagsView {
     headingGroup.appendChild(this.toolbarStatus);
     toolbar.appendChild(headingGroup);
 
-    const refreshBtn = document.createElement('button');
-    refreshBtn.type = 'button';
-    refreshBtn.className = 'gtt-icon-btn';
-    refreshBtn.title = 'Обновить задачи из Google Tasks';
-    refreshBtn.setAttribute('aria-label', 'Обновить задачи');
-    refreshBtn.appendChild(Icons.refresh(18));
-    refreshBtn.addEventListener('click', () => {
+    this.refreshBtn = document.createElement('button');
+    this.refreshBtn.type = 'button';
+    this.refreshBtn.className = 'gtt-icon-btn';
+    this.refreshBtn.appendChild(Icons.refresh(18));
+    this.refreshBtn.addEventListener('click', () => {
       this.props.onRefresh();
     });
-    toolbar.appendChild(refreshBtn);
+    toolbar.appendChild(this.refreshBtn);
 
     this.root.appendChild(toolbar);
 
     this.boardHost = document.createElement('div');
     this.boardHost.className = 'gtt-tags-board';
     this.root.appendChild(this.boardHost);
+    this.applyStaticTexts();
   }
 
   getElement(): HTMLElement {
     return this.root;
   }
 
+  setSettings(settings: TagsViewSettings): void {
+    const changed =
+      this.settings.tagsSortOrder !== settings.tagsSortOrder ||
+      this.settings.showListBadge !== settings.showListBadge ||
+      this.settings.showListBadgeIcon !== settings.showListBadgeIcon;
+    if (!changed) {
+      return;
+    }
+    this.settings = { ...settings };
+    if (this.root.isConnected) {
+      this.update();
+    }
+  }
+
+  refreshLocale(): void {
+    this.applyStaticTexts();
+    if (this.root.isConnected) {
+      this.update();
+    }
+  }
+
   update(): void {
     const tree = this.props.store.getTaskTree();
-    const groups = this.groupingService.groupByTags(tree);
+    const groups = this.groupingService.groupByTags(tree, this.settings.tagsSortOrder);
     const availableTags = Array.from(this.props.store.getAllTagCounts().keys());
     const availableLists = this.props.store.getSnapshot().lists;
 
     this.toolbarStatus.textContent =
-      groups.length > 0 ? `Теги: ${groups.length}` : 'Задачи по тегам';
+      groups.length > 0
+        ? t('column.tags.count_title', { number: groups.length })
+        : t('column.tags.empty_title');
 
     if (groups.length === 0) {
       this.boardHost.replaceChildren(this.renderEmptyGuide());
@@ -87,10 +123,11 @@ export class TagsView {
         title: group.tag,
         items: group.nodes.map((node) => ({ node })),
         capabilities: V1_TASK_CAPABILITIES,
-        showListBadge: true,
+        showListBadge: this.settings.showListBadge,
+        showListBadgeIcon: this.settings.showListBadgeIcon,
         availableTags,
         availableLists,
-        emptyMessage: 'Нет задач с этим тегом.',
+        emptyMessage: t('tags_view.empty_column'),
         variant: 'board',
         completedExpandedState: this.completedExpandedState,
         taskService: this.props.taskService,
@@ -100,6 +137,11 @@ export class TagsView {
     }
 
     this.boardHost.replaceChildren(fragment);
+  }
+
+  private applyStaticTexts(): void {
+    this.refreshBtn.title = t('search.refresh_title');
+    this.refreshBtn.setAttribute('aria-label', t('search.refresh_aria'));
   }
 
   private renderEmptyGuide(): HTMLElement {
@@ -113,13 +155,12 @@ export class TagsView {
 
     const title = document.createElement('h3');
     title.className = 'gtt-empty-guide-title';
-    title.textContent = 'Задачи с тегами не найдены';
+    title.textContent = t('tags_view.empty_guide.title');
     card.appendChild(title);
 
     const desc = document.createElement('p');
     desc.className = 'gtt-empty-guide-desc';
-    desc.textContent =
-      'Добавьте теги в описание любой родительской задачи Google Tasks в формате:';
+    desc.textContent = t('tags_view.empty_guide.desc');
     card.appendChild(desc);
 
     const code = document.createElement('code');

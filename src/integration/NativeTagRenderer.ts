@@ -1,5 +1,6 @@
 import type { NativeTaskLookup } from '../data/TaskStore';
 import { TagParser } from '../domain/TagParser';
+import { i18n, t } from '../i18n/i18n';
 import { Icons } from '../ui/icons';
 import {
   closeActiveTagPicker,
@@ -20,7 +21,12 @@ interface PendingTagOverride {
 }
 
 function isOwnTagNode(node: Node): boolean {
-  return node instanceof Element && node.matches('[data-gtt-native-tags], [data-gtt-tag-picker]');
+  return (
+    node instanceof Element &&
+    node.matches(
+      '[data-gtt-native-tags], [data-gtt-tag-picker], [data-gtt-native-column-count], [data-gtt-native-lists-toolbar]',
+    )
+  );
 }
 
 function isOnlyOwnTagMutation(mutation: MutationRecord): boolean {
@@ -44,6 +50,12 @@ function isOnlyOwnTagMutation(mutation: MutationRecord): boolean {
   return true;
 }
 
+export interface NativeTagRendererSettings {
+  showNativeTags: boolean;
+  showNativeColumnCounts: boolean;
+  showNativeListsToolbar: boolean;
+}
+
 export interface NativeTagRendererOptions {
   onDomTagsChange?: (counts: Map<string, number>) => void;
   getFallbackTagsByTaskId?: (taskId: string) => string[] | null;
@@ -65,6 +77,11 @@ export class NativeTagRenderer {
   private isDarkTheme = false;
   private started = false;
   private hiddenTags = new Set<string>();
+  private settings: NativeTagRendererSettings = {
+    showNativeTags: true,
+    showNativeColumnCounts: true,
+    showNativeListsToolbar: true,
+  };
   private lastDomTagsSignature = '';
   private readonly pendingTagOverrides = new Map<string, PendingTagOverride>();
 
@@ -95,7 +112,7 @@ export class NativeTagRenderer {
           mutation.target instanceof Element ? mutation.target : mutation.target.parentElement;
         if (
           target?.closest(
-            '.gtt-root, [data-gtt-nav-list], [data-gtt-nav-item], [data-gtt-tags-section], [data-gtt-native-tags], [data-gtt-tag-picker]',
+            '.gtt-root, [data-gtt-nav-list], [data-gtt-nav-item], [data-gtt-tags-section], [data-gtt-native-tags], [data-gtt-native-column-count], [data-gtt-native-lists-toolbar], [data-gtt-tag-picker]',
           )
         ) {
           continue;
@@ -145,9 +162,13 @@ export class NativeTagRenderer {
     closeActiveTagPicker();
     this.pendingTagOverrides.clear();
     this.lastDomTagsSignature = '';
-    document.querySelectorAll('[data-gtt-native-tags], [data-gtt-tag-picker]').forEach((el) => {
-      el.remove();
-    });
+    document
+      .querySelectorAll(
+        '[data-gtt-native-tags], [data-gtt-native-column-count], [data-gtt-native-lists-toolbar], [data-gtt-tag-picker]',
+      )
+      .forEach((el) => {
+        el.remove();
+      });
     document.querySelectorAll<HTMLElement>('[data-gtt-picker-open]').forEach((el) => {
       delete el.dataset.gttPickerOpen;
     });
@@ -158,6 +179,29 @@ export class NativeTagRenderer {
 
   setHiddenTags(hiddenTags: ReadonlySet<string>): void {
     this.hiddenTags = new Set(hiddenTags);
+    if (this.started) {
+      this.syncAll();
+    }
+  }
+
+  setSettings(settings: NativeTagRendererSettings): void {
+    const changed =
+      this.settings.showNativeTags !== settings.showNativeTags ||
+      this.settings.showNativeColumnCounts !== settings.showNativeColumnCounts ||
+      this.settings.showNativeListsToolbar !== settings.showNativeListsToolbar;
+    if (!changed) {
+      return;
+    }
+    this.settings = { ...settings };
+    if (!this.settings.showNativeTags && getActiveTagPickerKey()?.startsWith('native:')) {
+      closeActiveTagPicker();
+    }
+    if (this.started) {
+      this.syncAll();
+    }
+  }
+
+  refreshLocale(): void {
     if (this.started) {
       this.syncAll();
     }
@@ -199,10 +243,14 @@ export class NativeTagRenderer {
   };
 
   private syncThemeClasses(): void {
-    document.querySelectorAll<HTMLElement>('[data-gtt-native-tags]').forEach((el) => {
-      el.classList.toggle('gtt-theme-dark', this.isDarkTheme);
-      el.classList.toggle('gtt-theme-light', !this.isDarkTheme);
-    });
+    document
+      .querySelectorAll<HTMLElement>(
+        '[data-gtt-native-tags], [data-gtt-native-column-count], [data-gtt-native-lists-toolbar]',
+      )
+      .forEach((el) => {
+        el.classList.toggle('gtt-theme-dark', this.isDarkTheme);
+        el.classList.toggle('gtt-theme-light', !this.isDarkTheme);
+      });
     syncActiveTagPickerTheme(this.isDarkTheme);
   }
 
@@ -265,6 +313,8 @@ export class NativeTagRenderer {
       this.setTaskHidden(subtaskEl, parentId.length > 0 && hiddenParentIds.has(parentId));
     }
 
+    this.syncNativeColumnCounts();
+
     if (this.options.onDomTagsChange) {
       const signature = Array.from(domTagCounts.entries())
         .sort(([a], [b]) => a.localeCompare(b))
@@ -306,6 +356,11 @@ export class NativeTagRenderer {
 
   private syncParentTaskElement(taskEl: HTMLElement, taskId: string): string[] {
     const { tags } = this.resolveTagsForElement(taskEl, taskId);
+    if (!this.settings.showNativeTags) {
+      this.removeTagsContainer(taskEl);
+      return tags;
+    }
+
     const canEditTags = Boolean(taskId && (this.options.onAddTag || this.options.onRemoveTag));
 
     if (tags.length === 0 && !canEditTags) {
@@ -318,7 +373,7 @@ export class NativeTagRenderer {
       return tags;
     }
 
-    const tagsKey = `${tags.join('\0')}|${canEditTags ? '1' : '0'}`;
+    const tagsKey = `${i18n.getLocale()}|${tags.join('\0')}|${canEditTags ? '1' : '0'}`;
     const existing = taskEl.querySelector<HTMLElement>('[data-gtt-native-tags]');
 
     if (existing && existing.parentElement === mount.parent && existing.dataset.gttTagsKey === tagsKey) {
@@ -352,8 +407,8 @@ export class NativeTagRenderer {
         const removeBtn = document.createElement('button');
         removeBtn.type = 'button';
         removeBtn.className = 'gtt-tag-remove-btn';
-        removeBtn.title = `Удалить тег «${tag}»`;
-        removeBtn.setAttribute('aria-label', `Удалить тег ${tag}`);
+        removeBtn.title = t('task.tag.remove_title', { tag });
+        removeBtn.setAttribute('aria-label', t('task.tag.remove_aria', { tag }));
         removeBtn.appendChild(Icons.close(12));
 
         const blockNativeFocus = (event: Event): void => {
@@ -377,8 +432,8 @@ export class NativeTagRenderer {
       const addBtn = document.createElement('button');
       addBtn.type = 'button';
       addBtn.className = 'gtt-tag-add-btn';
-      addBtn.title = 'Добавить тег';
-      addBtn.setAttribute('aria-label', 'Добавить тег');
+      addBtn.title = t('task.tag.add');
+      addBtn.setAttribute('aria-label', t('task.tag.add'));
       addBtn.appendChild(Icons.plus(13));
 
       const blockNativeFocus = (event: Event): void => {
@@ -580,8 +635,145 @@ export class NativeTagRenderer {
     return (
       taskEl.classList.contains('meoBpd') ||
       taskEl.classList.contains('hH0tic') ||
-      taskEl.closest('.meoBpd, .hH0tic') !== null
+      taskEl.closest('.meoBpd, .hH0tic') !== null ||
+      taskEl.closest('[jsname="wRRJxb"], [jsname="kjS44"]') !== null
     );
+  }
+
+  private syncNativeColumnCounts(): void {
+    const columns = Array.from(
+      document.querySelectorAll<HTMLElement>('.bRcSk[data-task-list-id]'),
+    ).filter((column) => !column.closest('.gtt-root'));
+
+    if (!this.settings.showNativeColumnCounts) {
+      document.querySelectorAll('[data-gtt-native-column-count]').forEach((el) => {
+        el.remove();
+      });
+    } else {
+      for (const column of columns) {
+        const heading = column.querySelector<HTMLElement>('.TlMQ8b > h2.kaBGi, .TlMQ8b > h2, h2.kaBGi');
+        const headerRow = heading?.parentElement;
+        if (!heading || !headerRow) {
+          continue;
+        }
+
+        const activeCount = this.countVisibleActiveTasksInColumn(column);
+        let badge = headerRow.querySelector<HTMLElement>(':scope > [data-gtt-native-column-count]');
+        if (!badge) {
+          badge = document.createElement('span');
+          badge.className = this.isDarkTheme
+            ? 'gtt-column-count gtt-native-column-count gtt-theme-dark'
+            : 'gtt-column-count gtt-native-column-count gtt-theme-light';
+          badge.dataset.gttNativeColumnCount = 'true';
+          heading.insertAdjacentElement('afterend', badge);
+        } else {
+          badge.classList.toggle('gtt-theme-dark', this.isDarkTheme);
+          badge.classList.toggle('gtt-theme-light', !this.isDarkTheme);
+        }
+
+        const nextText = String(activeCount);
+        if (badge.textContent !== nextText) {
+          badge.textContent = nextText;
+        }
+        const nextLabel = t('column.active_tasks_aria', { count: activeCount });
+        if (badge.getAttribute('aria-label') !== nextLabel) {
+          badge.setAttribute('aria-label', nextLabel);
+        }
+      }
+    }
+
+    this.syncNativeListsToolbar(columns);
+  }
+
+  private syncNativeListsToolbar(columns: readonly HTMLElement[]): void {
+    if (!this.settings.showNativeListsToolbar) {
+      document.querySelectorAll('[data-gtt-native-lists-toolbar]').forEach((el) => {
+        el.remove();
+      });
+      return;
+    }
+
+    const firstColumn = columns[0];
+    let boardHost: HTMLElement | null =
+      firstColumn?.closest<HTMLElement>('.ieAuaf') ??
+      firstColumn?.closest<HTMLElement>('.Hm4iQb')?.parentElement ??
+      null;
+
+    if (!boardHost) {
+      const fallbackScroller = Array.from(
+        document.querySelectorAll<HTMLElement>('.ieAuaf > .Hm4iQb'),
+      ).find((el) => !el.closest('.gtt-root'));
+      boardHost = fallbackScroller?.parentElement ?? null;
+    }
+
+    if (!boardHost) {
+      document.querySelectorAll('[data-gtt-native-lists-toolbar]').forEach((el) => {
+        el.remove();
+      });
+      return;
+    }
+
+    let toolbar = boardHost.querySelector<HTMLElement>(':scope > [data-gtt-native-lists-toolbar]');
+    if (!toolbar) {
+      toolbar = document.createElement('div');
+      toolbar.className = this.isDarkTheme
+        ? 'gtt-native-lists-toolbar gtt-theme-dark'
+        : 'gtt-native-lists-toolbar gtt-theme-light';
+      toolbar.dataset.gttNativeListsToolbar = 'true';
+
+      const headingGroup = document.createElement('div');
+      headingGroup.className = 'gtt-tags-toolbar-left';
+
+      const iconWrap = document.createElement('span');
+      iconWrap.className = 'gtt-tags-toolbar-icon';
+      iconWrap.appendChild(Icons.list(18));
+      headingGroup.appendChild(iconWrap);
+
+      const status = document.createElement('span');
+      status.className = 'gtt-tags-toolbar-status';
+      headingGroup.appendChild(status);
+
+      toolbar.appendChild(headingGroup);
+      boardHost.insertBefore(toolbar, boardHost.firstChild);
+    } else {
+      toolbar.classList.toggle('gtt-theme-dark', this.isDarkTheme);
+      toolbar.classList.toggle('gtt-theme-light', !this.isDarkTheme);
+    }
+
+    const statusEl = toolbar.querySelector<HTMLElement>('.gtt-tags-toolbar-status');
+    const nextStatusText = t('column.list.count_title', { number: columns.length });
+    if (statusEl && statusEl.textContent !== nextStatusText) {
+      statusEl.textContent = nextStatusText;
+    }
+  }
+
+  private countVisibleActiveTasksInColumn(column: HTMLElement): number {
+    const activeContainer = column.querySelector<HTMLElement>('[jsname="dITKB"]') ?? column;
+    const taskNodes = activeContainer.querySelectorAll<HTMLElement>('[data-task-id]');
+    let count = 0;
+
+    for (const taskEl of taskNodes) {
+      if (taskEl.closest('.gtt-root')) {
+        continue;
+      }
+      if (taskEl.parentElement?.closest('[data-task-id]')) {
+        continue;
+      }
+      const taskId = taskEl.getAttribute('data-task-id')?.trim();
+      if (!taskId) {
+        continue;
+      }
+      if (this.isCompletedTaskElement(taskEl)) {
+        continue;
+      }
+      const host = taskEl.closest<HTMLElement>('[role="listitem"]') ?? taskEl;
+      if (host.classList.contains('gtt-native-task-hidden')) {
+        continue;
+      }
+      count += 1;
+    }
+
+    return count;
   }
 
   private isActivelyEditingTask(taskEl: HTMLElement): boolean {

@@ -120,6 +120,11 @@
   box-sizing: border-box;
 }
 
+.gtt-nav-list[hidden],
+.gtt-nav-item[hidden] {
+  display: none !important;
+}
+
 .gtt-nav-item {
   display: flex;
   align-items: center;
@@ -541,6 +546,48 @@
   color: var(--gtt-text-muted);
   font-size: 12px;
   font-weight: 500;
+}
+
+/* Native "Все задачи" column count badge injected next to h2.kaBGi inside .TlMQ8b */
+.TlMQ8b:has(> [data-gtt-native-column-count]) {
+  align-items: center;
+}
+
+.TlMQ8b:has(> [data-gtt-native-column-count]) > h2.kaBGi {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.TlMQ8b:has(> [data-gtt-native-column-count]) > .UImOoe {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.gtt-native-column-count {
+  margin-top: 8px;
+  margin-left: 8px;
+  margin-right: 4px;
+  font-family: "Google Sans Text", "Google Sans", Roboto, Arial, sans-serif;
+  line-height: 1.4;
+  user-select: none;
+}
+
+/* Native "Все задачи" toolbar above the column board (matches "Задачи по тегам") */
+.ieAuaf:has(> [data-gtt-native-lists-toolbar]) > .Hm4iQb {
+  flex: 1 1 0%;
+  min-height: 0;
+  height: auto;
+}
+
+.gtt-native-lists-toolbar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 24px 8px;
+  font-family: "Google Sans Text", "Google Sans", Roboto, Arial, sans-serif;
+  box-sizing: border-box;
+  user-select: none;
 }
 
 .gtt-column-body {
