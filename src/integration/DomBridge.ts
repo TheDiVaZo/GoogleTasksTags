@@ -1,10 +1,175 @@
-const STAR_LABEL_PATTERN = /зв[её]зд|помеч|избран|star/i;
-const DATE_LABEL_PATTERN = /дат|срок|врем|date|time/i;
+const STAR_LABEL_PATTERN = /зв[её]зд|помеч|помет|избран|star/i;
+const DATE_TIME_DIALOG_PATTERN =
+  /дат|срок|врем|календар|запланир|просроч|повтор|date|time|calendar|schedul|overdue|repeat|recurr/i;
+const CLEAR_DATE_LABEL_PATTERN = /удал|очист|убрать|сброс|clear|remove|delete/i;
+const QUICK_DATE_PRESET_PATTERN = /^(сегодня|завтра|today|tomorrow)$/i;
+const NON_DATE_BUTTON_JSNAMES = new Set(['vR0ALe', 'uMAeE', 'pzCKEc']);
+const EXTENSION_NODE_SELECTOR =
+  '[data-gtt-native-tags], [data-gtt-tag-picker], [data-gtt-list-picker], [data-gtt-due-picker], [data-gtt-nav-list], [data-gtt-nav-item], [data-gtt-tags-section], .gtt-root';
+
+export function isDateTimeDialogButtonLabel(ariaLabel: string, text: string): boolean {
+  const trimmedAria = ariaLabel.trim();
+  const trimmedText = text.trim();
+  const combined = `${trimmedAria} ${trimmedText}`.trim();
+  if (!combined) {
+    return false;
+  }
+  if (STAR_LABEL_PATTERN.test(combined) || CLEAR_DATE_LABEL_PATTERN.test(combined)) {
+    return false;
+  }
+  if (QUICK_DATE_PRESET_PATTERN.test(trimmedText) && !DATE_TIME_DIALOG_PATTERN.test(trimmedAria)) {
+    return false;
+  }
+  return DATE_TIME_DIALOG_PATTERN.test(combined);
+}
 
 export interface DomActionResult {
   ok: boolean;
   nextValue?: boolean;
   reason?: string;
+}
+
+export interface NativeTaskDomMatchOptions {
+  fallbackTitle?: string;
+  listTitle?: string;
+  webViewLink?: string;
+  /**
+   * Optional callback that switches Google Tasks' native sidebar back to "Все задачи"
+   * if the task is not rendered in the currently active native tab (e.g., "Помеченные").
+   * Should return true when a native tab switch was triggered.
+   */
+  ensureAllTasksVisible?: () => boolean;
+}
+
+export function simulateUserClick(
+  el: HTMLElement,
+  options?: { focusTarget?: HTMLElement | null },
+): void {
+  const rect = el.getBoundingClientRect();
+  const clientX = rect.width > 0 ? Math.round(rect.left + rect.width / 2) : 0;
+  const clientY = rect.height > 0 ? Math.round(rect.top + rect.height / 2) : 0;
+
+  const baseInit: MouseEventInit = {
+    bubbles: true,
+    cancelable: true,
+    composed: true,
+    view: window,
+    button: 0,
+    clientX,
+    clientY,
+  };
+
+  if (typeof PointerEvent !== 'undefined') {
+    el.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        ...baseInit,
+        buttons: 1,
+        pointerId: 1,
+        pointerType: 'mouse',
+        isPrimary: true,
+      }),
+    );
+  }
+  el.dispatchEvent(new MouseEvent('mousedown', { ...baseInit, buttons: 1 }));
+
+  if (options?.focusTarget) {
+    try {
+      options.focusTarget.focus({ preventScroll: true });
+    } catch {
+      options.focusTarget.focus();
+    }
+  }
+
+  if (typeof PointerEvent !== 'undefined') {
+    el.dispatchEvent(
+      new PointerEvent('pointerup', {
+        ...baseInit,
+        buttons: 0,
+        pointerId: 1,
+        pointerType: 'mouse',
+        isPrimary: true,
+      }),
+    );
+  }
+  el.dispatchEvent(new MouseEvent('mouseup', { ...baseInit, buttons: 0 }));
+  el.dispatchEvent(new MouseEvent('click', { ...baseInit, buttons: 0, detail: 1 }));
+}
+
+function normalizeBase64(value: string): string {
+  return value.replace(/-/g, '+').replace(/_/g, '/').replace(/=+$/g, '');
+}
+
+function tryDecodeBase64Ascii(value: string): string | null {
+  if (!value || value.length < 4) {
+    return null;
+  }
+  try {
+    const normalized = normalizeBase64(value);
+    if (!/^[A-Za-z0-9+/]+$/.test(normalized)) {
+      return null;
+    }
+    const padded = normalized + '='.repeat((4 - (normalized.length % 4)) % 4);
+    const decoded = atob(padded);
+    return /^[\x21-\x7E]+$/.test(decoded) ? decoded : null;
+  } catch {
+    return null;
+  }
+}
+
+function tryEncodeBase64Unpadded(value: string): string | null {
+  if (!value || !/^[\x21-\x7E]+$/.test(value)) {
+    return null;
+  }
+  try {
+    return btoa(value).replace(/=+$/g, '');
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Collects all plausible DOM `data-task-id` values corresponding to a Google Tasks REST API task.
+ * Google Tasks API v1 returns unpadded Base64 IDs while the web UI renders raw 16-char task IDs
+ * in `data-task-id` (and at the end of `webViewLink`).
+ */
+export function collectCandidateDomIds(taskId: string, webViewLink?: string): string[] {
+  const candidates = new Set<string>();
+  const addWithVariants = (raw: string | null | undefined): void => {
+    const trimmed = raw?.trim();
+    if (!trimmed) {
+      return;
+    }
+    candidates.add(trimmed);
+    const decoded = tryDecodeBase64Ascii(trimmed);
+    if (decoded) {
+      candidates.add(decoded);
+    }
+    const encoded = tryEncodeBase64Unpadded(trimmed);
+    if (encoded) {
+      candidates.add(encoded);
+    }
+  };
+
+  addWithVariants(taskId);
+
+  if (webViewLink) {
+    const cleanUrl = webViewLink.split('?')[0]?.split('#')[0] ?? '';
+    const lastSegment = cleanUrl.split('/').filter(Boolean).pop();
+    addWithVariants(lastSegment);
+  }
+
+  return Array.from(candidates);
+}
+
+export function matchesTaskInDomIdSet(
+  taskId: string,
+  webViewLink: string | undefined,
+  domIdSet: ReadonlySet<string>,
+): boolean {
+  if (domIdSet.size === 0) {
+    return false;
+  }
+  return collectCandidateDomIds(taskId, webViewLink).some((candidate) => domIdSet.has(candidate));
 }
 
 /**
@@ -15,42 +180,71 @@ export class DomBridge {
   private readonly observedRootSelector = 'main, [role="main"]';
 
   /**
-   * Finds the native DOM element representing a Google Task by its ID.
+   * Finds the outermost native DOM element representing a Google Task.
+   * Resolves both Base64 API IDs and raw 16-char DOM IDs, with a title + list fallback.
    */
-  findNativeTaskElement(taskId: string, fallbackTitle?: string): HTMLElement | null {
-    const escapedId = CSS.escape(taskId);
-    const directSelectors = [
-      `[data-task-id="${escapedId}"]`,
-      `[data-id="${escapedId}"]`,
-      `[data-item-id="${escapedId}"]`,
-    ];
+  findNativeTaskElement(
+    taskId: string,
+    optionsOrTitle?: string | NativeTaskDomMatchOptions,
+  ): HTMLElement | null {
+    const options: NativeTaskDomMatchOptions =
+      typeof optionsOrTitle === 'string' ? { fallbackTitle: optionsOrTitle } : (optionsOrTitle ?? {});
 
-    for (const selector of directSelectors) {
-      const candidates = document.querySelectorAll<HTMLElement>(selector);
-      for (const el of candidates) {
-        if (!el.closest('.gtt-root')) {
-          return el;
+    // Pass 1: exact match across raw, Base64-decoded, and webViewLink candidate IDs
+    const candidateIds = collectCandidateDomIds(taskId, options.webViewLink);
+    for (const candidateId of candidateIds) {
+      const escapedId = CSS.escape(candidateId);
+      const directSelectors = [
+        `[data-task-id="${escapedId}"]`,
+        `[data-id="${escapedId}"]`,
+        `[data-item-id="${escapedId}"]`,
+      ];
+
+      for (const selector of directSelectors) {
+        const nodes = document.querySelectorAll<HTMLElement>(selector);
+        for (const el of nodes) {
+          if (el.closest('.gtt-root')) {
+            continue;
+          }
+          const outer = this.resolveOutermostTaskElement(el);
+          if (outer) {
+            return outer;
+          }
         }
       }
     }
 
-    // Fallback: match by exact visible task text inside native `[data-task-id]` nodes
-    // (useful if Google Tasks encodes task IDs differently in DOM vs API).
-    if (fallbackTitle) {
-      const normalized = fallbackTitle.trim();
-      const nativeTasks = document.querySelectorAll<HTMLElement>('[data-task-id], [data-id]');
+    // Pass 2: fallback by visible task title (+ list title disambiguation) across outermost task cards
+    const normalizedTitle = options.fallbackTitle?.trim();
+    if (normalizedTitle) {
+      const nativeTasks = document.querySelectorAll<HTMLElement>('[data-task-id]');
       const matches: HTMLElement[] = [];
+
       for (const el of nativeTasks) {
         if (el.closest('.gtt-root')) {
           continue;
         }
-        const text = (el.textContent ?? '').trim();
-        if (text === normalized || text.startsWith(`${normalized}\n`) || text.startsWith(normalized)) {
+        if (el.parentElement?.closest('[data-task-id]')) {
+          continue;
+        }
+        const extractedTitle = this.extractNativeTitle(el);
+        if (extractedTitle === normalizedTitle) {
           matches.push(el);
         }
       }
+
       if (matches.length === 1 && matches[0]) {
         return matches[0];
+      }
+
+      const normalizedListTitle = options.listTitle?.trim();
+      if (matches.length > 1 && normalizedListTitle) {
+        const listMatches = matches.filter(
+          (el) => this.extractNativeListTitle(el) === normalizedListTitle,
+        );
+        if (listMatches.length === 1 && listMatches[0]) {
+          return listMatches[0];
+        }
       }
     }
 
@@ -59,7 +253,7 @@ export class DomBridge {
 
   /**
    * Scans the native Google Tasks DOM to collect IDs of starred tasks.
-   * Needed because Google Tasks API v1 does not expose a `starred` field.
+   * Includes both raw DOM IDs and Base64-encoded variants so API `raw.id` lookups match reliably.
    */
   collectStarredTaskIds(): Set<string> {
     const starredIds = new Set<string>();
@@ -69,13 +263,18 @@ export class DomBridge {
       if (node.closest('.gtt-root')) {
         continue;
       }
+      if (node.parentElement?.closest('[data-task-id]')) {
+        continue;
+      }
       const taskId = node.getAttribute('data-task-id') ?? node.getAttribute('data-id');
       if (!taskId) {
         continue;
       }
       const starBtn = this.findStarButton(node);
       if (starBtn && this.isStarButtonActive(starBtn)) {
-        starredIds.add(taskId);
+        for (const variant of collectCandidateDomIds(taskId)) {
+          starredIds.add(variant);
+        }
       }
     }
 
@@ -85,8 +284,11 @@ export class DomBridge {
   /**
    * Toggles the native Google Tasks star button for a task via DOM.
    */
-  toggleStarInDom(taskId: string, fallbackTitle?: string): DomActionResult {
-    const taskEl = this.findNativeTaskElement(taskId, fallbackTitle);
+  toggleStarInDom(
+    taskId: string,
+    optionsOrTitle?: string | NativeTaskDomMatchOptions,
+  ): DomActionResult {
+    const taskEl = this.findNativeTaskElement(taskId, optionsOrTitle);
     if (!taskEl) {
       return {
         ok: false,
@@ -114,30 +316,101 @@ export class DomBridge {
   }
 
   /**
-   * Attempts to open the native Google Tasks date/time picker for a task.
+   * Attempts to open the native Google Tasks date/time/recurrence dialog for a task.
+   * Waits for the native workspace to become visible, switches to "Все задачи" if needed,
+   * clicks existing date chips directly, or activates Google Tasks' inline edit mode
+   * using full pointer/mouse/focus events and clicks the mounted Date & Time button.
    */
-  openNativeDateTimePicker(taskId: string, fallbackTitle?: string): DomActionResult {
-    const taskEl = this.findNativeTaskElement(taskId, fallbackTitle);
+  async openNativeDateTimePicker(
+    taskId: string,
+    optionsOrTitle?: string | NativeTaskDomMatchOptions,
+  ): Promise<DomActionResult> {
+    const options: NativeTaskDomMatchOptions =
+      typeof optionsOrTitle === 'string' ? { fallbackTitle: optionsOrTitle } : (optionsOrTitle ?? {});
+
+    await this.nextAnimationFrame();
+
+    let taskEl = this.findNativeTaskElement(taskId, options);
+    if (!taskEl && options.ensureAllTasksVisible?.()) {
+      taskEl = await this.waitForNativeTaskElement(taskId, options, 1200);
+    }
+
     if (!taskEl) {
       return {
         ok: false,
         reason:
-          'Задача не отображена в нативном списке (возможно, её список скрыт). Дата сохранена через API; время можно указать во вкладке «Все задачи».',
+          'Задача не отображена в нативном списке (возможно, её список скрыт в «Списки» или свёрнут). Дата сохранена через API; время можно указать во вкладке «Все задачи».',
       };
     }
 
-    taskEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    const dateBtn = this.findDateTimeButton(taskEl);
-    if (dateBtn) {
-      dateBtn.click();
+    this.scrollElementIntoViewInstant(taskEl);
+    await this.nextAnimationFrame();
+
+    const activeEl = this.findNativeTaskElement(taskId, options) ?? taskEl;
+    if (!activeEl.isConnected) {
+      return {
+        ok: false,
+        reason: 'Не удалось открыть задачу в нативном интерфейсе.',
+      };
+    }
+
+    // 1. If the task already shows a date chip (or is already in edit mode), click it directly
+    const directDateBtn = this.findDateTimeButton(activeEl);
+    if (directDateBtn) {
+      simulateUserClick(directDateBtn);
       return { ok: true };
     }
 
-    // Focus the native task element so Google Tasks reveals its inline date/time controls
-    taskEl.click();
+    // 2. Otherwise activate native inline edit mode so Google Tasks mounts its "Дата и время" button
+    const titleGroup = activeEl.querySelector<HTMLElement>('[jsname="GYcwYe"]');
+    const clickTarget = this.findEditableClickTarget(activeEl);
+    simulateUserClick(clickTarget, { focusTarget: titleGroup ?? activeEl });
+
+    let revealedDateBtn = await this.waitForDateTimeButton(taskId, options, activeEl, 220);
+
+    // Fallback A: click the outer .KYeDle task row directly if title click didn't activate edit mode
+    if (!revealedDateBtn) {
+      const reboundEl = this.findNativeTaskElement(taskId, options) ?? activeEl;
+      if (reboundEl.isConnected && !this.isTaskInEditMode(reboundEl)) {
+        simulateUserClick(reboundEl, { focusTarget: reboundEl });
+        revealedDateBtn = await this.waitForDateTimeButton(taskId, options, reboundEl, 200);
+      }
+    }
+
+    // Fallback B: focus the task row / title wrapper and press Enter (per Google Tasks aria-label)
+    if (!revealedDateBtn) {
+      const reboundEl = this.findNativeTaskElement(taskId, options) ?? activeEl;
+      if (reboundEl.isConnected && !this.isTaskInEditMode(reboundEl)) {
+        const keyTarget =
+          reboundEl.querySelector<HTMLElement>('[jsname="qxu9vd"]') ?? reboundEl;
+        try {
+          keyTarget.focus({ preventScroll: true });
+        } catch {
+          keyTarget.focus();
+        }
+        keyTarget.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: 'Enter',
+            code: 'Enter',
+            keyCode: 13,
+            which: 13,
+            bubbles: true,
+            cancelable: true,
+            composed: true,
+          }),
+        );
+        revealedDateBtn = await this.waitForDateTimeButton(taskId, options, reboundEl, 220);
+      }
+    }
+
+    if (revealedDateBtn && revealedDateBtn.isConnected) {
+      simulateUserClick(revealedDateBtn);
+      return { ok: true };
+    }
+
     return {
       ok: true,
-      reason: 'Задача открыта в нативном интерфейсе — выберите дату и время в открывшейся карточке.',
+      reason: 'Задача открыта в нативном интерфейсе — выберите дату и время.',
     };
   }
 
@@ -161,19 +434,12 @@ export class DomBridge {
     };
 
     const isExtensionNode = (node: Node): boolean =>
-      node instanceof Element &&
-      node.matches(
-        '[data-gtt-native-tags], [data-gtt-tag-picker], [data-gtt-nav-list], [data-gtt-nav-item], [data-gtt-tags-section], .gtt-root',
-      );
+      node instanceof Element && node.matches(EXTENSION_NODE_SELECTOR);
 
     const observer = new MutationObserver((mutations) => {
       for (const mutation of mutations) {
         const target = mutation.target as Element | null;
-        if (
-          target?.closest?.(
-            '.gtt-root, [data-gtt-nav-item], [data-gtt-nav-list], [data-gtt-tags-section], [data-gtt-native-tags], [data-gtt-tag-picker]',
-          )
-        ) {
+        if (target?.closest?.(EXTENSION_NODE_SELECTOR)) {
           continue;
         }
         if (mutation.type === 'childList') {
@@ -204,9 +470,78 @@ export class DomBridge {
     };
   }
 
+  private resolveOutermostTaskElement(el: HTMLElement): HTMLElement {
+    let current = el;
+    let parentMatch = current.parentElement?.closest<HTMLElement>('[data-task-id]');
+    while (parentMatch && !parentMatch.closest('.gtt-root')) {
+      current = parentMatch;
+      parentMatch = current.parentElement?.closest<HTMLElement>('[data-task-id]');
+    }
+    return current;
+  }
+
+  private extractNativeTitle(taskEl: HTMLElement): string {
+    const titleGroup = taskEl.querySelector<HTMLElement>('[jsname="GYcwYe"]');
+    if (titleGroup) {
+      const rendered = titleGroup.getAttribute('data-rendered-value');
+      if (rendered !== null) {
+        return rendered.trim();
+      }
+      const blob = titleGroup.querySelector<HTMLElement>('[jsname="ok3btb"]');
+      if (blob) {
+        return (blob.textContent ?? '').trim();
+      }
+    }
+
+    const starredTitle = taskEl.querySelector<HTMLElement>('.tpCEjc');
+    if (starredTitle) {
+      return (starredTitle.textContent ?? '').trim();
+    }
+
+    const firstLine = (taskEl.textContent ?? '')
+      .split('\n')
+      .map((line) => line.trim())
+      .find((line) => line.length > 0);
+    return firstLine ?? '';
+  }
+
+  private extractNativeListTitle(taskEl: HTMLElement): string | undefined {
+    const column = taskEl.closest<HTMLElement>('.bRcSk[data-task-list-id]');
+    if (!column) {
+      return undefined;
+    }
+    const headerWithTitle = column.querySelector<HTMLElement>('[data-title]');
+    return (
+      headerWithTitle?.getAttribute('data-title')?.trim() ||
+      column.querySelector<HTMLElement>('h2')?.textContent?.trim() ||
+      undefined
+    );
+  }
+
+  private findEditableClickTarget(taskEl: HTMLElement): HTMLElement {
+    const candidates = [
+      taskEl.querySelector<HTMLElement>('[jsname="GYcwYe"] [jsname="ok3btb"]'),
+      taskEl.querySelector<HTMLElement>('[jsname="GYcwYe"]'),
+      taskEl.querySelector<HTMLElement>('.tpCEjc'),
+      taskEl.querySelector<HTMLElement>('.KYeDle'),
+      taskEl.querySelector<HTMLElement>('.Vc4gZd'),
+    ];
+    for (const candidate of candidates) {
+      if (candidate && !candidate.closest('.gtt-native-tags')) {
+        return candidate;
+      }
+    }
+    return taskEl;
+  }
+
   private findStarButton(taskEl: HTMLElement): HTMLElement | null {
     const buttons = taskEl.querySelectorAll<HTMLElement>('button, [role="button"]');
+    let iconFallback: HTMLElement | null = null;
+
     for (const btn of buttons) {
+      if (btn.closest('.gtt-native-tags')) {
+        continue;
+      }
       const label = [
         btn.getAttribute('aria-label') ?? '',
         btn.getAttribute('data-tooltip') ?? '',
@@ -215,42 +550,250 @@ export class DomBridge {
       if (STAR_LABEL_PATTERN.test(label)) {
         return btn;
       }
+      if (!iconFallback) {
+        const iconText = this.extractMaterialIconLigature(btn);
+        if (
+          iconText === 'star' ||
+          iconText === 'star_border' ||
+          iconText === 'star_outline'
+        ) {
+          iconFallback = btn;
+        }
+      }
     }
-    return null;
+    return iconFallback;
   }
 
   private isStarButtonActive(starBtn: HTMLElement): boolean {
-    if (starBtn.getAttribute('aria-pressed') === 'true') {
+    const ariaPressed = starBtn.getAttribute('aria-pressed');
+    if (ariaPressed === 'true') {
       return true;
     }
-    if (starBtn.getAttribute('aria-checked') === 'true') {
+    if (ariaPressed === 'false') {
+      return false;
+    }
+
+    const ariaChecked = starBtn.getAttribute('aria-checked');
+    if (ariaChecked === 'true') {
       return true;
     }
-    if (starBtn.getAttribute('data-starred') === 'true') {
+    if (ariaChecked === 'false') {
+      return false;
+    }
+
+    const dataStarred =
+      starBtn.getAttribute('data-starred') ?? starBtn.getAttribute('data-is-starred');
+    if (dataStarred === 'true') {
       return true;
     }
-    const label = (starBtn.getAttribute('aria-label') ?? '').toLowerCase();
-    return (
+    if (dataStarred === 'false') {
+      return false;
+    }
+
+    const label = [
+      starBtn.getAttribute('aria-label') ?? '',
+      starBtn.getAttribute('data-tooltip') ?? '',
+      starBtn.getAttribute('title') ?? '',
+    ]
+      .join(' ')
+      .toLowerCase();
+    if (
       label.includes('убрать из помеченных') ||
       label.includes('удалить из помеченных') ||
+      label.includes('снять пометку') ||
+      label.includes('убрать пометку') ||
+      label.includes('удалить пометку') ||
       label.includes('remove from starred') ||
       label.includes('unstar')
-    );
+    ) {
+      return true;
+    }
+    if (
+      label.includes('добавить в помеченные') ||
+      label.includes('пометить') ||
+      label.includes('add to starred')
+    ) {
+      return false;
+    }
+
+    const ligature = this.extractMaterialIconLigature(starBtn);
+    if (ligature === 'star') {
+      return true;
+    }
+    if (ligature === 'star_border' || ligature === 'star_outline') {
+      return false;
+    }
+
+    return false;
   }
 
-  private findDateTimeButton(taskEl: HTMLElement): HTMLElement | null {
-    const buttons = taskEl.querySelectorAll<HTMLElement>('button, [role="button"]');
-    for (const btn of buttons) {
-      const label = [
-        btn.getAttribute('aria-label') ?? '',
-        btn.getAttribute('data-tooltip') ?? '',
-        btn.getAttribute('title') ?? '',
-        btn.textContent ?? '',
-      ].join(' ');
-      if (DATE_LABEL_PATTERN.test(label)) {
-        return btn;
+  private extractMaterialIconLigature(btn: HTMLElement): string | null {
+    const icons = btn.querySelectorAll<HTMLElement>('i, span');
+    for (const el of icons) {
+      const text = (el.textContent ?? '').trim().toLowerCase();
+      if (text === 'star' || text === 'star_border' || text === 'star_outline') {
+        return text;
       }
     }
     return null;
+  }
+
+  private findDateTimeButton(taskEl: HTMLElement): HTMLElement | null {
+    // 1. Existing due-date chip (opens Date/Time/Recurrence modal directly on click)
+    const existingDateChips = taskEl.querySelectorAll<HTMLElement>(
+      '[jsname="LM4p8e"] [role="button"], [jsname="LM4p8e"] button, [jsaction*="vCaJwf"], [data-first-date-el="true"]',
+    );
+    for (const chip of existingDateChips) {
+      if (chip.closest('.gtt-native-tags')) {
+        continue;
+      }
+      const label = this.getButtonLabelInfo(chip).combined;
+      if (CLEAR_DATE_LABEL_PATTERN.test(label) || STAR_LABEL_PATTERN.test(label)) {
+        continue;
+      }
+      return chip;
+    }
+
+    // 2. Explicit Date & Time button (mounted when the task card enters edit mode)
+    const buttons = taskEl.querySelectorAll<HTMLElement>('button, [role="button"]');
+    for (const btn of buttons) {
+      if (this.shouldSkipAsDateTimeDialogButton(btn)) {
+        continue;
+      }
+      const { ariaLabel, text } = this.getButtonLabelInfo(btn);
+      if (isDateTimeDialogButtonLabel(ariaLabel, text)) {
+        return btn;
+      }
+    }
+
+    // 3. Dedicated date container ([jsname="o1L2mb"]) fallback for icon-only calendar button
+    const dateContainer = taskEl.querySelector<HTMLElement>('[jsname="o1L2mb"]');
+    if (dateContainer) {
+      const containerButtons = dateContainer.querySelectorAll<HTMLElement>(
+        'button, [role="button"]',
+      );
+      for (const btn of containerButtons) {
+        if (this.shouldSkipAsDateTimeDialogButton(btn)) {
+          continue;
+        }
+        const { ariaLabel, text } = this.getButtonLabelInfo(btn);
+        if (QUICK_DATE_PRESET_PATTERN.test(text) || QUICK_DATE_PRESET_PATTERN.test(ariaLabel)) {
+          continue;
+        }
+        return btn;
+      }
+    }
+
+    return null;
+  }
+
+  private getButtonLabelInfo(btn: HTMLElement): {
+    ariaLabel: string;
+    text: string;
+    combined: string;
+  } {
+    const siblingTooltip =
+      btn.parentElement?.querySelector<HTMLElement>(':scope > [role="tooltip"]')?.textContent ?? '';
+    const ariaLabel = [
+      btn.getAttribute('aria-label') ?? '',
+      btn.getAttribute('data-tooltip') ?? '',
+      btn.getAttribute('title') ?? '',
+      siblingTooltip,
+    ]
+      .join(' ')
+      .trim();
+    const text = (btn.textContent ?? '').trim();
+    return {
+      ariaLabel,
+      text,
+      combined: `${ariaLabel} ${text}`.trim(),
+    };
+  }
+
+  private shouldSkipAsDateTimeDialogButton(btn: HTMLElement): boolean {
+    if (btn.closest('.gtt-native-tags')) {
+      return true;
+    }
+    const jsname = btn.getAttribute('jsname') ?? '';
+    if (NON_DATE_BUTTON_JSNAMES.has(jsname)) {
+      return true;
+    }
+    const { combined } = this.getButtonLabelInfo(btn);
+    if (STAR_LABEL_PATTERN.test(combined) || CLEAR_DATE_LABEL_PATTERN.test(combined)) {
+      return true;
+    }
+    return false;
+  }
+
+  private isTaskInEditMode(taskEl: HTMLElement): boolean {
+    if (taskEl.querySelector('[data-is-editing="true"]')) {
+      return true;
+    }
+    if (taskEl.querySelector('textarea, input, [contenteditable="true"]')) {
+      return true;
+    }
+    return taskEl.querySelector('[jsname="o1L2mb"] button, [jsname="o1L2mb"] [role="button"]') !== null;
+  }
+
+  private scrollElementIntoViewInstant(el: HTMLElement): void {
+    try {
+      el.scrollIntoView({ behavior: 'instant' as ScrollBehavior, block: 'center' });
+    } catch {
+      el.scrollIntoView({ block: 'center' });
+    }
+  }
+
+  private nextAnimationFrame(): Promise<void> {
+    return new Promise((resolve) => {
+      if (typeof window.requestAnimationFrame === 'function') {
+        window.requestAnimationFrame(() => resolve());
+      } else {
+        window.setTimeout(resolve, 16);
+      }
+    });
+  }
+
+  private sleep(ms: number): Promise<void> {
+    return new Promise((resolve) => {
+      window.setTimeout(resolve, ms);
+    });
+  }
+
+  private async waitForNativeTaskElement(
+    taskId: string,
+    options: NativeTaskDomMatchOptions,
+    timeoutMs: number,
+  ): Promise<HTMLElement | null> {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      await this.sleep(50);
+      const found = this.findNativeTaskElement(taskId, options);
+      if (found) {
+        return found;
+      }
+    }
+    return this.findNativeTaskElement(taskId, options);
+  }
+
+  private async waitForDateTimeButton(
+    taskId: string,
+    options: NativeTaskDomMatchOptions,
+    fallbackEl: HTMLElement,
+    timeoutMs: number,
+  ): Promise<HTMLElement | null> {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      await this.sleep(45);
+      const reboundEl = this.findNativeTaskElement(taskId, options) ?? fallbackEl;
+      if (!reboundEl.isConnected) {
+        continue;
+      }
+      const btn = this.findDateTimeButton(reboundEl);
+      if (btn) {
+        return btn;
+      }
+    }
+    const reboundEl = this.findNativeTaskElement(taskId, options) ?? fallbackEl;
+    return reboundEl.isConnected ? this.findDateTimeButton(reboundEl) : null;
   }
 }
