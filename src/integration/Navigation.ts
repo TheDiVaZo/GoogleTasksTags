@@ -1,4 +1,4 @@
-import type { ExtensionTab } from '../shared/types';
+import type { ExtensionTab, SidebarListVisibilityEntry, TagFilterItem } from '../shared/types';
 import type { ThemeAdapter } from './ThemeAdapter';
 import { Icons } from '../ui/icons';
 
@@ -13,9 +13,9 @@ interface NavAnchor {
 }
 
 /**
- * Integrates "Фильтр задач" and "Задачи по тегам" directly into Google Tasks'
- * left navigation sidebar, mirroring native styles, hover states, and active styling,
- * while remaining resilient to SPA re-renders without duplicating elements or handlers.
+ * Integrates "Фильтр задач" and "Задачи по тегам" plus the collapsible "Теги" filter section
+ * directly into Google Tasks' left navigation sidebar, mirroring native styles, hover states,
+ * and active styling while remaining resilient to SPA re-renders.
  */
 export class Navigation {
   private activeTab: ExtensionTab = null;
@@ -25,8 +25,15 @@ export class Navigation {
   private navListEl: HTMLElement | null = null;
   private searchNavBtn: HTMLElement | null = null;
   private tagsNavBtn: HTMLElement | null = null;
+  private tagsSectionEl: HTMLElement | null = null;
+  private tagsListEl: HTMLElement | null = null;
+  private tagsSectionExpanded = true;
+  private tagFilterItems: TagFilterItem[] = [];
+  private detachTagsSectionTheme: (() => void) | null = null;
   private themeDetachers: Array<() => void> = [];
   private remountRafId: number | null = null;
+  private listVisibilityRafId: number | null = null;
+  private lastListVisibilitySignature = '';
   private pendingNativeSwitch: {
     target: HTMLElement;
     previous: HTMLElement;
@@ -37,6 +44,9 @@ export class Navigation {
   constructor(
     private readonly onTabChange: (tab: ExtensionTab) => void,
     private readonly themeAdapter?: ThemeAdapter,
+    private readonly onListVisibilityChange?: (entries: SidebarListVisibilityEntry[] | null) => void,
+    private readonly onWorkspaceCheck?: () => void,
+    private readonly onTagToggle?: (tag: string) => void,
   ) {}
 
   start(): void {
@@ -45,18 +55,32 @@ export class Navigation {
     }
     this.started = true;
     this.ensureMounted();
+    this.ensureTagsSectionMounted();
+    this.syncListVisibility();
 
     this.observer = new MutationObserver(() => {
       this.checkPendingNativeSwitch();
       if (!this.isNavMounted()) {
         this.ensureMounted();
+      } else if (this.activeTab !== null) {
+        this.setNativeActiveDimmed(true);
+        this.onWorkspaceCheck?.();
       }
+      this.ensureTagsSectionMounted();
+      this.scheduleListVisibilitySync();
     });
     this.observer.observe(document.body, {
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ['style', 'hidden', 'aria-hidden', 'aria-current'],
+      attributeFilter: [
+        'style',
+        'hidden',
+        'aria-hidden',
+        'aria-current',
+        'aria-selected',
+        'data-is-selected',
+      ],
     });
   }
 
@@ -71,6 +95,11 @@ export class Navigation {
       window.cancelAnimationFrame(this.remountRafId);
       this.remountRafId = null;
     }
+    if (this.listVisibilityRafId !== null) {
+      window.cancelAnimationFrame(this.listVisibilityRafId);
+      this.listVisibilityRafId = null;
+    }
+    this.lastListVisibilitySignature = '';
     this.clearPendingNativeSwitch();
     this.sidebarClickAbort?.abort();
     this.sidebarClickAbort = null;
@@ -78,9 +107,16 @@ export class Navigation {
     this.attachedSidebar = null;
 
     this.detachNavThemes();
+    this.detachTagsSectionTheme?.();
+    this.detachTagsSectionTheme = null;
     this.navListEl?.remove();
     this.navListEl = null;
-    document.querySelectorAll('[data-gtt-nav-list], [data-gtt-nav-item]').forEach((el) => el.remove());
+    this.tagsSectionEl?.remove();
+    this.tagsSectionEl = null;
+    this.tagsListEl = null;
+    document
+      .querySelectorAll('[data-gtt-nav-list], [data-gtt-nav-item], [data-gtt-tags-section]')
+      .forEach((el) => el.remove());
     this.searchNavBtn = null;
     this.tagsNavBtn = null;
   }
@@ -291,6 +327,202 @@ export class Navigation {
     this.bindSidebarNativeClicks(anchor.sidebarContainer);
     this.updateButtonStates();
     this.setNativeActiveDimmed(this.activeTab !== null || this.pendingNativeSwitch !== null);
+    this.ensureTagsSectionMounted();
+    this.syncListVisibility();
+    if (this.activeTab !== null) {
+      this.onWorkspaceCheck?.();
+    }
+  }
+
+  /**
+   * Updates the list of tags rendered in the sidebar "Теги" visibility section.
+   */
+  setTagFilterItems(items: TagFilterItem[]): void {
+    this.tagFilterItems = items;
+    this.ensureTagsSectionMounted();
+    this.renderTagFilterItems();
+  }
+
+  private ensureTagsSectionMounted(): void {
+    const sidebar = this.getActiveSidebar();
+    if (!sidebar) {
+      return;
+    }
+
+    const listsAnchor = this.findListsSectionAnchor(sidebar);
+    if (!listsAnchor) {
+      return;
+    }
+
+    if (
+      this.tagsSectionEl?.isConnected &&
+      sidebar.contains(this.tagsSectionEl) &&
+      this.tagsSectionEl.previousElementSibling === listsAnchor
+    ) {
+      return;
+    }
+
+    // Remove stale duplicate sections if sidebar re-rendered
+    this.detachTagsSectionTheme?.();
+    this.detachTagsSectionTheme = null;
+    this.tagsSectionEl?.remove();
+    document.querySelectorAll('[data-gtt-tags-section]').forEach((el) => el.remove());
+
+    const section = document.createElement('section');
+    section.className = this.tagsSectionExpanded
+      ? 'gtt-tags-sidebar-section'
+      : 'gtt-tags-sidebar-section gtt-tags-section-collapsed';
+    section.dataset.gttTagsSection = 'true';
+    section.setAttribute('aria-label', 'Теги');
+
+    const header = document.createElement('div');
+    header.className = 'gtt-tags-section-header';
+
+    const title = document.createElement('div');
+    title.className = 'gtt-tags-section-title';
+    title.textContent = 'Теги';
+
+    const toggleBtn = document.createElement('button');
+    toggleBtn.type = 'button';
+    toggleBtn.className = 'gtt-tags-section-toggle';
+    toggleBtn.setAttribute('aria-label', 'Развернуть или свернуть теги');
+    toggleBtn.setAttribute('aria-expanded', String(this.tagsSectionExpanded));
+    toggleBtn.appendChild(Icons.chevronDown(20));
+
+    header.appendChild(title);
+    header.appendChild(toggleBtn);
+
+    const listEl = document.createElement('ul');
+    listEl.className = 'gtt-tags-sidebar-list';
+    listEl.setAttribute('role', 'listbox');
+    listEl.setAttribute('aria-multiselectable', 'true');
+    listEl.setAttribute('aria-label', 'Выберите, какие теги показывать');
+    listEl.hidden = !this.tagsSectionExpanded;
+
+    const toggleSection = (event: Event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      this.tagsSectionExpanded = !this.tagsSectionExpanded;
+      section.classList.toggle('gtt-tags-section-collapsed', !this.tagsSectionExpanded);
+      toggleBtn.setAttribute('aria-expanded', String(this.tagsSectionExpanded));
+      listEl.hidden = !this.tagsSectionExpanded;
+    };
+
+    header.addEventListener('click', toggleSection);
+
+    section.appendChild(header);
+    section.appendChild(listEl);
+
+    listsAnchor.insertAdjacentElement('afterend', section);
+
+    if (this.themeAdapter) {
+      this.detachTagsSectionTheme = this.themeAdapter.attach(section);
+    }
+
+    this.tagsSectionEl = section;
+    this.tagsListEl = listEl;
+    this.renderTagFilterItems();
+  }
+
+  private findListsSectionAnchor(sidebar: HTMLElement): HTMLElement | null {
+    // Primary: Google Tasks' native "Списки" wrapper (`div.YEI5Ad` inside `.UVq0Gb`)
+    const nativeListsSection = sidebar.querySelector<HTMLElement>('.YEI5Ad');
+    if (nativeListsSection) {
+      return nativeListsSection;
+    }
+
+    // Fallback: locate the sidebar's task-lists listbox and climb to its section block
+    const listbox = sidebar.querySelector<HTMLElement>(
+      '[role="listbox"][data-list-type="MULTI_SELECT"], [jsname="any4ve"]',
+    );
+    if (listbox) {
+      const scrollHost = sidebar.querySelector<HTMLElement>('.UVq0Gb') ?? sidebar;
+      let current: HTMLElement | null = listbox;
+      while (current && current.parentElement && current.parentElement !== scrollHost) {
+        current = current.parentElement;
+      }
+      if (current && current !== scrollHost) {
+        return current;
+      }
+    }
+
+    return this.navListEl;
+  }
+
+  private renderTagFilterItems(): void {
+    if (!this.tagsListEl) {
+      return;
+    }
+
+    if (this.tagFilterItems.length === 0) {
+      const empty = document.createElement('li');
+      empty.className = 'gtt-tags-sidebar-empty';
+      empty.textContent = 'Нет тегов';
+      this.tagsListEl.replaceChildren(empty);
+      return;
+    }
+
+    const fragment = document.createDocumentFragment();
+    for (const item of this.tagFilterItems) {
+      const li = document.createElement('li');
+      li.className = item.visible
+        ? 'gtt-tag-filter-item gtt-tag-filter-checked'
+        : 'gtt-tag-filter-item';
+      li.setAttribute('role', 'option');
+      li.setAttribute('aria-selected', String(item.visible));
+      li.setAttribute('aria-label', `${item.tag}. Активных задач: ${item.activeCount}.`);
+      li.tabIndex = 0;
+      li.dataset.gttTag = item.tag;
+
+      const checkbox = document.createElement('span');
+      checkbox.className = 'gtt-tag-checkbox';
+      checkbox.setAttribute('aria-hidden', 'true');
+      const checkSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      checkSvg.setAttribute('viewBox', '0 0 24 24');
+      checkSvg.setAttribute('width', '14');
+      checkSvg.setAttribute('height', '14');
+      checkSvg.setAttribute('aria-hidden', 'true');
+      const checkPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      checkPath.setAttribute('fill', 'none');
+      checkPath.setAttribute('stroke', 'currentColor');
+      checkPath.setAttribute('stroke-width', '3');
+      checkPath.setAttribute('stroke-linecap', 'round');
+      checkPath.setAttribute('stroke-linejoin', 'round');
+      checkPath.setAttribute('d', 'M4 12.5 9.5 18 20 6.5');
+      checkSvg.appendChild(checkPath);
+      checkbox.appendChild(checkSvg);
+
+      const label = document.createElement('span');
+      label.className = 'gtt-tag-filter-label';
+      label.textContent = item.tag;
+
+      li.appendChild(checkbox);
+      li.appendChild(label);
+
+      if (item.activeCount > 0) {
+        const count = document.createElement('span');
+        count.className = 'gtt-tag-filter-count';
+        count.textContent = String(item.activeCount);
+        li.appendChild(count);
+      }
+
+      const handleToggle = (event: Event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        this.onTagToggle?.(item.tag);
+      };
+
+      li.addEventListener('click', handleToggle);
+      li.addEventListener('keydown', (event: KeyboardEvent) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          handleToggle(event);
+        }
+      });
+
+      fragment.appendChild(li);
+    }
+
+    this.tagsListEl.replaceChildren(fragment);
   }
 
   private detachNavThemes(): void {
@@ -409,13 +641,90 @@ export class Navigation {
     }
   }
 
+  /**
+   * Reads the checked/visible state of all task lists in Google Tasks' left sidebar ("Списки").
+   * Returns `null` if the sidebar list checkboxes are not currently present in the DOM.
+   */
+  getSidebarListVisibility(): SidebarListVisibilityEntry[] | null {
+    const sidebar = this.getActiveSidebar();
+    if (!sidebar) {
+      return null;
+    }
+
+    const options = sidebar.querySelectorAll<HTMLElement>('[role="option"][data-task-list-id]');
+    if (options.length === 0) {
+      return null;
+    }
+
+    const entries: SidebarListVisibilityEntry[] = [];
+    for (const option of options) {
+      const domListId = option.getAttribute('data-task-list-id')?.trim();
+      if (!domListId) {
+        continue;
+      }
+
+      const titleEl = option.querySelector<HTMLElement>('[jsname="K4r5Ff"]');
+      const title = (titleEl?.textContent ?? option.getAttribute('aria-label') ?? '').trim();
+
+      const ariaSelected = option.getAttribute('aria-selected');
+      const dataSelected = option.getAttribute('data-is-selected');
+      const checkbox = option.querySelector<HTMLInputElement>('input[type="checkbox"]');
+      const visible =
+        ariaSelected !== null
+          ? ariaSelected === 'true'
+          : dataSelected !== null
+            ? dataSelected === 'true'
+            : Boolean(checkbox?.checked);
+
+      entries.push({ domListId, title, visible });
+    }
+
+    return entries.length > 0 ? entries : null;
+  }
+
+  private getActiveSidebar(): HTMLElement | null {
+    if (this.attachedSidebar?.isConnected && this.isElementVisible(this.attachedSidebar)) {
+      return this.attachedSidebar;
+    }
+    const visibleNavs = Array.from(
+      document.querySelectorAll<HTMLElement>('nav, [role="navigation"]'),
+    ).filter((nav) => !nav.closest('.gtt-root') && this.isElementVisible(nav));
+    return visibleNavs.at(-1) ?? this.attachedSidebar ?? null;
+  }
+
+  private scheduleListVisibilitySync(): void {
+    if (!this.started || !this.onListVisibilityChange || this.listVisibilityRafId !== null) {
+      return;
+    }
+    this.listVisibilityRafId = window.requestAnimationFrame(() => {
+      this.listVisibilityRafId = null;
+      this.syncListVisibility();
+    });
+  }
+
+  private syncListVisibility(): void {
+    if (!this.onListVisibilityChange) {
+      return;
+    }
+    const entries = this.getSidebarListVisibility();
+    const signature = entries
+      ? entries.map((e) => `${e.domListId}:${e.title}:${e.visible ? 1 : 0}`).join('|')
+      : '';
+    if (signature === this.lastListVisibilitySignature) {
+      return;
+    }
+    this.lastListVisibilitySignature = signature;
+    this.onListVisibilityChange(entries);
+  }
+
   private setNativeActiveDimmed(dimmed: boolean): void {
+    document.querySelectorAll<HTMLElement>('[data-gtt-dimmed-star]').forEach((icon) => {
+      delete icon.dataset.gttDimmedStar;
+    });
+
     if (!dimmed) {
       document.querySelectorAll('.gtt-sidebar-custom-active').forEach((el) => {
         el.classList.remove('gtt-sidebar-custom-active');
-      });
-      document.querySelectorAll<HTMLElement>('[data-gtt-dimmed-star]').forEach((icon) => {
-        delete icon.dataset.gttDimmedStar;
       });
       return;
     }
@@ -459,6 +768,30 @@ export class Navigation {
     }
   }
 
+  private isPrimaryNativeTabItem(el: HTMLElement): boolean {
+    if (el.closest('[data-gtt-nav-item], [data-gtt-nav-list], [data-gtt-tags-section]')) {
+      return false;
+    }
+    if (
+      el.closest(
+        '[role="listbox"], [data-list-type="MULTI_SELECT"], [role="option"], [data-is-fab="true"]',
+      ) ||
+      el.hasAttribute('aria-expanded')
+    ) {
+      return false;
+    }
+    if (
+      el.hasAttribute('aria-current') ||
+      el.getAttribute('role') === 'menuitem' ||
+      el.getAttribute('role') === 'tab' ||
+      el.closest('[role="menu"], [data-list-type="MENU"]') !== null
+    ) {
+      return true;
+    }
+    const text = (el.textContent ?? '').trim().toLowerCase();
+    return ALL_TASKS_LABELS.has(text) || STARRED_LABELS.has(text);
+  }
+
   private bindSidebarNativeClicks(sidebar: HTMLElement): void {
     if (this.attachedSidebar === sidebar && this.sidebarClickAbort) {
       return;
@@ -469,17 +802,55 @@ export class Navigation {
     this.attachedSidebar = sidebar;
 
     sidebar.addEventListener(
+      'change',
+      () => {
+        this.scheduleListVisibilitySync();
+      },
+      { capture: true, signal: this.sidebarClickAbort.signal },
+    );
+
+    sidebar.addEventListener(
       'click',
       (event) => {
         const target = event.target as Element | null;
-        if (!target || target.closest('[data-gtt-nav-item]') || target.closest('[data-gtt-nav-list]')) {
+        if (
+          !target ||
+          target.closest('[data-gtt-nav-item]') ||
+          target.closest('[data-gtt-nav-list]') ||
+          target.closest('[data-gtt-tags-section]')
+        ) {
           return;
         }
-        // User clicked a native Google Tasks sidebar item ("Все задачи", "Помеченные", or a list)
-        const clickedNavItem = target.closest<HTMLElement>(
-          'button, a, [role="button"], [role="tab"], [role="listitem"], [role="menuitem"], li, [role="checkbox"]',
+
+        // Toggling a task list visibility checkbox in "Списки" must NOT exit the active
+        // custom tab; instead sync list visibility and keep our custom workspace mounted
+        // even if Google Tasks switches its underlying native view in the background.
+        // Note: do NOT match bare `[data-task-list-id]` because Google Tasks puts
+        // `data-task-list-id=""` on the outer `.N6pmG` ancestor of the entire page.
+        const listToggleMatch = target.closest(
+          '[role="listbox"], [data-list-type="MULTI_SELECT"], [role="option"], input[type="checkbox"]',
         );
-        if (clickedNavItem && this.activeTab !== null) {
+        if (listToggleMatch && sidebar.contains(listToggleMatch)) {
+          this.scheduleListVisibilitySync();
+          window.setTimeout(() => {
+            this.syncListVisibility();
+            if (this.activeTab !== null) {
+              this.setNativeActiveDimmed(true);
+              this.onWorkspaceCheck?.();
+            }
+          }, 80);
+          return;
+        }
+
+        // Only return to the native view when clicking primary native tabs ("Все задачи" / "Помеченные")
+        const clickedNavItem = target.closest<HTMLElement>(
+          '[role="menuitem"], [role="tab"], [aria-current], a, button',
+        );
+        if (
+          clickedNavItem &&
+          this.isPrimaryNativeTabItem(clickedNavItem) &&
+          this.activeTab !== null
+        ) {
           const previousCurrent = sidebar.querySelector<HTMLElement>(
             '[aria-current="true"]:not([data-gtt-nav-item])',
           );
@@ -544,7 +915,8 @@ export class Navigation {
           parentEl &&
           !parentEl.closest('.gtt-root') &&
           !parentEl.closest('[data-gtt-nav-item]') &&
-          !parentEl.closest('[data-gtt-nav-list]')
+          !parentEl.closest('[data-gtt-nav-list]') &&
+          !parentEl.closest('[data-gtt-tags-section]')
         ) {
           matchedLeaves.push(parentEl);
         }
@@ -555,7 +927,12 @@ export class Navigation {
     // 2. Also match elements with matching aria-label
     const ariaCandidates = searchRoot.querySelectorAll<HTMLElement>('[aria-label]');
     for (const el of ariaCandidates) {
-      if (el.closest('.gtt-root') || el.closest('[data-gtt-nav-item]') || el.closest('[data-gtt-nav-list]')) {
+      if (
+        el.closest('.gtt-root') ||
+        el.closest('[data-gtt-nav-item]') ||
+        el.closest('[data-gtt-nav-list]') ||
+        el.closest('[data-gtt-tags-section]')
+      ) {
         continue;
       }
       const label = (el.getAttribute('aria-label') ?? '').trim().toLowerCase();

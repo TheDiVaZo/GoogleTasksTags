@@ -2,10 +2,11 @@ import { RepositoryError, TaskRepository } from '../data/TaskRepository';
 import { TaskService } from '../data/TaskService';
 import { TaskStore } from '../data/TaskStore';
 import { DomBridge } from '../integration/DomBridge';
+import { NativeTagRenderer } from '../integration/NativeTagRenderer';
 import { Navigation } from '../integration/Navigation';
 import { PageObserver } from '../integration/PageObserver';
 import { ThemeAdapter } from '../integration/ThemeAdapter';
-import type { ExtensionTab } from '../shared/types';
+import type { ExtensionTab, TagFilterItem } from '../shared/types';
 import { createAuthBanner } from '../ui/AuthBanner';
 import { SearchView } from '../ui/SearchView';
 import { TagsView } from '../ui/TagsView';
@@ -21,6 +22,7 @@ class GoogleTasksTagsApp {
   private readonly store = new TaskStore();
   private readonly domBridge = new DomBridge();
   private readonly themeAdapter = new ThemeAdapter();
+  private readonly nativeTagRenderer: NativeTagRenderer;
   private readonly repository = new TaskRepository(this.store, this.domBridge);
   private readonly taskService: TaskService;
   private readonly navigation: Navigation;
@@ -41,14 +43,35 @@ class GoogleTasksTagsApp {
   private toastTimer: number | null = null;
 
   private appState: AppState = { status: 'ready' };
+  private domTagCounts = new Map<string, number>();
   private isRouteMounted = false;
   private hasLoadedOnce = false;
   private nativeChangedWhileAway = false;
 
   constructor() {
-    this.navigation = new Navigation((tab) => {
-      this.handleTabChange(tab);
-    }, this.themeAdapter);
+    this.nativeTagRenderer = new NativeTagRenderer(this.themeAdapter, {
+      onDomTagsChange: (counts) => {
+        this.domTagCounts = counts;
+        this.syncSidebarTags();
+      },
+      getFallbackTagsByTaskId: (taskId) => this.store.getTaskTagsById(taskId),
+    });
+
+    this.navigation = new Navigation(
+      (tab) => {
+        this.handleTabChange(tab);
+      },
+      this.themeAdapter,
+      (entries) => {
+        this.store.setSidebarListVisibility(entries);
+      },
+      () => {
+        this.ensureCustomWorkspaceActive();
+      },
+      (tag) => {
+        this.handleTagToggle(tag);
+      },
+    );
 
     this.taskService = new TaskService(this.repository, this.store, this.domBridge, () => {
       // Return to native view before delegating to Google Tasks' native date/time dialog
@@ -96,9 +119,14 @@ class GoogleTasksTagsApp {
     this.isRouteMounted = true;
 
     this.navigation.start();
+    this.nativeTagRenderer.setHiddenTags(this.store.getHiddenTags());
+    this.nativeTagRenderer.start();
+    this.syncSidebarTags();
 
     this.unsubscribeStore = this.store.subscribe(() => {
       this.renderActiveView();
+      this.syncSidebarTags();
+      this.nativeTagRenderer.scheduleSync();
     });
 
     this.stopNativeObserver = this.domBridge.observeNativeChanges(
@@ -109,6 +137,10 @@ class GoogleTasksTagsApp {
     );
 
     window.addEventListener('focus', this.handleWindowFocus);
+
+    if (!this.hasLoadedOnce) {
+      void this.trySilentInitialLoad();
+    }
   }
 
   private unmountFromPage(): void {
@@ -124,9 +156,65 @@ class GoogleTasksTagsApp {
     this.unsubscribeStore?.();
     this.unsubscribeStore = null;
 
+    this.nativeTagRenderer.stop();
     this.navigation.setActiveTab(null, false);
     this.navigation.stop();
     this.teardownOverlay();
+  }
+
+  private async trySilentInitialLoad(): Promise<void> {
+    try {
+      await this.repository.refreshAll();
+      this.hasLoadedOnce = true;
+      this.appState = { status: 'ready' };
+      this.syncSidebarTags();
+      this.nativeTagRenderer.scheduleSync();
+    } catch {
+      // Non-interactive background preload: silently fall back to DOM-discovered tags
+      // until the user opens a custom tab and explicitly signs in.
+    }
+  }
+
+  private handleTagToggle(tag: string): void {
+    this.store.toggleTagVisibility(tag);
+    this.nativeTagRenderer.setHiddenTags(this.store.getHiddenTags());
+    this.syncSidebarTags();
+  }
+
+  private syncSidebarTags(): void {
+    const counts = new Map<string, number>();
+
+    if (this.hasLoadedOnce) {
+      for (const [tag, count] of this.store.getAllTagCounts()) {
+        counts.set(tag, count);
+      }
+      for (const [tag, count] of this.domTagCounts) {
+        if (!counts.has(tag)) {
+          counts.set(tag, count);
+        }
+      }
+    } else {
+      for (const [tag, count] of this.domTagCounts) {
+        counts.set(tag, count);
+      }
+    }
+
+    const hiddenTags = this.store.getHiddenTags();
+    for (const hiddenTag of hiddenTags) {
+      if (!counts.has(hiddenTag)) {
+        counts.set(hiddenTag, 0);
+      }
+    }
+
+    const items: TagFilterItem[] = Array.from(counts.entries())
+      .sort(([a], [b]) => a.localeCompare(b, undefined, { sensitivity: 'base' }))
+      .map(([tag, activeCount]) => ({
+        tag,
+        activeCount,
+        visible: !hiddenTags.has(tag),
+      }));
+
+    this.navigation.setTagFilterItems(items);
   }
 
   private readonly handleWindowFocus = (): void => {
@@ -138,9 +226,11 @@ class GoogleTasksTagsApp {
   private handleTabChange(tab: ExtensionTab): void {
     if (tab === null) {
       this.hideCustomWorkspace();
+      this.nativeTagRenderer.scheduleSync();
       return;
     }
 
+    this.store.setSidebarListVisibility(this.navigation.getSidebarListVisibility());
     this.showCustomWorkspace();
 
     if (!this.hasLoadedOnce || this.nativeChangedWhileAway) {
@@ -158,9 +248,34 @@ class GoogleTasksTagsApp {
     }
   }
 
+  private ensureCustomWorkspaceActive(): void {
+    if (this.navigation.getActiveTab() === null) {
+      return;
+    }
+    const mainWorkspace = this.navigation.findMainWorkspace();
+    if (!mainWorkspace) {
+      return;
+    }
+    if (
+      !this.rootEl?.isConnected ||
+      this.rootEl.parentElement !== mainWorkspace ||
+      !mainWorkspace.classList.contains('gtt-workspace-custom-active') ||
+      this.rootEl.hidden
+    ) {
+      this.showCustomWorkspace();
+    }
+  }
+
   private ensureOverlayContainer(): HTMLElement | null {
     const mainWorkspace = this.navigation.findMainWorkspace();
     if (this.rootEl?.isConnected && (!mainWorkspace || this.rootEl.parentElement === mainWorkspace)) {
+      return this.rootEl;
+    }
+
+    if (this.rootEl?.isConnected && mainWorkspace && this.rootEl.parentElement !== mainWorkspace) {
+      this.workspaceParentEl?.classList.remove('gtt-workspace-custom-active');
+      mainWorkspace.appendChild(this.rootEl);
+      this.workspaceParentEl = mainWorkspace;
       return this.rootEl;
     }
 
