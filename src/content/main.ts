@@ -81,6 +81,9 @@ class GoogleTasksTagsApp {
       board: this.boardOptions('native'),
       getSnapshot: () => this.store.getSnapshot(),
       readStarredState: (el) => this.domBridge.readStarredState(el),
+      onDomStarsChange: changes => {
+        if (this.navigation.getActiveTab()) this.store.applyStarredStates(task => changes.get(task.id));
+      },
       onDomTagsChange: (counts) => {
         this.domTagCounts = counts;
         this.syncSidebarTags();

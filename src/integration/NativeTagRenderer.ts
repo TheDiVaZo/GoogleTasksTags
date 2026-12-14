@@ -117,6 +117,7 @@ export interface NativeTagRendererOptions {
   board?: BoardToolbarOptions;
   getSnapshot?: () => TaskSnapshot;
   readStarredState?: (el: HTMLElement) => boolean | undefined;
+  onDomStarsChange?: (changes: ReadonlyMap<string, boolean>) => void;
   onDomTagsChange?: (counts: Map<string, number>) => void;
   getFallbackTagsByTaskId?: (taskId: string) => string[] | null;
   getAvailableTags?: () => string[];
@@ -465,6 +466,11 @@ export class NativeTagRenderer {
     }
 
     this.syncNativeColumnCounts(rows);
+
+    if (this.board && this.options.onDomStarsChange) {
+      const changes = this.board.tasks.starChanges(rows.values());
+      if (changes.size) this.options.onDomStarsChange(changes);
+    }
 
     if (this.options.onDomTagsChange) {
       const signature = Array.from(domTagCounts.entries())

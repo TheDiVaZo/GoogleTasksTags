@@ -151,7 +151,7 @@ export class TaskRepository {
 
   syncStarredFromDom(): void {
     const starredIds = this.domBridge.collectStarredTaskIds();
-    this.store.applyStarredStates(starredIds);
+    this.store.applyStarredStates(task => matchesTaskInDomIdSet(task.id, task.webViewLink, starredIds));
   }
 
   private async performRefresh(): Promise<void> {

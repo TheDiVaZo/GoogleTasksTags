@@ -21,6 +21,24 @@ function task(id: string, fields: Partial<TaskItem> = {}): TaskItem {
 }
 
 describe('native board projection', () => {
+  it('updates late star changes by API id and ignores unmounted or unchanged rows', () => {
+    const index = new NativeBoardTasks();
+    const parent = task('item', { starred: true });
+    const snapshot = { tasks: [parent], lists: [list], lastSyncedAt: 1 };
+    index.update(snapshot);
+    const starred = row('item', { starred: true });
+    expect(index.starChanges([[starred]]).size).toBe(0);
+    // The extension just removed the star and the native button has not changed yet.
+    index.update({ ...snapshot, tasks: [{ ...parent, starred: false }] });
+    expect(index.starChanges([[starred]]).size).toBe(0);
+    expect(index.starChanges([[row('item', { starred: false })]]).size).toBe(0);
+    expect(index.starChanges([[starred]])).toEqual(new Map([[parent.id, true]]));
+    index.update(snapshot);
+    expect(index.starChanges([[]]).size).toBe(0);
+    expect(index.starChanges([[row('item')]]).size).toBe(0);
+    expect(index.starChanges([[row('item', { starred: false })]])).toEqual(new Map([[parent.id, false]]));
+  });
+
   it('joins encoded list and task IDs while retaining live text and status', () => {
     const index = new NativeBoardTasks();
     const parent = task('parent', { due: '2026-01-01', starred: true });

@@ -448,25 +448,18 @@ export class TaskStore {
     }
   }
 
-  applyStarredStates(starredIds: ReadonlySet<string>): void {
+  applyStarredStates(resolve: (task: TaskItem) => boolean | undefined): void {
     let changed = false;
-    this.tasks = this.tasks.map((item) => {
-      let nextStarred = starredIds.has(item.id);
-      if (!nextStarred && starredIds.size > 0) {
-        for (const starredId of starredIds) {
-          if (matchesDomTaskId(item, starredId)) {
-            nextStarred = true;
-            break;
-          }
-        }
-      }
-      if (item.starred !== nextStarred) {
+    const next = this.tasks.map((item) => {
+      const nextStarred = resolve(item);
+      if (nextStarred !== undefined && item.starred !== nextStarred) {
         changed = true;
         return { ...item, starred: nextStarred };
       }
       return item;
     });
     if (changed) {
+      this.tasks = next;
       this.emit();
     }
   }

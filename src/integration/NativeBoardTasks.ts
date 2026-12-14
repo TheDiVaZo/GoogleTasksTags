@@ -30,6 +30,7 @@ export class NativeBoardTasks {
   private readonly tasks = new Map<string, TaskItem>();
   private readonly children = new Map<string, TaskItem[]>();
   private readonly lists = new Map<string, GoogleTaskList>();
+  private observedStars = new Map<string, boolean>();
 
   update(snapshot?: TaskSnapshot): void {
     if (snapshot?.tasks === this.source?.tasks && snapshot?.lists === this.source?.lists) return;
@@ -37,7 +38,10 @@ export class NativeBoardTasks {
     this.tasks.clear();
     this.children.clear();
     this.lists.clear();
-    if (!snapshot) return;
+    if (!snapshot) {
+      this.observedStars.clear();
+      return;
+    }
     for (const list of snapshot.lists) {
       for (const id of collectCandidateDomIds(list.id)) this.lists.set(id, list);
     }
@@ -62,6 +66,26 @@ export class NativeBoardTasks {
 
   getTags(id: string): string[] | undefined {
     return this.tasks.get(id)?.tags;
+  }
+
+  /** Google can mount a list or update a star after a custom board is open.
+   * An unchanged DOM value must not undo an optimistic click still being processed. */
+  starChanges(columns: Iterable<NativeRow[]>): Map<string, boolean> {
+    const current = new Map<string, boolean>();
+    const changes = new Map<string, boolean>();
+    for (const rows of columns) {
+      for (const { id, parentId, starred } of rows) {
+        if (parentId || starred === undefined) continue;
+        const task = this.tasks.get(id);
+        if (!task) continue;
+        current.set(task.id, starred);
+        if (task.starred !== starred && this.observedStars.get(task.id) !== starred) {
+          changes.set(task.id, starred);
+        }
+      }
+    }
+    this.observedStars = current;
+    return changes;
   }
 
   cards(rows: NativeRow[], list: GoogleTaskList): NativeCard[] {

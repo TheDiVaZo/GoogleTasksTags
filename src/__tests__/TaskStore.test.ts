@@ -18,6 +18,25 @@ function makeTask(overrides: Partial<TaskItem> & { id: string; title: string }):
 }
 
 describe('TaskStore', () => {
+  it('applies a batch of live stars once and preserves tasks missing from that update', () => {
+    const store = new TaskStore();
+    store.replaceAll([], [
+      makeTask({ id: '1', title: 'A' }),
+      makeTask({ id: '2', title: 'B', starred: true }),
+      makeTask({ id: '3', title: 'C', starred: true }),
+    ]);
+    const listener = vi.fn();
+    store.subscribe(listener);
+    const changes = new Map([['1', true], ['2', false]]);
+    const resolve = (task: TaskItem) => changes.get(task.id);
+    store.applyStarredStates(resolve);
+    const updated = store.getSnapshot().tasks;
+    expect(updated.map(task => task.starred)).toEqual([true, false, true]);
+    store.applyStarredStates(resolve);
+    expect(store.getSnapshot().tasks).toBe(updated);
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
+
   it('reconciles only successful bulk updates and moves the in-memory filter on completion', () => {
     const store = new TaskStore();
     const task = makeTask({ id: '1', title: 'Task', notes: 'text\n:tags:a,b', tags: ['a', 'b'] });
