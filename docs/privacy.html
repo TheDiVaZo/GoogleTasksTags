@@ -50,6 +50,23 @@
           The Tags section reads tag names from parent task descriptions across all lists, including completed and archived tasks. Renaming a tag updates matching <code>:tags:</code> entries in Google Tasks when you press Enter or leave the field. Merging tags and deleting a tag require confirmation. These actions preserve the tasks and leave subtask descriptions intact.
         </p>
         <p>
+          To keep the sidebar in sync with Google Tasks, the extension reads the navigation controls
+          and their selected state from the page’s Document Object Model (DOM). It hides Google’s
+          original All Tasks and Starred buttons and displays its own tab controls. It can still
+          activate the hidden buttons to open a Google view. For example, the extension can open
+          All Tasks in the background to handle stars or show it when you choose to set a time
+          in Google Tasks. Hiding a tab changes its visibility in the sidebar and leaves your tasks intact.
+        </p>
+        <p>
+          By default, the Starred tab opens the TaskTags board. Turn off
+          <strong>Replace the original board</strong> under <strong>Tabs → Starred</strong> to use
+          Google’s Starred view. The extension reads star status from the All Tasks page DOM and uses
+          Google’s controls there when you add or remove a star. The TaskTags board can show only
+          tasks whose stars it can read, subject to the same list and tag visibility settings as other
+          TaskTags boards. This feature requires no additional OAuth permissions and stores no
+          separate copy of your tasks or their star status.
+        </p>
+        <p>
           When the interface language is set to <strong>Auto</strong>, the extension
           inspects the host Google Tasks page language (<code>?hl=</code> parameter or
           <code>&lt;html lang&gt;</code>) and browser UI language
@@ -80,14 +97,26 @@
             tag in settings or clear the extension’s local data.
           </li>
           <li>
-            <strong>Preferences and tag colors.</strong> Chrome’s storage permission lets the
-            extension save interface preferences (including which tabs are visible) and tag names
-            with their chosen colors in
-            <code>chrome.storage.sync</code>. Chrome may synchronize these values across devices
+            <strong>Preferences and tag colors.</strong> The extension saves sidebar tab order,
+            visibility, the startup preference, display settings, and tag names with their chosen
+            colors in <code>chrome.storage.sync</code>. Display settings include whether to replace
+            Google’s Starred board, how to group starred tasks, and whether to show tags on task
+            cards in both versions of Starred. Chrome may synchronize these values across devices
             using the same Chrome profile. If sync storage is unavailable, the extension uses
             <code>chrome.storage.local</code> and records pending changes locally. These preferences
             and the catalog belong to the Chrome profile and may be shared by Google Tasks accounts
             used in that profile.
+          </li>
+          <li>
+            <strong>Last opened tab.</strong> The default startup setting is
+            <strong>Follow Google Tasks</strong>. The extension saves a single sidebar tab identifier
+            in <code>chrome.storage.local</code> on this device only when you choose
+            <strong>Last opened tab</strong>. Each selection replaces the previous
+            identifier. The extension does not sync this identifier or keep a history of tab
+            selections. Changing the startup option or resetting preferences clears the
+            identifier. If you switch to another startup option on a different device while the
+            extension is inactive here, the extension clears the identifier the next time it
+            loads the updated settings.
           </li>
           <li>
             <strong>Optional hidden-tag filter.</strong> By default, which tags you hide is kept in
@@ -103,9 +132,9 @@
           </li>
           <li>
             <strong>Filters and sorting.</strong> When you select <strong>Apply</strong>, the
-            extension saves filters separately for All Tasks, Tasks by List, Tasks by Tags, and Task
-            Filter. The last three views also save sorting rules. Google Tasks controls task order
-            in All Tasks. The extension stores rules in <code>chrome.storage.sync</code>, with the
+            extension saves filters separately for All Tasks, the TaskTags Starred board, Tasks by List,
+            Tasks by Tags, and Task Filter. Each TaskTags board also saves sorting rules. Google Tasks
+            controls task order in All Tasks. The extension stores rules in <code>chrome.storage.sync</code>, with the
             same local fallback and Chrome profile sharing as other preferences.
             Rules include the filter logic, text you enter in
             conditions, selected tag names and list IDs, dates, numbers, sort fields, directions,
@@ -113,6 +142,16 @@
             personal information. They remain until you change or reset them. Unapplied edits stay
             in memory. Filtering and sorting only change the display on your device and do not
             update tasks or their order in Google Tasks.
+          </li>
+          <li>
+            <strong>Starred board rules.</strong> The TaskTags Starred board shows one column by
+            default. You can group tasks by list or by tag, with an <strong>Untagged</strong> column
+            for tasks without tags. Changing the grouping only changes the layout. All three layouts
+            share a single set of user filters and sorting rules stored under
+            <code>gtt_board_starred_v1</code>, independent of other boards. A task must match the
+            board’s built-in conditions, the search text, and your filters together. Built-in
+            conditions, such as requiring a star, stay out of the filter editor and are never saved
+            with your rules.
           </li>
         </ul>
 
@@ -144,13 +183,15 @@
           <li>
             To clear saved rules, choose <strong>Reset</strong> and then <strong>Apply</strong> in
             each view’s filter menu. Repeat this in each available sort menu.
-            If Chrome cannot save to sync
-            storage, the reset applies locally. An older synced value can remain on other devices
+            On the TaskTags Starred board, each reset applies to all three layouts. If Chrome cannot
+            save to sync storage, the reset applies locally. An older synced value can remain on other devices
             until you successfully save there or to sync storage.
           </li>
           <li>
-            <strong>Reset</strong> in the extension settings popup restores general preferences
-            and clears the saved hidden-tag selection. Your board rules, tag catalog, and colors
+            <strong>Restore order</strong> under <strong>Tabs</strong> resets only the sidebar tab
+            order. <strong>Reset</strong> in the extension settings popup restores all interface
+            preferences, including tab visibility and startup behavior, and clears both the last tab
+            identifier and the saved hidden-tag selection. Your board rules, tag catalog, and colors
             remain available.
           </li>
           <li>
