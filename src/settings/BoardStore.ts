@@ -1,4 +1,5 @@
 import { defaultBoardSettings, parseBoardSettings, type BoardSettings } from '../domain/BoardView';
+import type { BoardId } from '../domain/BoardDefinitions';
 import { ChromeSyncStorageAdapter, type SettingsStorageAdapter } from './SettingsStore';
 
 const STORAGE_KEYS = {
@@ -6,9 +7,9 @@ const STORAGE_KEYS = {
   lists: 'gtt_board_by_list_v1',
   tags: 'gtt_board_tags_v1',
   search: 'gtt_board_search_v1',
-} as const;
-export type BoardId = keyof typeof STORAGE_KEYS;
-const BOARDS = Object.keys(STORAGE_KEYS) as BoardId[];
+  starred: 'gtt_board_starred_v1',
+} as const satisfies Record<BoardId, string>;
+const BOARD_IDS = Object.keys(STORAGE_KEYS) as BoardId[];
 
 /** A separate storage key per view prevents an edit from overwriting another view's rules. */
 export class BoardStore {
@@ -17,9 +18,10 @@ export class BoardStore {
     lists: defaultBoardSettings(),
     tags: defaultBoardSettings(),
     search: defaultBoardSettings(),
+    starred: defaultBoardSettings(),
   };
   // Search belongs to the page session only. Never pass it to the storage adapter.
-  private readonly queries: Record<BoardId, string> = { native: '', lists: '', tags: '', search: '' };
+  private readonly queries: Record<BoardId, string> = { native: '', lists: '', tags: '', search: '', starred: '' };
   private readonly writes = new Map<BoardId, Promise<void>>();
   private unsubscribe?: () => void;
 
@@ -45,13 +47,13 @@ export class BoardStore {
   async start(): Promise<void> {
     if (this.unsubscribe) return;
     const unsubscribe = this.storage.onChange?.((changes) => {
-      for (const id of BOARDS) {
+      for (const id of BOARD_IDS) {
         const change = changes[STORAGE_KEYS[id]];
         if (change && !this.writes.has(id)) this.replace(id, change.newValue);
       }
     }) ?? (() => {});
     this.unsubscribe = unsubscribe;
-    await Promise.all(BOARDS.map(async (id) => {
+    await Promise.all(BOARD_IDS.map(async (id) => {
       const initial = this.settings[id];
       try {
         const raw = await this.storage.get(STORAGE_KEYS[id]);
@@ -94,7 +96,7 @@ export class BoardStore {
   }
 
   private replace(id: BoardId, raw: unknown): BoardSettings | undefined {
-    const next = parseBoardSettings(raw);
+    const next = parseBoardSettings(raw, id);
     if (id === 'native') next.sorting = [];
     if (JSON.stringify(this.settings[id]) === JSON.stringify(next)) return;
     this.settings[id] = next;

@@ -11,11 +11,12 @@ import {
   type SortRule,
 } from '../domain/BoardView';
 import { t } from '../i18n/i18n';
+import { BOARDS } from '../domain/BoardDefinitions';
 import type { BoardToolbarOptions } from './BoardToolbar';
 import { Icons } from './icons';
 import { bindTagColor } from './tagColors';
 
-const fields = (Object.keys(FILTER_OPERATORS) as FilterField[]).filter((field) => field !== 'search');
+const fields = Object.keys(FILTER_OPERATORS) as FilterField[];
 const fieldLabel = (field: string): string => t(`board.field.${field}`);
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string): HTMLElementTagNameMap[K] {
@@ -132,7 +133,8 @@ export class BoardRuleEditor {
 
   private renderSorting(): void {
     const rules = this.draft.sorting;
-    const unused = SORT_FIELDS.filter((field) => !rules.some((rule) => rule.field === field));
+    const unused = SORT_FIELDS.filter((field) =>
+      BOARDS[this.options.id].allowsField(field) && !rules.some((rule) => rule.field === field));
     this.root.append(el('div', 'gtt-board-sort-hint', t(rules.length ? 'board.priority' : 'board.default')));
     rules.forEach((rule, index) => {
       const row = el('div', 'gtt-board-sort-row');
@@ -238,7 +240,8 @@ export class BoardRuleEditor {
   private renderCondition(rule: FilterCondition, remove: HTMLButtonElement): HTMLElement {
     const row = el('div', 'gtt-board-condition');
     this.rows.set(rule, row);
-    const field = select<FilterField>('gtt-board-field', t('board.field'), fields, rule.field, fieldLabel, (value) => {
+    const available = fields.filter(BOARDS[this.options.id].allowsField);
+    const field = select<FilterField>('gtt-board-field', t('board.field'), available, rule.field, fieldLabel, (value) => {
       rule.field = value;
       rule.operator = FILTER_OPERATORS[value][0];
       delete rule.value;

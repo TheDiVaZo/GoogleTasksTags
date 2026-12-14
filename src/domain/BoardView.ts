@@ -1,5 +1,6 @@
 import { extractYmdFromDue, toLocalYmd } from '../shared/dateUtils';
 import type { SearchMatchResult, TaskTreeNode } from '../shared/types';
+import { BOARDS, type BoardId } from './BoardDefinitions';
 import { TaskSearchService } from './TaskSearchService';
 
 export const SORT_FIELDS = [
@@ -107,7 +108,7 @@ export function isValidCondition(raw: unknown): raw is FilterCondition {
 }
 
 // Reject a malformed tree as a whole. Dropping a clause under NOT/OR changes its meaning.
-function parseGroup(raw: unknown, depth = 0): FilterGroup | null {
+function parseGroup(raw: unknown, board: BoardId, depth = 0): FilterGroup | null {
   if (!isRecord(raw) || depth > 512) return null;
   const { operator, children, negated } = raw;
   if (operator !== 'and' && operator !== 'or') return null;
@@ -118,30 +119,29 @@ function parseGroup(raw: unknown, depth = 0): FilterGroup | null {
 
   for (const child of children) {
     if (isRecord(child) && 'children' in child) {
-      const group = parseGroup(child, depth + 1);
+      const group = parseGroup(child, board, depth + 1);
       if (!group) return null;
       result.children.push(group);
       continue;
     }
-    // A search clause is transient and can never come from stored board preferences.
     const condition = parseCondition(child);
-    if (!condition || condition.field === 'search') return null;
+    if (!condition || !BOARDS[board].allowsField(condition.field)) return null;
     result.children.push(condition);
   }
   return result;
 }
 
-export function parseBoardSettings(raw: unknown): BoardSettings {
+export function parseBoardSettings(raw: unknown, board: BoardId = 'native'): BoardSettings {
   const result = defaultBoardSettings();
   if (!isRecord(raw)) return result;
-  result.filters = parseGroup(raw.filters) ?? result.filters;
+  result.filters = parseGroup(raw.filters, board) ?? result.filters;
   if (typeof raw.hideEmpty === 'boolean') result.hideEmpty = raw.hideEmpty;
   if (Array.isArray(raw.sorting)) {
     for (const rule of raw.sorting) {
       if (!isRecord(rule)) continue;
       const { field, direction } = rule;
       if (!SORT_FIELDS.includes(field as SortField) || (direction !== 'asc' && direction !== 'desc')) continue;
-      if (!result.sorting.some(item => item.field === field)) {
+      if (BOARDS[board].allowsField(field as SortField) && !result.sorting.some(item => item.field === field)) {
         result.sorting.push({ field: field as SortField, direction });
       }
     }
@@ -301,11 +301,13 @@ function sortValue({ task, subtasks }: TaskTreeNode, field: SortField): string |
   }
 }
 
-export function compileBoardView(settings: BoardSettings, query: string, now = new Date()) {
-  const children: FilterExpression[] = [];
+export function compileBoardView(settings: BoardSettings, systemFilters: FilterGroup, now = new Date()) {
+  // Preserve the two roots, including any nested OR/NOT in the user's draft.
+  const children: FilterExpression[] = [systemFilters];
   if (settings.filters.children.length) children.push(settings.filters);
-  if (query.trim()) children.push({ field: 'search', operator: 'contains', value: query });
-  if (!includesCompleted(settings.filters)) children.push({ field: 'status', operator: 'needsAction' });
+  if (!includesCompleted(settings.filters) && !includesCompleted(systemFilters)) {
+    children.push({ field: 'status', operator: 'needsAction' });
+  }
   const test = compileFilter({ operator: 'and', children }, calendar(now));
 
   function match(node: TaskTreeNode): SearchMatchResult | null {
@@ -335,10 +337,10 @@ export function compileBoardView(settings: BoardSettings, query: string, now = n
 export function applyBoardView(
   nodes: readonly TaskTreeNode[],
   settings: BoardSettings,
-  query: string,
+  systemFilters: FilterGroup,
   now = new Date(),
 ): SearchMatchResult[] {
-  const view = compileBoardView(settings, query, now);
+  const view = compileBoardView(settings, systemFilters, now);
   const results: SearchMatchResult[] = [];
   for (const node of nodes) {
     const result = view.match(node);

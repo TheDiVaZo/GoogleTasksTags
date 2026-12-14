@@ -1,3 +1,4 @@
+import { BOARDS } from '../domain/BoardDefinitions';
 import { describe, expect, it } from 'vitest';
 import { compileBoardView, defaultBoardSettings } from '../domain/BoardView';
 import { NativeBoardTasks, type NativeRow } from '../integration/NativeBoardTasks';
@@ -70,7 +71,7 @@ describe('native board projection', () => {
     expect(card.children).toEqual([edit]);
     expect(card.node.subtasks.map(item => item.notes)).toEqual(['Fresh note', 'Hidden note']);
     for (const term of ['Hidden', 'fresh']) {
-      expect(compileBoardView(defaultBoardSettings(), term).matches(card.node)).toBe(true);
+      expect(compileBoardView(defaultBoardSettings(), BOARDS.native.systemFilters(term)).matches(card.node)).toBe(true);
     }
   });
 

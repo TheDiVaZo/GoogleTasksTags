@@ -40,6 +40,7 @@ function fixture() {
     querySelectorAll: (selector: string) => selector.includes('[data-type="1"]') ? headers : [],
   });
   const board = new NativeBoard({
+    id: 'native',
     getSettings: () => settings, getQuery: () => state.query, getTags: () => [], getLists: () => [],
     onQueryChange: vi.fn(), onApply: vi.fn(),
   });

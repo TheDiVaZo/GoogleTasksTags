@@ -1,3 +1,4 @@
+import { BOARDS } from '../domain/BoardDefinitions';
 import type { TaskService } from '../data/TaskService';
 import type { TaskStore } from '../data/TaskStore';
 import { applyBoardView, countFilters } from '../domain/BoardView';
@@ -92,7 +93,7 @@ export class SearchView {
     const tree = this.props.store.getTaskTree();
     const query = this.props.board.getQuery();
     const settings = this.props.board.getSettings();
-    const matches = applyBoardView(tree, settings, query);
+    const matches = applyBoardView(tree, settings, BOARDS[this.props.board.id].systemFilters(query));
     const availableTags = Array.from(this.props.store.getAllTagCounts().keys());
     const availableLists = this.props.store.getSnapshot().lists;
 

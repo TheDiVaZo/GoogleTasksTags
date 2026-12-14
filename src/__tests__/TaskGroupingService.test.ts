@@ -1,3 +1,4 @@
+import { BOARDS } from '../domain/BoardDefinitions';
 import { describe, expect, it } from 'vitest';
 import { TaskStore } from '../data/TaskStore';
 import { applyBoardView, defaultBoardSettings } from '../domain/BoardView';
@@ -74,7 +75,7 @@ describe('TaskGroupingService', () => {
     settings.filters.children.push({ field: 'tags', operator: 'any', value: ['later'], negated: true });
     settings.sorting.push({ field: 'title', direction: 'desc' });
     const columns = () => {
-      const matches = applyBoardView(store.getTaskTree(), settings, 'a');
+      const matches = applyBoardView(store.getTaskTree(), settings, BOARDS.lists.systemFilters('a'));
       return service.groupByLists(matches.map(m => m.node), store.getVisibleLists())
         .map(group => [group.list.id, group.nodes.map(n => n.task.id)]);
     };

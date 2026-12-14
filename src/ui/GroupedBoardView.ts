@@ -1,3 +1,4 @@
+import { BOARDS } from '../domain/BoardDefinitions';
 import type { TaskService } from '../data/TaskService';
 import type { TaskStore } from '../data/TaskStore';
 import { applyBoardView } from '../domain/BoardView';
@@ -108,7 +109,7 @@ export class GroupedBoardView {
     const settings = this.props.board.getSettings();
     const query = this.props.board.getQuery();
     // Each column retains the board's sort order, including ties and multi-tag cards.
-    const matches = applyBoardView(tree, settings, query);
+    const matches = applyBoardView(tree, settings, BOARDS[this.props.board.id].systemFilters(query));
     const expanded = new Set(matches.filter(m => m.matchedInSubtask).map(m => m.node));
     const nodes = matches.map(m => m.node);
     const byTags = this.props.grouping === 'tags';

@@ -1,4 +1,5 @@
 import { compileBoardView, includesCompleted } from '../domain/BoardView';
+import { BOARDS } from '../domain/BoardDefinitions';
 import { TaskSearchService } from '../domain/TaskSearchService';
 import { t } from '../i18n/i18n';
 import type { GoogleTaskList } from '../shared/types';
@@ -97,9 +98,10 @@ export class NativeBoard {
   ): void {
     const query = this.options.getQuery().trim();
     const settings = this.options.getSettings();
-    const view = compileBoardView(settings, query);
-    const filtering = !!query || settings.filters.children.length > 0;
-    const completed = includesCompleted(settings.filters);
+    const systemFilters = BOARDS[this.options.id].systemFilters(query);
+    const view = compileBoardView(settings, systemFilters);
+    const filtering = systemFilters.children.length > 0 || settings.filters.children.length > 0;
+    const completed = includesCompleted(systemFilters) || includesCompleted(settings.filters);
     const highlights = query && CSS.highlights ? new Highlight() : null;
     const previous = this.marked;
     this.marked = new Set();

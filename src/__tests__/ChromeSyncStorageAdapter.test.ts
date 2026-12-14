@@ -57,7 +57,7 @@ function mockStorage(withSync = true) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('board preferences', () => {
-  it('isolates all four views and never saves live search text', async () => {
+  it('isolates all five views and never saves live search text or the system star rule', async () => {
     const { sync, local, listeners } = mockStorage();
     const page = new BoardStore(vi.fn());
     const otherPage = new BoardStore(vi.fn());
@@ -65,6 +65,7 @@ describe('board preferences', () => {
     page.setQuery('native', 'native search');
     page.setQuery('lists', 'private task title');
     page.setQuery('tags', 'another query');
+    page.setQuery('starred', 'private starred search');
     expect(sync.set).not.toHaveBeenCalled();
     const tags = defaultBoardSettings();
     tags.filters.children.push({ field: 'tags', operator: 'any', value: ['work'] });
@@ -73,15 +74,23 @@ describe('board preferences', () => {
     const search = defaultBoardSettings();
     search.sorting.push({ field: 'title', direction: 'asc' });
     await page.apply('search', search);
+    const starred = defaultBoardSettings();
+    starred.filters.children.push({ field: 'list', operator: 'any', value: ['list-1'] });
+    starred.sorting.push({ field: 'due', direction: 'desc' });
+    await page.apply('starred', starred);
     expect(page.getQuery('native')).toBe('native search');
     expect(page.getQuery('lists')).toBe('private task title');
     expect(page.getQuery('tags')).toBe('another query');
+    expect(page.getQuery('starred')).toBe('private starred search');
+    expect(otherPage.getQuery('starred')).toBe('');
     expect(otherPage.getQuery('lists')).toBe('');
     expect(otherPage.getSettings('native')).toEqual(defaultBoardSettings());
     expect(otherPage.getSettings('lists')).toEqual(defaultBoardSettings());
     expect(otherPage.getSettings('tags')).toEqual(tags);
     expect(otherPage.getSettings('search')).toEqual(search);
-    expect(Object.values(sync.data)).toEqual([tags, search]);
+    expect(otherPage.getSettings('starred')).toEqual(starred);
+    expect(sync.data.gtt_board_starred_v1).toEqual(starred);
+    expect(Object.values(sync.data)).toEqual([tags, search, starred]);
     expect(local.data).toEqual({});
     page.stop();
     otherPage.stop();

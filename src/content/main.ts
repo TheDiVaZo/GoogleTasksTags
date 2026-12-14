@@ -2,13 +2,14 @@ import { RepositoryError, TaskRepository } from '../data/TaskRepository';
 import { TaskService } from '../data/TaskService';
 import { type NativeTaskLookup, TaskStore } from '../data/TaskStore';
 import { usesTaskDates } from '../domain/BoardView';
+import type { BoardId } from '../domain/BoardDefinitions';
 import { i18n, t } from '../i18n/i18n';
 import { DomBridge } from '../integration/DomBridge';
 import { NativeTagRenderer } from '../integration/NativeTagRenderer';
 import { Navigation } from '../integration/Navigation';
 import { PageObserver } from '../integration/PageObserver';
 import { ThemeAdapter } from '../integration/ThemeAdapter';
-import { BoardStore, type BoardId } from '../settings/BoardStore';
+import { BoardStore } from '../settings/BoardStore';
 import type { ExtensionSettings } from '../settings/settingsSchema';
 import { SettingsStore } from '../settings/SettingsStore';
 import type { ExtensionTab, TagFilterItem } from '../shared/types';
@@ -159,6 +160,7 @@ class GoogleTasksTagsApp {
 
   private boardOptions(id: BoardId): BoardToolbarOptions {
     return {
+      id,
       getSettings: () => this.boards.getSettings(id),
       getQuery: () => this.boards.getQuery(id),
       onQueryChange: (value) => this.boards.setQuery(id, value),

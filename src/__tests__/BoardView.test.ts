@@ -1,3 +1,4 @@
+import { BOARDS } from '../domain/BoardDefinitions';
 import { describe, expect, it } from 'vitest';
 import {
   applyBoardView, compileBoardView, countFilters, defaultBoardSettings, includesCompleted,
@@ -22,16 +23,67 @@ function settings(...children: FilterExpression[]): BoardSettings {
 
 const done = node('Done', { status: 'completed', completed: new Date(2025, 11, 28, 12).toISOString() });
 const active = node('Active');
+const noSystemFilters = BOARDS.search.systemFilters('');
+
+describe('system filters', () => {
+  const pinned = node('Report', { starred: true }, [node('Check invoices').task]);
+  const unpinned = node('Report', {}, pinned.subtasks);
+
+  it.each(Object.entries(BOARDS))('applies live search on %s without changing the user tree', (_, board) => {
+    const prefs = settings();
+    expect(applyBoardView([pinned], prefs, board.systemFilters('missing'))).toEqual([]);
+    expect(applyBoardView([pinned], prefs, board.systemFilters('  invoices '))).toEqual([
+      { node: pinned, matchedInSubtask: true },
+    ]);
+    expect(applyBoardView([pinned], prefs, board.systemFilters('   '))).toHaveLength(1);
+    expect(prefs).toEqual(defaultBoardSettings());
+    expect(board.allowsField('search')).toBe(false);
+  });
+
+  it('keeps Starred mandatory outside negated user groups, including after a reset', () => {
+    const prefs = settings({
+      operator: 'or', negated: true, children: [
+        { field: 'title', operator: 'contains', value: 'blocked' },
+        { field: 'tags', operator: 'any', value: ['blocked'] },
+      ],
+    });
+    const tasks = [unpinned, node('Other', { starred: true }), pinned,
+      node('Blocked report', { starred: true })];
+    expect(applyBoardView(tasks, prefs, BOARDS.starred.systemFilters('report')).map(m => m.node))
+      .toEqual([pinned]);
+    expect(countFilters(prefs.filters)).toBe(2);
+    const reset = defaultBoardSettings();
+    expect(applyBoardView([unpinned, pinned], reset, BOARDS.starred.systemFilters('')).map(m => m.node))
+      .toEqual([pinned]);
+    expect(applyBoardView([unpinned, pinned], reset, BOARDS.tags.systemFilters(''))).toHaveLength(2);
+  });
+
+  it('does not expose the fixed star rule as an editable field or accept it from storage', () => {
+    expect(BOARDS.starred.allowsField('starred')).toBe(false);
+    expect(BOARDS.lists.allowsField('starred')).toBe(true);
+    const prefs = settings({ field: 'starred', operator: 'no' });
+    expect(parseBoardSettings(prefs, 'starred')).toEqual(defaultBoardSettings());
+    expect(parseBoardSettings(prefs, 'native')).toEqual(prefs);
+    expect(applyBoardView([unpinned, pinned], prefs, BOARDS.starred.systemFilters(''))).toEqual([]);
+  });
+
+  it('preserves star restrictions when the user explicitly asks for completed tasks', () => {
+    const prefs = settings({ field: 'status', operator: 'completed' });
+    const completed = node('Finished', { starred: true, status: 'completed' });
+    const matches = applyBoardView([done, completed, pinned], prefs, BOARDS.starred.systemFilters(''));
+    expect(matches.map(result => result.node)).toEqual([completed]);
+  });
+});
 
 describe('board filtering', () => {
   it('excludes completed cards by default, including text matches and completion sorting', () => {
     const prefs = settings();
     prefs.sorting = [{ field: 'completed', direction: 'desc' }];
-    expect(applyBoardView([done, active], prefs, '').map(result => result.node)).toEqual([active]);
-    expect(applyBoardView([done, active], prefs, 'Done')).toEqual([]);
+    expect(applyBoardView([done, active], prefs, noSystemFilters).map(result => result.node)).toEqual([active]);
+    expect(applyBoardView([done, active], prefs, BOARDS.search.systemFilters('Done'))).toEqual([]);
     const notDone = settings({ field: 'status', operator: 'completed', negated: true });
     expect(includesCompleted(notDone.filters)).toBe(false);
-    expect(compileBoardView(notDone, '').matches(done)).toBe(false);
+    expect(compileBoardView(notDone, noSystemFilters).matches(done)).toBe(false);
   });
 
   it('includes completed cards only on explicit status or completion-date requests', () => {
@@ -39,14 +91,14 @@ describe('board filtering', () => {
       operator: 'and', negated: true, children: [{ field: 'status', operator: 'needsAction' }],
     });
     expect(includesCompleted(negatedActive.filters)).toBe(true);
-    expect(applyBoardView([active, done], negatedActive, '').map(result => result.node)).toEqual([done]);
+    expect(applyBoardView([active, done], negatedActive, noSystemFilters).map(result => result.node)).toEqual([done]);
     const all = settings({
       operator: 'or',
       children: [{ field: 'status', operator: 'completed' }, { field: 'status', operator: 'needsAction' }],
     });
-    expect(applyBoardView([active, done], all, '')).toHaveLength(2);
+    expect(applyBoardView([active, done], all, noSystemFilters)).toHaveLength(2);
     const byDate = settings({ field: 'completed', operator: 'on', value: '2025-12-28' });
-    expect(applyBoardView([done, active], byDate, '').map(result => result.node)).toEqual([done]);
+    expect(applyBoardView([done, active], byDate, noSystemFilters).map(result => result.node)).toEqual([done]);
   });
 
   it('combines search with A AND (B OR C) AND NOT D and keeps the full subtask tree', () => {
@@ -69,7 +121,7 @@ describe('board filtering', () => {
       node('Urgent', { tags: ['work', 'blocked'] }, subtasks),
       node('Other', { tags: ['work'] }, subtasks),
       node('Urgent', {}, subtasks),
-    ], prefs, '  АРХИТЕКТ  ');
+    ], prefs, BOARDS.search.systemFilters('  АРХИТЕКТ  '));
     expect(countFilters(prefs.filters)).toBe(4);
     expect(results).toEqual([{ node: hit, matchedInSubtask: true }]);
     expect(results[0]?.node.subtasks).toBe(subtasks);
@@ -83,10 +135,10 @@ describe('board filtering', () => {
         { field: 'starred', operator: 'yes' },
       ],
     });
-    expect(compileBoardView(tree, '').matches(parent)).toBe(true);
-    expect(compileBoardView(settings({ field: 'title', operator: 'contains', value: 'child' }), '')
+    expect(compileBoardView(tree, noSystemFilters).matches(parent)).toBe(true);
+    expect(compileBoardView(settings({ field: 'title', operator: 'contains', value: 'child' }), noSystemFilters)
       .matches(parent)).toBe(false);
-    expect(compileBoardView(settings({ field: 'notes', operator: 'empty' }), '').matches(parent)).toBe(true);
+    expect(compileBoardView(settings({ field: 'notes', operator: 'empty' }), noSystemFilters).matches(parent)).toBe(true);
   });
 
   it('matches lists by ID, exact tags, counts, child statuses and cleaned notes', () => {
@@ -102,11 +154,11 @@ describe('board filtering', () => {
     );
     const props = { displayNotes: 'План', listId: 'list-2', tags: ['team', 'work'] };
     const children = [active.task, done.task];
-    const view = compileBoardView(prefs, '');
+    const view = compileBoardView(prefs, noSystemFilters);
     expect(view.matches(node('Review', props, children))).toBe(true);
     expect(view.matches(node('Review', { ...props, listId: 'list-1' }, children))).toBe(false);
     expect(view.matches(node('Review', { ...props, tags: ['team', 'worker'] }, children))).toBe(false);
-    const completedChildren = compileBoardView(settings({ field: 'subtasks', operator: 'allCompleted' }), '');
+    const completedChildren = compileBoardView(settings({ field: 'subtasks', operator: 'allCompleted' }), noSystemFilters);
     expect(completedChildren.matches(node('Empty'))).toBe(false);
     expect(completedChildren.matches(node('Parent', {}, [done.task]))).toBe(true);
   });
@@ -136,7 +188,7 @@ describe('calendar filters', () => {
     ['nextWeek', days.slice(3, 5)],
     ['empty', ['Undated']],
   ])('supports %s by local calendar days with Monday as week start', (operator, expected) => {
-    const matches = applyBoardView(tasks, settings({ field: 'due', operator }), '', now);
+    const matches = applyBoardView(tasks, settings({ field: 'due', operator }), noSystemFilters, now);
     expect(matches.map(result => result.node.task.title)).toEqual(expected);
   });
 
@@ -146,7 +198,7 @@ describe('calendar filters', () => {
       { field: 'due', operator: 'after', value: '2025-12-27' },
       { field: 'due', operator: 'before', value: '2026-01-05' },
     );
-    expect(applyBoardView(tasks, prefs, '', now).map(result => result.node.task.title)).toEqual(days.slice(2, 5));
+    expect(applyBoardView(tasks, prefs, noSystemFilters, now).map(result => result.node.task.title)).toEqual(days.slice(2, 5));
   });
 
   it('interprets update timestamps in the local timezone and due dates as date-only values', () => {
@@ -155,7 +207,7 @@ describe('calendar filters', () => {
       { field: 'due', operator: 'on', value: '2025-12-28' },
     );
     const task = node('Local', { due: '2025-12-28T00:00:00.000Z', updated: now.toISOString() });
-    expect(compileBoardView(prefs, '', now).matches(task)).toBe(true);
+    expect(compileBoardView(prefs, noSystemFilters, now).matches(task)).toBe(true);
   });
 });
 
@@ -168,7 +220,7 @@ describe('board sorting', () => {
     const noDate = node('0');
     const input = Object.freeze([a, c, noDate, b2, b]);
     const order = (...sorting: SortRule[]) =>
-      applyBoardView(input, { ...settings(), sorting }, '').map(result => result.node);
+      applyBoardView(input, { ...settings(), sorting }, noSystemFilters).map(result => result.node);
     expect(order()).toEqual(input);
     expect(order({ field: 'due', direction: 'desc' }, { field: 'title', direction: 'asc' }))
       .toEqual([b2, b, c, a, noDate]);
@@ -184,8 +236,8 @@ describe('board sorting', () => {
     ['tagCount', node('High', { tags: ['tag'] })],
   ])('sorts by %s in either direction', (field, high) => {
     const low = node('Low', { updated: '2025-01-02T10:00:00Z', completed: '2025-01-02T10:00:00Z' });
-    const ascending = compileBoardView({ ...settings(), sorting: [{ field, direction: 'asc' }] }, '');
-    const descending = compileBoardView({ ...settings(), sorting: [{ field, direction: 'desc' }] }, '');
+    const ascending = compileBoardView({ ...settings(), sorting: [{ field, direction: 'asc' }] }, noSystemFilters);
+    const descending = compileBoardView({ ...settings(), sorting: [{ field, direction: 'desc' }] }, noSystemFilters);
     expect(ascending.compare(low, high)).toBeLessThan(0);
     expect(descending.compare(low, high)).toBeGreaterThan(0);
   });

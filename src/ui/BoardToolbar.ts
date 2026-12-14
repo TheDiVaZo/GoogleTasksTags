@@ -4,12 +4,14 @@ import {
   type BoardSettings,
 } from '../domain/BoardView';
 import { i18n, t } from '../i18n/i18n';
+import type { BoardId } from '../domain/BoardDefinitions';
 import type { GoogleTaskList } from '../shared/types';
 import { BoardRuleEditor } from './BoardRuleEditor';
 import { Icons } from './icons';
 import { closeOtherFloatingPopups, registerFloatingPopup } from './popupManager';
 
 export interface BoardToolbarOptions {
+  id: BoardId;
   getSettings: () => BoardSettings;
   getQuery: () => string;
   onQueryChange: (query: string) => void;

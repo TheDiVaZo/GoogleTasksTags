@@ -114,6 +114,7 @@ describe('native lists toolbar', () => {
     const theme = setup([column(host, 'a')], () => [current]);
     const renderer = new NativeTagRenderer(theme, {
       board: {
+        id: 'native',
         getSettings: defaultBoardSettings, getQuery: () => '', getTags: () => [], getLists: () => [],
         onQueryChange: vi.fn(), onApply: vi.fn(),
       },
