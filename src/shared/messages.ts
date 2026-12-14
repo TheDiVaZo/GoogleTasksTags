@@ -4,6 +4,9 @@ export type BackgroundRequest =
   | { type: 'AUTH_CHECK' }
   | { type: 'AUTH_SIGN_IN' }
   | { type: 'FETCH_ALL_TASKS' }
+  | { type: 'GET_TAGS'; refresh?: boolean }
+  | { type: 'SET_TAG_COLOR'; tag: string; color: string | null }
+  | { type: 'CHANGE_TAG'; from: string; to: string | null; confirmation?: string }
   | {
       type: 'PATCH_TASK';
       listId: string;
@@ -43,6 +46,19 @@ export type BackgroundRequest =
 export interface AllTasksPayload {
   lists: GoogleTaskList[];
   tasksByList: Record<string, GoogleTaskRaw[]>;
+}
+
+export type TagChangeResult =
+  | { kind: 'confirm'; count: number; confirmation: string }
+  | { kind: 'done'; count: number; failed: number };
+
+export interface TagChangeEvent {
+  type: 'TAGS_CHANGED';
+  from: string;
+  to: string | null;
+  complete: boolean;
+  merged: boolean;
+  changed: Array<{ listId: string; taskId: string }>;
 }
 
 export type BackgroundResponse<T = unknown> =

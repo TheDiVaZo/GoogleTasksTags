@@ -87,7 +87,7 @@ export class GoogleTasksApiClient {
     return lists;
   }
 
-  async listTasks(listId: string): Promise<GoogleTaskRaw[]> {
+  async listTasks(listId: string, includeArchived = false): Promise<GoogleTaskRaw[]> {
     const tasks: GoogleTaskRaw[] = [];
     let pageToken: string | undefined;
 
@@ -95,9 +95,13 @@ export class GoogleTasksApiClient {
       const params = new URLSearchParams({
         maxResults: '100',
         showCompleted: 'true',
-        showHidden: 'false',
+        showHidden: String(includeArchived),
         showDeleted: 'false',
       });
+      if (includeArchived) {
+        params.set('showAssigned', 'true');
+        params.set('fields', 'nextPageToken,items(id,parent,notes,etag,deleted,hidden,status)');
+      }
       if (pageToken) {
         params.set('pageToken', pageToken);
       }
@@ -106,7 +110,7 @@ export class GoogleTasksApiClient {
       );
       if (data.items) {
         for (const item of data.items) {
-          if (!item.deleted && !item.hidden) {
+          if (!item.deleted && (includeArchived || !item.hidden)) {
             tasks.push(item);
           }
         }
@@ -117,10 +121,10 @@ export class GoogleTasksApiClient {
     return tasks;
   }
 
-  async fetchAllTasks(): Promise<AllTasksPayload> {
+  async fetchAllTasks(includeArchived = false): Promise<AllTasksPayload> {
     const lists = await this.listTaskLists();
     const entries = await Promise.all(
-      lists.map(async (list) => [list.id, await this.listTasks(list.id)] as const),
+      lists.map(async (list) => [list.id, await this.listTasks(list.id, includeArchived)] as const),
     );
     const tasksByList: Record<string, GoogleTaskRaw[]> = {};
     for (const [listId, items] of entries) {
@@ -139,11 +143,13 @@ export class GoogleTasksApiClient {
       title?: string;
       notes?: string;
     },
+    etag?: string,
   ): Promise<GoogleTaskRaw> {
     return this.request<GoogleTaskRaw>(
       `/lists/${encodeURIComponent(listId)}/tasks/${encodeURIComponent(taskId)}`,
       {
         method: 'PATCH',
+        headers: etag ? { 'If-Match': etag } : undefined,
         body: JSON.stringify(patch),
       },
     );

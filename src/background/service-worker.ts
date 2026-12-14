@@ -1,10 +1,22 @@
 import { i18n, t } from '../i18n/i18n';
+import { TagParser } from '../domain/TagParser';
 import { SettingsStore } from '../settings/SettingsStore';
 import type { BackgroundRequest, BackgroundResponse } from '../shared/messages';
 import { AuthError, getAuthToken } from './auth';
 import { GoogleTasksApiClient } from './googleTasksApi';
+import { TagManager } from './TagManager';
 
 const apiClient = new GoogleTasksApiClient();
+const tagManager = new TagManager(apiClient, event => {
+  void chrome.tabs.query({}).then(tabs => {
+    for (const tab of tabs) {
+      if (tab.id !== undefined) {
+        // Only tabs with our Tasks content script can receive the event.
+        void chrome.tabs.sendMessage(tab.id, event).catch(() => {});
+      }
+    }
+  });
+});
 const settingsStore = new SettingsStore();
 
 settingsStore.startSyncListener();
@@ -40,11 +52,21 @@ async function handleRequest(message: BackgroundRequest): Promise<BackgroundResp
         return { ok: true, data: { authenticated: true } };
       }
       case 'FETCH_ALL_TASKS': {
-        const data = await apiClient.fetchAllTasks();
+        const data = await tagManager.fetchVisibleTasks();
         return { ok: true, data };
       }
+      case 'GET_TAGS':
+        return { ok: true, data: await tagManager.list(message.refresh) };
+      case 'SET_TAG_COLOR':
+        await tagManager.setColor(message.tag, message.color);
+        return { ok: true, data: null };
+      case 'CHANGE_TAG':
+        return { ok: true, data: await tagManager.change(message.from, message.to, message.confirmation) };
       case 'PATCH_TASK': {
         const updated = await apiClient.patchTask(message.listId, message.taskId, message.patch);
+        if (message.patch.notes !== undefined && !updated.parent) {
+          await tagManager.remember(TagParser.extractTags(updated.notes)).catch(() => {});
+        }
         return { ok: true, data: updated };
       }
       case 'CREATE_SUBTASK': {

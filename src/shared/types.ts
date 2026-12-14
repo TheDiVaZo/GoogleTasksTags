@@ -8,6 +8,7 @@ export interface GoogleTaskList {
 
 export interface GoogleTaskRaw {
   id: string;
+  etag?: string;
   title?: string;
   notes?: string;
   status: TaskStatus;
