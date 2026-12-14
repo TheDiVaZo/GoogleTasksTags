@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { TaskStore } from '../data/TaskStore';
+import { applyBoardView, defaultBoardSettings } from '../domain/BoardView';
 import { TaskGroupingService } from '../domain/TaskGroupingService';
 import type { TaskItem, TaskTreeNode } from '../shared/types';
 
@@ -27,6 +29,59 @@ function makeNode(
 
 describe('TaskGroupingService', () => {
   const service = new TaskGroupingService();
+
+  it('groups once by list ID in sidebar order, preserving untagged tasks and subtasks', () => {
+    const lists = [{ id: 'list-2', title: 'Tasks' }, { id: 'list-1', title: 'Tasks' }];
+    const subtask = makeNode('child', 'One step', []);
+    subtask.task.parent = '1';
+    const untagged = makeNode('1', 'Parent', [], [subtask.task]);
+    const tagged = makeNode('2', 'Two tags', ['work', 'home']);
+    tagged.task.listId = 'list-2';
+    const groups = service.groupByLists([untagged, subtask, tagged], lists);
+    expect(groups).toEqual([
+      { list: lists[0], nodes: [tagged] },
+      { list: lists[1], nodes: [untagged] },
+    ]);
+  });
+
+  it('includes empty and filtered lists on request, excluding unchecked lists', () => {
+    const lists = [{ id: 'empty', title: 'Empty' }, { id: 'list-1', title: 'Tasks' }];
+    const hidden = makeNode('h', 'Hidden', []);
+    hidden.task.listId = 'hidden';
+    expect(service.groupByLists([hidden], lists, true)).toEqual([]);
+    expect(service.groupByLists([hidden], lists, false)).toEqual([
+      { list: lists[0], nodes: [] },
+      { list: lists[1], nodes: [] },
+    ]);
+  });
+
+  it('keeps search, visibility and sort rules after a task moves between lists', () => {
+    const store = new TaskStore();
+    const destination = { id: 'list-2', title: 'Other' };
+    const completed = makeNode('x', 'Zeta', []);
+    completed.task.status = 'completed';
+    const tasks = [
+      makeNode('a', 'Alpha', []),
+      makeNode('b', 'Beta', ['work']),
+      makeNode('g', 'Gamma', ['hidden']),
+      makeNode('d', 'Delta', ['later']),
+      makeNode('e', 'Echo', []),
+      completed,
+    ].map(node => node.task);
+    store.replaceAll([{ id: 'list-1', title: 'Tasks' }, destination], tasks);
+    store.setHiddenTags(new Set(['hidden']));
+    const settings = defaultBoardSettings();
+    settings.filters.children.push({ field: 'tags', operator: 'any', value: ['later'], negated: true });
+    settings.sorting.push({ field: 'title', direction: 'desc' });
+    const columns = () => {
+      const matches = applyBoardView(store.getTaskTree(), settings, 'a');
+      return service.groupByLists(matches.map(m => m.node), store.getVisibleLists())
+        .map(group => [group.list.id, group.nodes.map(n => n.task.id)]);
+    };
+    expect(columns()).toEqual([['list-1', ['b', 'a']]]);
+    store.moveTaskLocal('list-1', 'b', destination);
+    expect(columns()).toEqual([['list-1', ['a']], ['list-2', ['b']]]);
+  });
 
   it('groups tasks and sorts tag columns lexicographically regardless of input order', () => {
     const nodes: TaskTreeNode[] = [

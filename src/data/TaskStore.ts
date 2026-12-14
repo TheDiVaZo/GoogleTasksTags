@@ -109,6 +109,8 @@ export class TaskStore {
   private lists: GoogleTaskList[] = [];
   private tasks: TaskItem[] = [];
   private sidebarListVisibility: SidebarListVisibilityEntry[] | null = null;
+  private visibleLists: GoogleTaskList[] = [];
+  private readonly hiddenListIds = new Set<string>();
   private hiddenTags = new Set<string>();
   private lastSyncedAt = 0;
   private readonly listeners = new Set<StoreListener>();
@@ -134,6 +136,7 @@ export class TaskStore {
       return;
     }
     this.sidebarListVisibility = normalized;
+    this.updateListLayout();
     this.emit();
   }
 
@@ -271,7 +274,7 @@ export class TaskStore {
   }
 
   getTaskTree(): TaskTreeNode[] {
-    const hiddenListIds = this.getHiddenListIds();
+    const hiddenListIds = this.hiddenListIds;
     const hasHiddenLists = hiddenListIds.size > 0;
     const hasHiddenTags = this.hiddenTags.size > 0;
 
@@ -292,68 +295,46 @@ export class TaskStore {
     return buildTaskTree(filtered);
   }
 
-  private getHiddenListIds(): Set<string> {
-    const hidden = new Set<string>();
+  getVisibleLists(): readonly GoogleTaskList[] {
+    return this.visibleLists;
+  }
+
+  /** Use the same sidebar-to-API mapping for column order, empty lists and task visibility. */
+  private updateListLayout(): void {
+    this.hiddenListIds.clear();
     const entries = this.sidebarListVisibility;
-    if (!entries || entries.length === 0 || this.lists.length === 0) {
-      return hidden;
+    if (!entries) {
+      this.visibleLists = this.lists;
+      return;
     }
 
-    const matchedEntryIndices = new Set<number>();
-    const resolvedVisibility = new Map<string, boolean>();
-
-    // Pass 1: exact DOM list ID === API list ID
-    for (const list of this.lists) {
-      const idx = entries.findIndex(
-        (entry, i) => !matchedEntryIndices.has(i) && entry.domListId === list.id,
-      );
-      if (idx >= 0) {
-        matchedEntryIndices.add(idx);
-        const matched = entries[idx];
-        if (matched) {
-          resolvedVisibility.set(list.id, matched.visible);
-        }
+    const remaining = new Map(this.lists.map(list => [list.id, list]));
+    const matches = new Map<SidebarListVisibilityEntry, GoogleTaskList>();
+    const match = (lookup: (entry: SidebarListVisibilityEntry) => GoogleTaskList | undefined) => {
+      for (const entry of entries) {
+        if (matches.has(entry)) continue;
+        const list = lookup(entry);
+        if (!list) continue;
+        matches.set(entry, list);
+        remaining.delete(list.id);
       }
+    };
+
+    // Resolve IDs before titles so that lists with the same name remain distinct.
+    match(entry => remaining.get(entry.domListId));
+    match(entry => this.lists.find(list => remaining.has(list.id) && matchesDomId(list.id, entry.domListId)));
+    match(entry => this.lists.find(list => remaining.has(list.id) && list.title.trim() === entry.title.trim()));
+    match(entry => entry.domListId === '~default' ? remaining.values().next().value : undefined);
+
+    this.visibleLists = [];
+    for (const entry of entries) {
+      const list = matches.get(entry);
+      if (!list) continue;
+      if (entry.visible) this.visibleLists.push(list);
+      else this.hiddenListIds.add(list.id);
     }
-
-    // Pass 2: exact trimmed title match (covers `~default` and any DOM/API ID encoding mismatch)
-    for (const list of this.lists) {
-      if (resolvedVisibility.has(list.id)) {
-        continue;
-      }
-      const normalizedTitle = list.title.trim();
-      const idx = entries.findIndex(
-        (entry, i) => !matchedEntryIndices.has(i) && entry.title.trim() === normalizedTitle,
-      );
-      if (idx >= 0) {
-        matchedEntryIndices.add(idx);
-        const matched = entries[idx];
-        if (matched) {
-          resolvedVisibility.set(list.id, matched.visible);
-        }
-      }
-    }
-
-    // Pass 3: fallback for `~default` DOM entry → first unmatched list (API returns @default first)
-    const defaultEntryIdx = entries.findIndex(
-      (entry, i) => !matchedEntryIndices.has(i) && entry.domListId === '~default',
-    );
-    if (defaultEntryIdx >= 0) {
-      const firstUnmatchedList = this.lists.find((list) => !resolvedVisibility.has(list.id));
-      const defaultEntry = entries[defaultEntryIdx];
-      if (firstUnmatchedList && defaultEntry) {
-        matchedEntryIndices.add(defaultEntryIdx);
-        resolvedVisibility.set(firstUnmatchedList.id, defaultEntry.visible);
-      }
-    }
-
-    for (const [listId, visible] of resolvedVisibility) {
-      if (!visible) {
-        hidden.add(listId);
-      }
-    }
-
-    return hidden;
+    // Newly created lists can reach the store before Google renders their sidebar entries.
+    this.visibleLists.push(...remaining.values());
   }
 
   getTaskById(listId: string, taskId: string): TaskItem | undefined {
@@ -366,6 +347,7 @@ export class TaskStore {
 
   replaceAll(lists: GoogleTaskList[], tasks: TaskItem[]): void {
     this.lists = lists;
+    this.updateListLayout();
     this.tasks = tasks;
     this.lastSyncedAt = Date.now();
     this.emit();
@@ -398,7 +380,7 @@ export class TaskStore {
   }
 
   isListHiddenBySidebar(listId: string): boolean {
-    return this.getHiddenListIds().has(listId);
+    return this.hiddenListIds.has(listId);
   }
 
   addList(list: GoogleTaskList): void {
@@ -406,6 +388,7 @@ export class TaskStore {
       return;
     }
     this.lists = [...this.lists, list];
+    this.updateListLayout();
     this.emit();
   }
 

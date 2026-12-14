@@ -1,5 +1,10 @@
 import type { TagsSortOrder } from '../settings/settingsSchema';
-import type { TagColumnGroup, TaskTreeNode } from '../shared/types';
+import type { GoogleTaskList, TagColumnGroup, TaskTreeNode } from '../shared/types';
+
+interface ListColumnGroup {
+  list: GoogleTaskList;
+  nodes: TaskTreeNode[];
+}
 
 function compareTagNames(a: string, b: string): number {
   const byBase = a.localeCompare(b, undefined, { sensitivity: 'base' });
@@ -7,6 +12,21 @@ function compareTagNames(a: string, b: string): number {
 }
 
 export class TaskGroupingService {
+  /** Visible lists define column order and include lists with no tasks at all. */
+  groupByLists(
+    nodes: readonly TaskTreeNode[],
+    visibleLists: readonly GoogleTaskList[],
+    hideEmpty = true,
+  ): ListColumnGroup[] {
+    const columns = new Map<string, ListColumnGroup>();
+    for (const list of visibleLists) columns.set(list.id, { list, nodes: [] });
+
+    for (const node of nodes) {
+      if (!node.task.parent) columns.get(node.task.listId)?.nodes.push(node);
+    }
+    return Array.from(columns.values()).filter(group => !hideEmpty || group.nodes.length > 0);
+  }
+
   /**
    * Groups parent tasks by their unique tags.
    * - One unique tag = one column, sorted according to `sortOrder`.

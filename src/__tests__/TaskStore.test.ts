@@ -79,6 +79,38 @@ describe('TaskStore', () => {
     expect(tree[0]?.subtasks.map((s) => s.id)).toEqual(['s1', 's2']);
   });
 
+  it('mirrors sidebar order and visibility without conflating identical names or reordering the picker', () => {
+    const store = new TaskStore();
+    const first = { id: 'first', title: 'Work' };
+    const second = { id: btoa('real-id'), title: 'Work' };
+    const third = { id: 'third', title: 'Work' };
+    const firstEntry = { domListId: '~default', title: 'Work', visible: true };
+    const secondEntry = { domListId: 'real-id', title: 'Work', visible: true };
+    const thirdEntry = { domListId: 'third', title: 'Work', visible: false };
+    store.setSidebarListVisibility([secondEntry, firstEntry, thirdEntry]);
+    store.replaceAll([third, first, second], [
+      makeTask({ id: 'a', title: 'Visible', listId: first.id }),
+      makeTask({ id: 'b', title: 'Hidden tag', listId: second.id, tags: ['private'] }),
+      makeTask({ id: 'c', title: 'Hidden list', listId: third.id }),
+    ]);
+    store.setHiddenTags(new Set(['private']));
+    expect(store.getVisibleLists()).toEqual([second, first]);
+    expect(store.getTaskTree().map(node => node.task.id)).toEqual(['a']);
+    expect(store.isListHiddenBySidebar(third.id)).toBe(true);
+    const listener = vi.fn();
+    store.subscribe(listener);
+    store.setSidebarListVisibility([firstEntry, thirdEntry, secondEntry]);
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(store.getVisibleLists()).toEqual([first, second]);
+    const created = { id: 'new', title: 'New list' };
+    store.addList(created);
+    expect(store.getVisibleLists()).toEqual([first, second, created]);
+    expect(store.getSnapshot().lists).toEqual([third, first, second, created]);
+    store.setSidebarListVisibility(null);
+    expect(store.getVisibleLists()).toEqual([third, first, second, created]);
+    expect(store.isListHiddenBySidebar(third.id)).toBe(false);
+  });
+
   it('filters tasks by sidebar list visibility including ~default title mapping and toggles live', () => {
     const store = new TaskStore();
     const listener = vi.fn();
