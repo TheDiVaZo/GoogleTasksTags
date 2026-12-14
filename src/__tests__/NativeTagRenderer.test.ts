@@ -1,8 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { t } from '../i18n/i18n';
 import { NativeTagRenderer } from '../integration/NativeTagRenderer';
+import { NATIVE_EDIT, type NativeEditHandler } from '../integration/NativeTaskEditButton';
 import { ThemeAdapter } from '../integration/ThemeAdapter';
+import { DEFAULT_SETTINGS } from '../settings/settingsSchema';
 
-class TagRow {
+class TagRow extends EventTarget {
   dataset: Record<string, string> = {};
   parentElement: object | null = null;
   get parentNode() { return this.parentElement; }
@@ -12,7 +15,7 @@ class TagRow {
   remove() { this.parentElement = null; }
 }
 
-function setup() {
+function setup(onEdit?: NativeEditHandler) {
   let notify!: (records: object[]) => void;
   vi.stubGlobal('MutationObserver', class {
     constructor(callback: typeof notify) { notify = callback; }
@@ -23,7 +26,27 @@ function setup() {
   const frame = vi.fn(() => 1);
   vi.stubGlobal('window', { requestAnimationFrame: frame });
 
-  const parent = {};
+  const parent = { dataset: { taskListId: 'list' } };
+  class Pencil extends TagRow {
+    title = '';
+    attributes = new Map<string, string>();
+    get isConnected() { return !!this.parentElement && card.isConnected; }
+    checkVisibility() { return true; }
+    closest(selector: string) { return selector === '[data-task-id]' ? card : null; }
+    override matches(selector: string) { return selector.includes(NATIVE_EDIT); }
+    setAttribute(key: string, value: string) { this.attributes.set(key, value); }
+    removeAttribute(key: string) { this.attributes.delete(key); }
+    hasAttribute(key: string) { return this.attributes.has(key); }
+    appendChild() {}
+  }
+  let pencil!: Pencil;
+  const header = {
+    querySelector: () => pencil?.parentNode ? pencil : null,
+    appendChild: (node: Pencil) => {
+      pencil = node;
+      node.parentElement = header;
+    },
+  };
   let row!: TagRow;
   const meta = {
     parentElement: parent,
@@ -36,32 +59,40 @@ function setup() {
     isConnected: true,
     dataset: { taskId: 'a' },
     notes: ':tags:work',
-    getAttribute: (key: string) => key === 'data-task-id' ? card.dataset.taskId : null,
+    parentId: '',
+    getAttribute: (key: string) => key === 'data-task-id' ? card.dataset.taskId :
+      key === 'data-parent-task-id' ? card.parentId : null,
     classList: { contains: () => false },
     closest: (selector: string) => selector.startsWith('.bRcSk') ? parent : null,
     querySelector(selector: string) {
+      if (selector === '.NANCWd > .I85i7') return header;
       if (selector === '[jsname="o1L2mb"]') return meta;
       if (selector === '.lRTrVc') return { textContent: card.notes, querySelector: () => null };
       if (selector === '[data-gtt-native-tags]' && row?.parentNode) return row;
       return null;
     },
-    querySelectorAll: (selector: string) => selector.includes('[data-gtt-native-tags]') && row?.parentNode ? [row] : [],
+    querySelectorAll: (selector: string) => selector === NATIVE_EDIT && pencil?.parentNode ? [pencil] :
+      selector.includes('[data-gtt-native-tags]') && row?.parentNode ? [row] : [],
   };
-  const query = vi.fn((selector: string) => selector === '[data-task-id]' ? [card] : []);
+  const query = vi.fn((selector: string) => selector === '[data-task-id]' ? [card] : card.querySelectorAll(selector));
   vi.stubGlobal('document', {
     body: {}, addEventListener: vi.fn(), querySelectorAll: query,
     createDocumentFragment: () => ({ appendChild: vi.fn() }),
-    createElement: (tag: string) => tag === 'div' ? new TagRow() : {
+    createElementNS: () => ({ setAttribute() {}, appendChild() {} }),
+    createElement: (tag: string) => tag === 'div' ? new TagRow() : tag === 'button' ? new Pencil() : {
       dataset: {}, classList: { toggle: vi.fn() }, style: { removeProperty: vi.fn() }, appendChild: vi.fn(),
     },
   });
   const theme = new ThemeAdapter();
   vi.spyOn(theme, 'subscribe').mockReturnValue(() => {});
-  const renderer = new NativeTagRenderer(theme);
+  const renderer = new NativeTagRenderer(theme, { onEdit });
   renderer.start();
   query.mockClear();
   const removed = { type: 'childList', target: parent, removedNodes: [row], addedNodes: [] };
-  return { card, row, renderer, frame, notify, removed, query, mount: meta.insertAdjacentElement };
+  return {
+    card, row, renderer, frame, notify, removed, query, mount: meta.insertAdjacentElement,
+    header, get pencil() { return pencil; }, Pencil,
+  };
 }
 
 describe('native tag row recovery', () => {
@@ -105,10 +136,64 @@ describe('native tag row recovery', () => {
   it('does not undo a deliberate removal when the user turns off tags', () => {
     const { renderer, row, notify, removed, frame } = setup();
     renderer.setSettings({
-      showNativeTags: false, showStarredTags: true, showNativeColumnCounts: true, showNativeListsToolbar: true,
+      showNativeTags: false, showNativeTaskEditor: true, showStarredTags: true,
+      showNativeColumnCounts: true, showNativeListsToolbar: true,
     });
     notify([removed]);
     expect(row.parentNode).toBeNull();
     expect(frame).not.toHaveBeenCalled();
+  });
+});
+
+describe('native task editor', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('opens the current task only once and uses its new ID and label after recycling as a subtask', async () => {
+    const edit = vi.fn(async () => {});
+    const { pencil, card, renderer } = setup(edit);
+    expect(pencil.title).toBe(t('editor.editTask'));
+    const click = () => pencil.dispatchEvent(new Event('click', { cancelable: true }));
+    expect(click()).toBe(false);
+    click();
+    expect(edit).toHaveBeenCalledOnce();
+    expect(edit).toHaveBeenCalledWith({ domTaskId: 'a', domListId: 'list' }, pencil);
+    await Promise.resolve();
+    card.dataset.taskId = 'b';
+    card.parentId = 'a';
+    renderer.refreshLocale();
+    expect(pencil.title).toBe(t('editor.editSubtask'));
+    click();
+    expect(edit).toHaveBeenLastCalledWith({ domTaskId: 'b', domListId: 'list' }, pencil);
+  });
+
+  it('repairs removals before paint and respects the editor setting independently of tags', () => {
+    const { renderer, pencil, row, header, frame, notify, removed } = setup(vi.fn());
+    const removal = { ...removed, target: header, removedNodes: [pencil] };
+    renderer.setSettings({ ...DEFAULT_SETTINGS, showNativeTags: false });
+    expect(row.parentNode).toBeNull();
+    pencil.remove();
+    notify([removal]);
+    expect(pencil.parentNode).toBe(header);
+    notify([{ ...removal, addedNodes: [pencil], removedNodes: [] }]);
+    expect(frame).not.toHaveBeenCalled();
+    renderer.setSettings({ ...DEFAULT_SETTINGS, showNativeTaskEditor: false });
+    notify([removal]);
+    expect(pencil.parentNode).toBeNull();
+    expect(frame).not.toHaveBeenCalled();
+  });
+
+  it('replaces an inert clone with a working button even when only the button changed', () => {
+    const edit = vi.fn(async () => {});
+    const dom = setup(edit);
+    const original = dom.pencil;
+    original.remove();
+    const clone = new dom.Pencil();
+    dom.header.appendChild(clone);
+    dom.notify([{ ...dom.removed, target: dom.header, addedNodes: [clone], removedNodes: [original] }]);
+    expect(dom.frame).toHaveBeenCalledOnce();
+    dom.renderer.refreshLocale();
+    expect(clone.parentNode).toBeNull();
+    dom.pencil.dispatchEvent(new Event('click'));
+    expect(edit).toHaveBeenCalledOnce();
   });
 });

@@ -31,6 +31,85 @@
   font: 400 14px/20px "Google Sans Text", sans-serif;
 }
 
+/* Google positions its 28px actions in 32px slots over the end of the title.
+   Completed tasks have a single action. Active tasks also have a star. */
+.I85i7:has(> .ssfd1d):has(> [data-gtt-native-edit]) {
+  --gtt-edit-offset: 66px;
+}
+
+[data-gtt-native-edit] {
+  --gtt-edit-bg: var(--tasks-editing-task-background, var(--gm3-sys-color-surface, Canvas));
+  position: absolute;
+  z-index: 2;
+  top: 0;
+  right: var(--gtt-edit-offset, 34px);
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 28px;
+  height: 28px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  color: var(--tasks-on-surface-variant, inherit);
+  background: var(--gtt-edit-bg);
+  opacity: 0;
+  pointer-events: none;
+  cursor: pointer;
+}
+
+[data-gtt-native-edit]::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0 -2px 0 -16px;
+  background: linear-gradient(to right, transparent, var(--gtt-edit-bg) 16px);
+  pointer-events: none;
+}
+
+.KYeDle:is(:hover, :focus-within, .u3bW4e) [data-gtt-native-edit],
+[data-gtt-native-edit]:is(:focus-visible, [aria-busy]) {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+[data-gtt-native-edit]:is(:hover, :focus-visible)::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: currentColor;
+  opacity: 0.09;
+}
+
+[data-gtt-native-edit]:focus-visible {
+  outline: 2px solid var(--tasks-primary, #0b57d0);
+}
+
+[data-gtt-native-edit][aria-busy] {
+  cursor: progress;
+}
+
+@media (hover: none) {
+  /* A permanently visible button needs reserved space on touch screens. */
+  .KYeDle:not(.YfT1Ke) .I85i7:has(> [data-gtt-native-edit]) > .lCEjKc {
+    max-width: calc(100% - var(--gtt-edit-offset, 34px) - 34px);
+  }
+
+  [data-gtt-native-edit] {
+    --gtt-edit-bg: transparent;
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+.KYeDle:is(.YfT1Ke, .Uo8r7, [data-is-editing="true"]) [data-gtt-native-edit],
+.klpo9c [data-gtt-native-edit],
+.KYeDle:has(.LdVcde, [data-is-editing="true"], textarea:focus, input:focus, [contenteditable="true"]:focus) [data-gtt-native-edit] {
+  display: none;
+}
+
 ::highlight(gtt-native-board-match) {
   background-color: #fff176;
   color: #1f1f1f;

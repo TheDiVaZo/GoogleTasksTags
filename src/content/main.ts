@@ -6,6 +6,7 @@ import { BOARDS, type BoardId } from '../domain/BoardDefinitions';
 import { i18n, t } from '../i18n/i18n';
 import { DomBridge } from '../integration/DomBridge';
 import { NativeTagRenderer } from '../integration/NativeTagRenderer';
+import { nativeEditTarget } from '../integration/NativeTaskEditButton';
 import { Navigation } from '../integration/Navigation';
 import { PageObserver } from '../integration/PageObserver';
 import { ThemeAdapter } from '../integration/ThemeAdapter';
@@ -80,6 +81,7 @@ class GoogleTasksTagsApp {
   private isRouteMounted = false;
   private hasLoadedOnce = false;
   private nativeChangedWhileAway = false;
+  private pendingNativeEdit: HTMLButtonElement | null = null;
 
   constructor() {
     this.nativeTagRenderer = new NativeTagRenderer(this.themeAdapter, {
@@ -95,6 +97,7 @@ class GoogleTasksTagsApp {
       },
       getFallbackTagsByTaskId: (taskId) => this.store.getTaskTagsById(taskId),
       getAvailableTags: () => this.getKnownTags(),
+      onEdit: (lookup, trigger) => this.openNativeEditor(lookup, trigger),
       onAddTag: (lookup, tag) => this.handleNativeTagMutation(lookup, 'add', tag),
       onRemoveTag: (lookup, tag) => this.handleNativeTagMutation(lookup, 'remove', tag),
     });
@@ -246,6 +249,7 @@ class GoogleTasksTagsApp {
       return;
     }
     this.isRouteMounted = false;
+    this.pendingNativeEdit = null;
     this.editor.dispose();
     this.domBridge.clearPendingStars();
     this.boards.stop();
@@ -315,6 +319,7 @@ class GoogleTasksTagsApp {
 
     this.nativeTagRenderer.setSettings({
       showNativeTags: settings.showNativeTags,
+      showNativeTaskEditor: settings.showNativeTaskEditor,
       showStarredTags: settings.showStarredTags,
       showNativeColumnCounts: settings.showNativeColumnCounts,
       showNativeListsToolbar: settings.showNativeListsToolbar,
@@ -459,6 +464,50 @@ class GoogleTasksTagsApp {
     return Array.from(tags).sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
   }
 
+  private async refreshForNativeAction(): Promise<boolean> {
+    try {
+      try {
+        await this.repository.refreshAll();
+      } catch (error) {
+        if (!(error instanceof RepositoryError) || error.code !== 'AUTH_REQUIRED') throw error;
+        await this.repository.signIn();
+        await this.repository.refreshAll();
+      }
+      this.hasLoadedOnce = true;
+      this.nativeChangedWhileAway = false;
+      this.appState = { status: 'ready' };
+      return true;
+    } catch (error) {
+      this.showToast(error instanceof Error ? error.message : t('service.error.sync_tasks'), 'error');
+      return false;
+    }
+  }
+
+  private async openNativeEditor(lookup: NativeTaskLookup, trigger: HTMLButtonElement): Promise<void> {
+    if (this.pendingNativeEdit) return;
+    this.pendingNativeEdit = trigger;
+    try {
+      let task = this.store.findNativeTaskById(lookup);
+      if (!task || this.nativeChangedWhileAway) {
+        if (!await this.refreshForNativeAction()) return;
+        task = this.store.findNativeTaskById(lookup);
+      }
+      // Google can reuse a card or switch boards while the user signs in.
+      const current = nativeEditTarget(trigger);
+      if (
+        this.pendingNativeEdit !== trigger || this.navigation.getActiveTab() !== null ||
+        current?.domTaskId !== lookup.domTaskId || current.domListId !== lookup.domListId
+      ) return;
+      if (!task) {
+        this.showToast(t('editor.unavailable'), 'error');
+        return;
+      }
+      this.editor.open(task, trigger);
+    } finally {
+      if (this.pendingNativeEdit === trigger) this.pendingNativeEdit = null;
+    }
+  }
+
   private async handleNativeTagMutation(
     lookup: NativeTaskLookup,
     mode: 'add' | 'remove',
@@ -467,34 +516,7 @@ class GoogleTasksTagsApp {
     let task = this.store.findNativeTask(lookup);
 
     if (!task || this.nativeChangedWhileAway) {
-      try {
-        await this.repository.refreshAll();
-        this.hasLoadedOnce = true;
-        this.nativeChangedWhileAway = false;
-        this.appState = { status: 'ready' };
-      } catch (error) {
-        if (error instanceof RepositoryError && error.code === 'AUTH_REQUIRED') {
-          try {
-            await this.repository.signIn();
-            await this.repository.refreshAll();
-            this.hasLoadedOnce = true;
-            this.nativeChangedWhileAway = false;
-            this.appState = { status: 'ready' };
-          } catch (signInError) {
-            const msg =
-              signInError instanceof Error
-                ? signInError.message
-                : t('service.error.sign_in_tags');
-            this.showToast(msg, 'error');
-            return false;
-          }
-        } else {
-          const msg =
-            error instanceof Error ? error.message : t('service.error.sync_tasks');
-          this.showToast(msg, 'error');
-          return false;
-        }
-      }
+      if (!await this.refreshForNativeAction()) return false;
       task = this.store.findNativeTask(lookup);
     }
 
@@ -524,6 +546,7 @@ class GoogleTasksTagsApp {
   };
 
   private handleTabChange(tab: ExtensionTab): void {
+    this.pendingNativeEdit = null;
     closeAllFloatingPopups();
     if (tab === null) {
       this.hideCustomWorkspace();

@@ -127,6 +127,22 @@ describe('navigation settings', () => {
 });
 
 describe('SettingsStore', () => {
+  it('enables the All tasks editor by default and saves its visibility independently of tags', async () => {
+    const adapter = createMemoryAdapter();
+    adapter.data.set(SETTINGS_STORAGE_KEY, { showNativeTags: false });
+    const store = new SettingsStore(adapter);
+    expect(await store.load()).toMatchObject({ showNativeTaskEditor: true, showNativeTags: false });
+
+    const changed = vi.fn();
+    store.subscribe(changed);
+    await store.update({ showNativeTaskEditor: false });
+    expect(changed).toHaveBeenCalledWith(expect.objectContaining({ showNativeTaskEditor: false }));
+    await store.update({ showNativeTags: true });
+    const reopened = new SettingsStore(adapter);
+    expect(await reopened.load()).toMatchObject({ showNativeTaskEditor: false, showNativeTags: true });
+    expect((await reopened.reset()).showNativeTaskEditor).toBe(true);
+  });
+
   it('preserves Starred grouping across board switches and manages tag visibility in either mode', async () => {
     const adapter = createMemoryAdapter();
     const store = new SettingsStore(adapter);

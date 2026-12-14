@@ -67,9 +67,8 @@ function matchesDomTaskId(task: TaskItem, domTaskId: string): boolean {
   }
   if (task.webViewLink) {
     const cleanUrl = task.webViewLink.split('?')[0]?.split('#')[0] ?? '';
-    if (cleanUrl.endsWith(`/${domTaskId}`)) {
-      return true;
-    }
+    const linkedId = cleanUrl.split('/').filter(Boolean).pop();
+    return !!linkedId && matchesDomId(linkedId, domTaskId);
   }
   return false;
 }
@@ -208,6 +207,23 @@ export class TaskStore {
   getTaskTagsById(taskId: string): string[] | null {
     const task = this.tasks.find((item) => !item.parent && matchesDomTaskId(item, taskId));
     return task ? task.tags : null;
+  }
+
+  /** Editing requires a unique ID match, including for subtasks with identical titles. */
+  findNativeTaskById(lookup: Pick<NativeTaskLookup, 'domTaskId' | 'domListId'>): TaskItem | undefined {
+    const taskId = lookup.domTaskId.trim();
+    const listId = lookup.domListId?.trim();
+    if (!taskId) return undefined;
+
+    let match: TaskItem | undefined;
+    for (const task of this.tasks) {
+      if (!matchesDomTaskId(task, taskId)) continue;
+      // Google uses an alias for the default list, so its task ID must be unique globally.
+      if (listId && listId !== '~default' && !matchesDomId(task.listId, listId)) continue;
+      if (match) return undefined;
+      match = task;
+    }
+    return match;
   }
 
   /**

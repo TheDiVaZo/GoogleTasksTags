@@ -22,6 +22,7 @@ export interface ExtensionSettings {
   tabs: readonly TabPreference[];
   startupTab: StartupTab;
   showNativeTags: boolean;
+  showNativeTaskEditor: boolean;
   replaceStarredBoard: boolean;
   starredGrouping: StarredGrouping;
   showStarredTags: boolean;
@@ -38,6 +39,7 @@ export const DEFAULT_SETTINGS: Readonly<ExtensionSettings> = Object.freeze({
   tabs: DEFAULT_TABS,
   startupTab: 'google',
   showNativeTags: true,
+  showNativeTaskEditor: true,
   replaceStarredBoard: true,
   starredGrouping: 'single',
   showStarredTags: true,
@@ -69,6 +71,7 @@ export function sanitizeSettings(raw: unknown): ExtensionSettings {
     tabs,
     startupTab: sanitizeStartupTab(obj.startupTab, tabs),
     showNativeTags: readBool(obj, 'showNativeTags'),
+    showNativeTaskEditor: readBool(obj, 'showNativeTaskEditor'),
     replaceStarredBoard: readBool(obj, 'replaceStarredBoard'),
     starredGrouping: isStarredGrouping(obj.starredGrouping) ? obj.starredGrouping : DEFAULT_SETTINGS.starredGrouping,
     showStarredTags: readBool(obj, 'showStarredTags'),
@@ -108,6 +111,7 @@ export function areSettingsEqual(a: ExtensionSettings, b: ExtensionSettings): bo
     a.tabs.length === b.tabs.length &&
     a.tabs.every(({ id, visible }, i) => b.tabs[i]?.id === id && b.tabs[i]?.visible === visible) &&
     a.showNativeTags === b.showNativeTags &&
+    a.showNativeTaskEditor === b.showNativeTaskEditor &&
     a.replaceStarredBoard === b.replaceStarredBoard &&
     a.starredGrouping === b.starredGrouping &&
     a.showStarredTags === b.showStarredTags &&

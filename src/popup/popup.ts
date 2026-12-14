@@ -20,6 +20,7 @@ type BooleanSettingKey = {
 
 const BOOLEAN_KEYS: readonly BooleanSettingKey[] = [
   'showNativeTags',
+  'showNativeTaskEditor',
   'replaceStarredBoard',
   'showStarredTags',
   'showNativeColumnCounts',

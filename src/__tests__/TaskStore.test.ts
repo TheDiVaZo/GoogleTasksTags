@@ -294,6 +294,37 @@ describe('TaskStore', () => {
     expect(tree[0]?.subtasks.map((s) => s.id)).toEqual(['s-multi']);
   });
 
+  it('matches a native task and its completed subtask by encoded IDs or web links only', () => {
+    const store = new TaskStore();
+    const task = makeTask({ id: btoa('native-task').replace(/=+$/, ''), title: 'Same' });
+    const child = makeTask({
+      id: 'opaque', parent: task.id, title: task.title, status: 'completed',
+      webViewLink: 'https://tasks.google.com/task/native-child/?example=1#section',
+    });
+    store.replaceAll([], [task, child]);
+
+    expect(store.findNativeTaskById({ domTaskId: 'native-task', domListId: '~default' })).toBe(task);
+    expect(store.findNativeTaskById({ domTaskId: 'native-child' })).toBe(child);
+    expect(store.findNativeTaskById({ domTaskId: 'opaque', domListId: child.listId })).toBe(child);
+    const stale = { domTaskId: 'missing', domListId: task.listId, title: task.title, rawNotes: task.notes };
+    expect(store.findNativeTaskById(stale)).toBeUndefined();
+    expect(store.findNativeTaskById({ ...stale, domTaskId: '' })).toBeUndefined();
+    expect(store.findNativeTaskById({ domTaskId: task.id, domListId: 'other' })).toBeUndefined();
+  });
+
+  it('rejects ambiguous native IDs unless the list ID distinguishes exactly one task', () => {
+    const store = new TaskStore();
+    const task = makeTask({ id: 'shared', title: 'Task' });
+    const second = { ...task, listId: btoa('other-list') };
+    store.replaceAll([], [task, second]);
+    const lookup = { domTaskId: task.id };
+    expect(store.findNativeTaskById(lookup)).toBeUndefined();
+    expect(store.findNativeTaskById({ ...lookup, domListId: '~default' })).toBeUndefined();
+    expect(store.findNativeTaskById({ ...lookup, domListId: 'other-list' })).toBe(second);
+    store.upsertTask({ ...second, id: 'other', webViewLink: 'https://tasks.google.com/task/shared' });
+    expect(store.findNativeTaskById({ ...lookup, domListId: 'other-list' })).toBeUndefined();
+  });
+
   it('resolves native DOM tasks via base64 API ID, webViewLink, and list+title+notes fallback', () => {
     const store = new TaskStore();
     const domId1 = '9HyvYbg2ERT11BB5';
