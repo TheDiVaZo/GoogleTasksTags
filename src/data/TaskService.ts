@@ -2,6 +2,7 @@ import { TagParser } from '../domain/TagParser';
 import { t } from '../i18n/i18n';
 import type { DomActionResult, DomBridge } from '../integration/DomBridge';
 import type { GoogleTaskList, TaskItem, TaskStatus } from '../shared/types';
+import { TaskMutationService } from './TaskMutationService';
 import type { TaskRepository } from './TaskRepository';
 import type { TaskStore } from './TaskStore';
 
@@ -21,26 +22,20 @@ export class TaskService {
     private readonly domBridge: DomBridge,
     private readonly onBeforeNativeDomInteraction?: () => void,
     private readonly ensureNativeAllTasksVisible?: () => boolean,
+    private readonly mutations = new TaskMutationService(repository, store),
   ) {}
 
   async toggleComplete(task: TaskItem): Promise<TaskActionFeedback> {
-    const nextStatus: TaskStatus = task.status === 'completed' ? 'needsAction' : 'completed';
-    const previous: TaskItem = { ...task };
-
-    this.store.patchTaskLocal(task.listId, task.id, {
-      status: nextStatus,
-      completed: nextStatus === 'completed' ? new Date().toISOString() : undefined,
-    });
+    const latest = this.store.getTaskById(task.listId, task.id) ?? task;
+    const nextStatus: TaskStatus = latest.status === 'completed' ? 'needsAction' : 'completed';
 
     try {
-      const updated = await this.repository.patchTask(task.listId, task.listTitle, task.id, {
+      await this.mutations.patch(latest, {
         status: nextStatus,
         completed: nextStatus === 'completed' ? new Date().toISOString() : null,
       });
-      this.store.upsertTask(updated);
       return { ok: true };
     } catch (error) {
-      this.store.upsertTask(previous);
       return {
         ok: false,
         message: error instanceof Error ? error.message : t('service.error.toggle_complete'),
@@ -50,20 +45,11 @@ export class TaskService {
 
   async setDueDate(task: TaskItem, dateYmd: string | null): Promise<TaskActionFeedback> {
     const dueRfc3339 = dateYmd ? `${dateYmd}T00:00:00.000Z` : null;
-    const previous: TaskItem = { ...task };
-
-    this.store.patchTaskLocal(task.listId, task.id, {
-      due: dueRfc3339 ?? undefined,
-    });
-
+    const latest = this.store.getTaskById(task.listId, task.id) ?? task;
     try {
-      const updated = await this.repository.patchTask(task.listId, task.listTitle, task.id, {
-        due: dueRfc3339,
-      });
-      this.store.upsertTask(updated);
+      await this.mutations.patch(latest, { due: dueRfc3339 });
       return { ok: true };
     } catch (error) {
-      this.store.upsertTask(previous);
       return {
         ok: false,
         message: error instanceof Error ? error.message : t('service.error.set_due_date'),
@@ -126,15 +112,21 @@ export class TaskService {
       return { ok: true };
     }
 
-    const snapshotBefore = this.store.getSnapshot();
-    const hasSubtasks = snapshotBefore.tasks.some(
+    try {
+      await this.mutations.flushTree(latest);
+    } catch (error) {
+      return { ok: false, message: error instanceof Error ? error.message : t('service.error.move_task') };
+    }
+    const source = this.store.getTaskById(latest.listId, latest.id);
+    if (!source) return { ok: false, message: t('editor.conflict') };
+    const hasSubtasks = this.store.getSnapshot().tasks.some(
       (item) => item.listId === latest.listId && item.parent === latest.id,
     );
 
     this.store.moveTaskLocal(latest.listId, latest.id, destinationList);
 
     try {
-      const moved = await this.repository.moveTask(latest.listId, latest.id, destinationList);
+      const moved = await this.repository.moveTask(source.listId, source.id, destinationList, source.etag);
       this.store.commitMovedTask(destinationList.id, latest.id, moved);
 
       if (hasSubtasks || moved.id !== latest.id) {
@@ -149,7 +141,9 @@ export class TaskService {
       }
       return { ok: true };
     } catch (error) {
-      this.store.replaceAll(snapshotBefore.lists, snapshotBefore.tasks);
+      if (!this.store.getTaskById(source.listId, source.id)) {
+        this.store.moveTaskLocal(destinationList.id, source.id, { id: source.listId, title: source.listTitle });
+      }
       const rawMessage = error instanceof Error ? error.message : '';
       if (/repeat|recurr/i.test(rawMessage)) {
         return {
@@ -287,23 +281,10 @@ export class TaskService {
     nextNotes: string,
     fallbackError: string,
   ): Promise<TaskActionFeedback> {
-    const previous: TaskItem = { ...task, tags: [...task.tags] };
-    const parsed = TagParser.parse(nextNotes);
-
-    this.store.patchTaskLocal(task.listId, task.id, {
-      notes: nextNotes,
-      displayNotes: parsed.displayNotes,
-      tags: parsed.tags,
-    });
-
     try {
-      const updated = await this.repository.patchTask(task.listId, task.listTitle, task.id, {
-        notes: nextNotes,
-      });
-      this.store.upsertTask(updated);
+      await this.mutations.updateTags(task, nextNotes);
       return { ok: true };
     } catch (error) {
-      this.store.upsertTask(previous);
       return {
         ok: false,
         message: error instanceof Error ? error.message : fallbackError,

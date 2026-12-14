@@ -1,6 +1,6 @@
 import { buildTaskTree } from '../domain/TaskTreeBuilder';
-import { TagParser } from '../domain/TagParser';
-import type { TagChangeEvent } from '../shared/messages';
+import { mergeTaskUpdates } from './taskUpdates';
+import type { TaskChangeEvent } from '../shared/messages';
 import { changeHiddenTags } from '../settings/TagMetadata';
 import type {
   GoogleTaskList,
@@ -107,6 +107,8 @@ function areVisibilityEntriesEqual(
 export class TaskStore {
   private lists: GoogleTaskList[] = [];
   private tasks: TaskItem[] = [];
+  private readonly pendingDeletes = new Set<string>();
+  private displayTasks?: TaskItem[];
   private sidebarListVisibility: SidebarListVisibilityEntry[] | null = null;
   private visibleLists: GoogleTaskList[] = [];
   private readonly hiddenListIds = new Set<string>();
@@ -129,6 +131,33 @@ export class TaskStore {
     };
   }
 
+  // Keep the authoritative rows available to refreshes and concurrent writes.
+  // Undo simply lifts the mask, revealing the latest versions in their current order.
+  getDisplaySnapshot(): TaskSnapshot {
+    const snapshot = this.getSnapshot();
+    if (!this.pendingDeletes.size) return snapshot;
+    this.displayTasks ??= this.tasks.filter(task => !this.isPendingDelete(task));
+    return { ...snapshot, tasks: this.displayTasks };
+  }
+
+  isPendingDelete(task: TaskItem): boolean {
+    return this.pendingDeletes.has(JSON.stringify([task.listId, task.id])) ||
+      (!!task.parent && this.pendingDeletes.has(JSON.stringify([task.listId, task.parent])));
+  }
+
+  hasPendingDeleteInTree(task: TaskItem): boolean {
+    return this.pendingDeletes.size > 0 && (this.isPendingDelete(task) || this.tasks.some(child =>
+      child.listId === task.listId && child.parent === task.id && this.isPendingDelete(child)));
+  }
+
+  setPendingDelete(listId: string, taskId: string, pending: boolean): void {
+    const key = JSON.stringify([listId, taskId]);
+    if (this.pendingDeletes.has(key) === pending) return;
+    if (pending) this.pendingDeletes.add(key);
+    else this.pendingDeletes.delete(key);
+    this.emit();
+  }
+
   setSidebarListVisibility(entries: SidebarListVisibilityEntry[] | null): void {
     const normalized = entries && entries.length > 0 ? entries : null;
     if (areVisibilityEntriesEqual(this.sidebarListVisibility, normalized)) {
@@ -143,21 +172,14 @@ export class TaskStore {
     return this.hiddenTags;
   }
 
-  applyTagChange(event: TagChangeEvent): TaskItem[] {
-    const { from, to, changed, merged, complete } = event;
-    const previous: TaskItem[] = [];
-    const ids = new Set(changed.map(({ listId, taskId }) => JSON.stringify([listId, taskId])));
-    this.tasks = this.tasks.map(task => {
-      if (task.parent || !ids.has(JSON.stringify([task.listId, task.id]))) return task;
-      previous.push(task);
-      const notes = TagParser.replaceTag(task.notes, from, to);
-      // Bulk events contain the changed IDs but no new server version.
-      return { ...task, notes, ...TagParser.parse(notes), etag: undefined, updated: undefined };
-    });
-    if (complete) {
+  applyRemoteChanges(event: TaskChangeEvent): TaskItem[] {
+    const { tasks, previous } = mergeTaskUpdates(this.tasks, event);
+    this.tasks = tasks;
+    if (event.type === 'TAGS_CHANGED' && event.complete) {
+      const { from, to, merged } = event;
       this.hiddenTags = new Set(changeHiddenTags(this.hiddenTags, from, to, merged));
     }
-    this.emit();
+    if (previous.length || event.type === 'TAGS_CHANGED') this.emit();
     return previous;
   }
 
@@ -189,7 +211,7 @@ export class TaskStore {
    */
   getAllTagCounts(): Map<string, number> {
     const counts = new Map<string, number>();
-    for (const task of this.tasks) {
+    for (const task of this.getDisplaySnapshot().tasks) {
       if (task.parent || task.tags.length === 0) {
         continue;
       }
@@ -222,6 +244,9 @@ export class TaskStore {
       if (listId && listId !== '~default' && !matchesDomId(task.listId, listId)) continue;
       if (match) return undefined;
       match = task;
+    }
+    if (match && listId === '~default' && this.lists.find(list => list.id === match.listId)?.isDefault === false) {
+      return undefined;
     }
     return match;
   }
@@ -291,15 +316,16 @@ export class TaskStore {
   }
 
   getTaskTree(): TaskTreeNode[] {
+    const { tasks } = this.getDisplaySnapshot();
     const hiddenListIds = this.hiddenListIds;
     const hasHiddenLists = hiddenListIds.size > 0;
     const hasHiddenTags = this.hiddenTags.size > 0;
 
     if (!hasHiddenLists && !hasHiddenTags) {
-      return buildTaskTree(this.tasks);
+      return buildTaskTree(tasks);
     }
 
-    const filtered = this.tasks.filter((task) => {
+    const filtered = tasks.filter((task) => {
       if (hasHiddenLists && hiddenListIds.has(task.listId)) {
         return false;
       }
@@ -340,6 +366,8 @@ export class TaskStore {
     // Resolve IDs before titles so that lists with the same name remain distinct.
     match(entry => remaining.get(entry.domListId));
     match(entry => this.lists.find(list => remaining.has(list.id) && matchesDomId(list.id, entry.domListId)));
+    match(entry => entry.domListId === '~default'
+      ? this.lists.find(list => remaining.has(list.id) && list.isDefault) : undefined);
     match(entry => this.lists.find(list => remaining.has(list.id) && list.title.trim() === entry.title.trim()));
     match(entry => entry.domListId === '~default' ? remaining.values().next().value : undefined);
 
@@ -418,6 +446,29 @@ export class TaskStore {
     this.emit();
   }
 
+  /** Destructive actions must never resolve an ambiguous list by its display name. */
+  findListByDomId(domId: string): GoogleTaskList | undefined {
+    const matching = this.lists.filter(list =>
+      domId === '~default' ? list.isDefault : matchesDomId(list.id, domId));
+    return matching.length === 1 ? matching[0] : undefined;
+  }
+
+  updateList(list: GoogleTaskList): void {
+    if (!this.lists.some(item => item.id === list.id)) return;
+    this.lists = this.lists.map(item => item.id === list.id ? { ...item, ...list } : item);
+    this.tasks = this.tasks.map(task => task.listId === list.id ? { ...task, listTitle: list.title } : task);
+    this.updateListLayout();
+    this.emit();
+  }
+
+  removeList(id: string): void {
+    if (!this.lists.some(item => item.id === id)) return;
+    this.lists = this.lists.filter(item => item.id !== id);
+    this.tasks = this.tasks.filter(task => task.listId !== id);
+    this.updateListLayout();
+    this.emit();
+  }
+
   moveTaskLocal(sourceListId: string, taskId: string, destinationList: GoogleTaskList): boolean {
     let changed = false;
     this.tasks = this.tasks.map((item) => {
@@ -465,10 +516,11 @@ export class TaskStore {
   }
 
   removeTask(listId: string, taskId: string): void {
+    const wasPending = this.pendingDeletes.delete(JSON.stringify([listId, taskId]));
     const next = this.tasks.filter(
       (item) => !(item.listId === listId && (item.id === taskId || item.parent === taskId)),
     );
-    if (next.length !== this.tasks.length) {
+    if (wasPending || next.length !== this.tasks.length) {
       this.tasks = next;
       this.emit();
     }
@@ -491,6 +543,7 @@ export class TaskStore {
   }
 
   private emit(): void {
+    this.displayTasks = undefined;
     const snapshot = this.getSnapshot();
     for (const listener of this.listeners) {
       listener(snapshot);

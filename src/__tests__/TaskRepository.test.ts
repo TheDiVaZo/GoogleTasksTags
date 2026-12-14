@@ -20,15 +20,114 @@ function setup() {
   const store = new TaskStore();
   const dom = new DomBridge();
   vi.spyOn(dom, 'collectStarredTaskIds').mockReturnValue(new Set());
-  const repository = new TaskRepository(store, dom);
+  const onListChange = vi.fn();
+  const repository = new TaskRepository(store, dom, onListChange);
   const respond = (index: number, title = task.title) => {
     reads[index]!({ ok: true, data: { lists: [list], tasksByList: { list: [{ ...task, title }] } } });
   };
-  return { store, repository, reads, writes, respond, requests, dom };
+  return { store, repository, reads, writes, respond, requests, dom, onListChange };
 }
 
 describe('TaskRepository refresh ordering', () => {
   afterEach(() => vi.unstubAllGlobals());
+
+  it('only updates Google list labels and visibility after a confirmed change', async () => {
+    const { store, repository, writes, onListChange } = setup();
+    store.replaceAll([list], []);
+    const failed = repository.renameList(list, 'Wrong');
+    writes[0]!({ ok: false, error: 'conflict', code: 'CONFLICT' });
+    await expect(failed).rejects.toThrow('conflict');
+    expect(onListChange).not.toHaveBeenCalled();
+
+    const updated = { ...list, title: 'Updated' };
+    const rename = repository.renameList(list, updated.title);
+    writes[1]!({ ok: true, data: updated });
+    await rename;
+    expect(onListChange).toHaveBeenCalledExactlyOnceWith(list, updated.title);
+    const preview = repository.deleteList(list.id);
+    writes[2]!({ ok: true, data: { kind: 'confirm', title: updated.title, count: 0, confirmation: 'ok' } });
+    await preview;
+    expect(onListChange).toHaveBeenCalledOnce();
+    const removal = repository.deleteList(list.id, 'ok');
+    writes[3]!({ ok: true, data: { kind: 'done' } });
+    await removal;
+    expect(onListChange).toHaveBeenLastCalledWith(updated, null);
+  });
+
+  it('does not resurrect deleted lists or task families during the initial load', async () => {
+    const { store, repository, reads } = setup();
+    const refresh = repository.refreshAll();
+    repository.applyRemovalOrRename({ type: 'TASK_DELETED', listId: list.id, taskId: task.id });
+    repository.applyRemovalOrRename({ type: 'LIST_RENAMED', list: { ...list, title: 'Revised' } });
+    repository.applyRemovalOrRename({ type: 'LIST_DELETED', listId: 'other' });
+    reads[0]!({ ok: true, data: {
+      lists: [{ ...list, isDefault: true }, { ...list, id: 'other' }],
+      tasksByList: {
+        list: [task, { ...task, id: 'child', parent: task.id }, { ...task, id: 'surviving' }],
+        other: [{ ...task, id: 'old' }],
+      },
+    } });
+    await refresh;
+    expect(store.getSnapshot().lists).toEqual([{ ...list, title: 'Revised', isDefault: true }]);
+    expect(store.getSnapshot().tasks).toMatchObject([{ id: 'surviving', listTitle: 'Revised' }]);
+  });
+
+  it('uses the confirmed task across tabs and preserves local stars without a follow-up fetch', () => {
+    const { store, repository, requests } = setup();
+    const previous = {
+      ...task, listId: list.id, listTitle: list.title, notes: 'Old\n:tags:home,work',
+      displayNotes: 'Old', tags: ['home', 'work'], position: '1', starred: true, status: 'needsAction' as const,
+    };
+    const updated = {
+      ...task, status: 'needsAction' as const, etag: '"v2"', updated: '2026-12-14T12:00:00Z',
+      notes: 'New text\n:tags:home',
+    };
+    store.replaceAll([list], [previous]);
+    const onChange = vi.fn();
+    store.subscribe(onChange);
+    const changed = [{ listId: list.id, taskId: task.id, task: updated }];
+    expect(repository.applyRemoteChanges({
+      type: 'TAGS_CHANGED', from: 'work', to: null, merged: false, complete: true,
+      changed: [...changed, { listId: list.id, taskId: 'archived' }],
+    })).toEqual([previous]);
+    expect(store.getSnapshot().tasks).toHaveLength(1);
+    expect(store.getTaskById(list.id, task.id)).toMatchObject({
+      ...updated, displayNotes: 'New text', tags: ['home'], starred: true,
+    });
+    repository.applyRemoteChanges({ type: 'TASKS_PATCHED', changed });
+    repository.applyRemoteChanges({ type: 'TASKS_PATCHED', changed: [{
+      listId: list.id, taskId: task.id,
+      task: { ...updated, notes: 'Late reply', etag: '"v1"', updated: '2026-12-14T11:59:00Z' },
+    }] });
+    expect(onChange).toHaveBeenCalledOnce();
+    expect(store.getTaskById(list.id, task.id)?.etag).toBe('"v2"');
+    expect(requests).toHaveLength(0);
+  });
+
+  it('merges changes from another tab into an earlier snapshot without restarting it', async () => {
+    const { store, repository, requests, respond } = setup();
+    const refresh = repository.refreshAll();
+    const updated = { ...task, status: 'needsAction' as const, etag: '"v2"', notes: 'New\n:tags:new' };
+    repository.applyRemoteChanges({
+      type: 'TASKS_PATCHED', changed: [{ listId: list.id, taskId: task.id, task: updated }],
+    });
+    respond(0);
+    await refresh;
+    expect(store.getTaskById(list.id, task.id)).toMatchObject({ ...updated, tags: ['new'] });
+    expect(requests).toHaveLength(1);
+  });
+
+  it('keeps pending local edits during a refresh and bypasses shared reads for explicit conflict checks', async () => {
+    const { store, repository, requests, respond } = setup();
+    repository.setPendingTransform(tasks => tasks.map(row => ({ ...row, title: 'Local edit' })));
+    const stale = repository.refreshAll();
+    const forced = repository.refreshAll(true);
+    expect(requests[1]).toMatchObject({ type: 'FETCH_ALL_TASKS', force: true });
+    respond(1);
+    respond(0, 'Old title');
+    await Promise.all([stale, forced]);
+    expect(store.getTaskById(list.id, task.id)?.title).toBe('Local edit');
+  });
 
   it('creates an independent parent and keeps it when a pre-insert refresh finishes late', async () => {
     const { store, repository, writes, requests, respond } = setup();

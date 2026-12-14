@@ -1,4 +1,5 @@
 import { EditorConflictError, TaskEditorService } from '../../data/TaskEditorService';
+import type { TaskMutationService } from '../../data/TaskMutationService';
 import type { TaskRepository } from '../../data/TaskRepository';
 import type { TaskStore } from '../../data/TaskStore';
 import {
@@ -31,11 +32,11 @@ export class TaskEditor {
     private readonly dom: DomBridge,
     theme: ThemeAdapter,
     private readonly availableTags: () => string[],
-    onTagChange: (previous: TaskItem) => void,
+    mutations: TaskMutationService,
     onCreated: (task: TaskItem, starred: boolean) => void,
   ) {
     this.modals = new ModalManager(theme);
-    this.service = new TaskEditorService(repository, store, dom, onTagChange, onCreated);
+    this.service = new TaskEditorService(repository, store, dom, mutations, onCreated);
   }
 
   create(task: TaskDraft, trigger: HTMLButtonElement, onSaved: (created: TaskItem) => void): void {
@@ -57,7 +58,7 @@ export class TaskEditor {
       }
     }
     // Board filters and search may omit some of the task's children.
-    const subtasks = draft.isSubtask ? [] : this.store.getSnapshot().tasks
+    const subtasks = draft.isSubtask ? [] : this.store.getDisplaySnapshot().tasks
       .filter(item => item.parent === current.id && item.listId === current.listId)
       .sort((a, b) => a.position.localeCompare(b.position))
       .map(taskDraft);

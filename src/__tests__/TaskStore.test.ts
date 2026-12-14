@@ -18,6 +18,27 @@ function makeTask(overrides: Partial<TaskItem> & { id: string; title: string }):
 }
 
 describe('TaskStore', () => {
+  it('identifies list columns by ID, retaining the system list even with identical names', () => {
+    const store = new TaskStore();
+    const other = { id: btoa('another-id'), title: 'Default', isDefault: false };
+    const primary = { id: 'list-1', title: 'Default', isDefault: true };
+    const task = makeTask({ id: 'row', title: 'Parent' });
+    store.replaceAll([other, primary], [task, { ...task, id: 'child', parent: task.id },
+      { ...task, listId: other.id, id: 'other-task' }]);
+    store.setSidebarListVisibility([{ domListId: '~default', title: 'Default', visible: false }]);
+    expect(store.getVisibleLists()).toEqual([other]);
+    expect(store.findListByDomId('Default')).toBeUndefined();
+    expect(store.findListByDomId('~default')).toEqual(primary);
+    expect(store.findListByDomId('another-id')).toEqual(other);
+    expect(store.findNativeTaskById({ domTaskId: 'other-task', domListId: '~default' })).toBeUndefined();
+    store.updateList({ id: primary.id, title: 'New name' });
+    expect(store.findListByDomId('~default')).toEqual({ ...primary, title: 'New name' });
+    expect(store.getSnapshot().tasks.map(t => t.listTitle)).toEqual(['New name', 'New name', 'Default']);
+    store.removeList(other.id);
+    expect(store.getVisibleLists()).toEqual([]);
+    expect(store.getSnapshot().tasks.map(t => t.id)).toEqual(['row', 'child']);
+  });
+
   it('applies a batch of live stars once and preserves tasks missing from that update', () => {
     const store = new TaskStore();
     store.replaceAll([], [
@@ -46,10 +67,10 @@ describe('TaskStore', () => {
       type: 'TAGS_CHANGED' as const, from: 'a', to: 'z', merged: false,
       changed: [{ listId: task.listId, taskId: task.id }],
     };
-    store.applyTagChange({ ...event, complete: false });
+    store.applyRemoteChanges({ ...event, complete: false });
     expect(store.getSnapshot().tasks.map(t => t.notes)).toEqual(['text\n:tags:z,b', task.notes]);
     expect([...store.getHiddenTags()]).toEqual(['a']);
-    store.applyTagChange({ ...event, changed: [{ listId: 'other', taskId: '1' }], complete: true });
+    store.applyRemoteChanges({ ...event, changed: [{ listId: 'other', taskId: '1' }], complete: true });
     expect([...store.getHiddenTags()]).toEqual(['z']);
     expect(store.getTaskTree()).toHaveLength(0);
   });

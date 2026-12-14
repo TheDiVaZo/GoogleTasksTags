@@ -1,4 +1,5 @@
 import { RepositoryError, TaskRepository } from '../data/TaskRepository';
+import { TaskMutationService } from '../data/TaskMutationService';
 import { TaskService } from '../data/TaskService';
 import { type NativeTaskLookup, TaskStore } from '../data/TaskStore';
 import { usesTaskDates } from '../domain/BoardView';
@@ -15,7 +16,7 @@ import { BoardStore } from '../settings/BoardStore';
 import type { ExtensionSettings } from '../settings/settingsSchema';
 import { SettingsStore } from '../settings/SettingsStore';
 import type { ExtensionTab, TagFilterItem } from '../shared/types';
-import type { TagChangeEvent } from '../shared/messages';
+import type { BoardChangeEvent } from '../shared/messages';
 import { watchTagColors } from '../ui/tagColors';
 import { createAuthBanner } from '../ui/AuthBanner';
 import type { BoardToolbarOptions } from '../ui/BoardToolbar';
@@ -46,9 +47,12 @@ class GoogleTasksTagsApp {
   private readonly themeAdapter = new ThemeAdapter();
   private readonly nativeTagRenderer: NativeTagRenderer;
   private readonly repository = new TaskRepository(this.store, this.domBridge);
+  private readonly mutations = new TaskMutationService(
+    this.repository, this.store, previous => this.nativeTagRenderer.reconcileBulkChange([previous]),
+  );
   private readonly editor = new TaskEditor(
     this.store, this.repository, this.domBridge, this.themeAdapter, () => this.getKnownTags(),
-    previous => this.nativeTagRenderer.reconcileBulkChange([previous]),
+    this.mutations,
     (task, starred) => {
       if (starred && this.isRouteMounted) this.domBridge.queueCreatedStar(task);
     },
@@ -81,13 +85,16 @@ class GoogleTasksTagsApp {
   private settingsLoaded = false;
   private isRouteMounted = false;
   private hasLoadedOnce = false;
+  private wasHidden = false;
+  private lastTagSettingsChange = 0;
   private nativeChangedWhileAway = false;
   private pendingNativeEdit: HTMLButtonElement | null = null;
 
   constructor() {
+    this.repository.setPendingTransform(tasks => this.mutations.overlay(tasks));
     this.nativeTagRenderer = new NativeTagRenderer(this.themeAdapter, {
       board: this.boardOptions('native'),
-      getSnapshot: () => this.store.getSnapshot(),
+      getSnapshot: () => this.store.getDisplaySnapshot(),
       syncNativeStar: (el) => this.domBridge.syncNativeStar(el),
       onDomStarsChange: changes => {
         if (this.navigation.getActiveTab()) this.store.applyStarredStates(task => changes.get(task.id));
@@ -125,6 +132,7 @@ class GoogleTasksTagsApp {
         this.navigation.showNativeWorkspace();
       },
       () => this.navigation.activateNativeAllTasksTab(),
+      this.mutations,
     );
 
     const handleNotify = (message: string, tone: 'info' | 'error' = 'info') => {
@@ -200,8 +208,8 @@ class GoogleTasksTagsApp {
       return;
     }
     this.isRouteMounted = true;
-    this.stopTagColors = watchTagColors();
-    chrome.runtime.onMessage.addListener(this.handleTagChange);
+    this.stopTagColors = watchTagColors(() => { this.lastTagSettingsChange = Date.now(); });
+    chrome.runtime.onMessage.addListener(this.handleTaskChange);
 
     this.settingsLoaded = false;
     this.applySettings(this.settingsStore.get(), false);
@@ -238,6 +246,8 @@ class GoogleTasksTagsApp {
     );
 
     window.addEventListener('focus', this.handleWindowFocus);
+    window.addEventListener('pagehide', this.flushChanges);
+    document.addEventListener('visibilitychange', this.handleVisibilityChange);
 
     void this.initSettings();
 
@@ -251,6 +261,7 @@ class GoogleTasksTagsApp {
       return;
     }
     this.isRouteMounted = false;
+    this.flushChanges();
     this.pendingNativeEdit = null;
     this.editor.dispose();
     this.domBridge.clearPendingStars();
@@ -259,11 +270,13 @@ class GoogleTasksTagsApp {
     this.midnightTimer = null;
     this.stopTagColors?.();
     this.stopTagColors = null;
-    chrome.runtime.onMessage.removeListener(this.handleTagChange);
+    chrome.runtime.onMessage.removeListener(this.handleTaskChange);
     this.settingsLoaded = false;
 
     closeAllFloatingPopups();
     window.removeEventListener('focus', this.handleWindowFocus);
+    window.removeEventListener('pagehide', this.flushChanges);
+    document.removeEventListener('visibilitychange', this.handleVisibilityChange);
     this.stopNativeObserver?.();
     this.stopNativeObserver = null;
 
@@ -305,13 +318,23 @@ class GoogleTasksTagsApp {
     }
   }
 
-  private readonly handleTagChange = (event: TagChangeEvent): void => {
-    if (event.type !== 'TAGS_CHANGED') return;
+  private readonly handleTaskChange = (event: BoardChangeEvent): void => {
+    if (event.type === 'LIST_RENAMED' || event.type === 'LIST_DELETED') {
+      this.repository.applyRemovalOrRename(event);
+      return;
+    }
+    if (event.type !== 'TAGS_CHANGED' && event.type !== 'TASKS_PATCHED') return;
+    const previous = this.repository.applyRemoteChanges(event);
+    if (event.type === 'TASKS_PATCHED') {
+      const stale = previous.filter(old => !old.parent &&
+        this.store.getTaskById(old.listId, old.id)?.tags.join(',') !== old.tags.join(','));
+      if (stale.length) this.nativeTagRenderer.reconcileBulkChange(stale);
+      return;
+    }
+    if (previous.length) this.nativeTagRenderer.reconcileBulkChange(previous);
+    this.lastTagSettingsChange = Date.now();
     closeAllFloatingPopups();
-    const previous = this.store.applyTagChange(event);
-    this.nativeTagRenderer.reconcileBulkChange(previous);
     this.nativeTagRenderer.setHiddenTags(this.store.getHiddenTags());
-    if (event.changed.length) void this.trySilentInitialLoad();
   };
 
   private applySettings(settings: ExtensionSettings, handlePersistTransition: boolean): void {
@@ -531,9 +554,14 @@ class GoogleTasksTagsApp {
     mode: 'add' | 'remove',
     tag: string,
   ): Promise<boolean> {
-    let task = this.store.findNativeTask(lookup);
+    const exact = this.nativeChangedWhileAway ? this.store.findNativeTaskById(lookup) : undefined;
+    let task = exact ?? this.store.findNativeTask(lookup);
 
-    if (!task || this.nativeChangedWhileAway) {
+    // A change elsewhere in Google's DOM doesn't invalidate an exact, versioned
+    // card. Pending clicks already carry the same task's local notes forward.
+    const knownNotes = exact?.etag && !exact.parent &&
+      (this.mutations.hasPending(exact) || exact.notes.trim() === lookup.rawNotes?.trim());
+    if (!task || (this.nativeChangedWhileAway && !knownNotes)) {
       if (!await this.refreshForNativeAction()) return false;
       task = this.store.findNativeTask(lookup);
     }
@@ -555,8 +583,22 @@ class GoogleTasksTagsApp {
     return res.ok;
   }
 
+  private readonly flushChanges = (): void => this.mutations.flushAll();
+
+  private readonly handleVisibilityChange = (): void => {
+    if (!document.hidden) return;
+    this.wasHidden = true;
+    this.flushChanges();
+  };
+
   private readonly handleWindowFocus = (): void => {
+    const switchedTabs = this.wasHidden;
+    this.wasHidden = false;
     if (this.navigation.getActiveTab() !== null && this.hasLoadedOnce) {
+      // Closing the extension popup restores focus without hiding the document.
+      // Its color or bulk change was already applied. Refresh after actual tab switches.
+      if (!switchedTabs && !this.nativeChangedWhileAway &&
+          Date.now() - this.lastTagSettingsChange < 15_000) return;
       void this.loadTasks(false);
     } else {
       this.refreshNativeDates();

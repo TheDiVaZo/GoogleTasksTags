@@ -323,6 +323,8 @@ export class NativeTagRenderer {
       for (const id of collectCandidateDomIds(task.id, task.webViewLink)) {
         const stale = this.staleNativeTags.get(id) ?? new Set<string>();
         stale.add(task.tags.join(','));
+        const override = this.pendingTagOverrides.get(id);
+        if (override) stale.add(TagParser.extractTags(override.baseRawNotes).join(','));
         this.staleNativeTags.set(id, stale);
         this.pendingTagOverrides.delete(id);
       }
@@ -661,7 +663,7 @@ export class NativeTagRenderer {
         removeBtn.addEventListener('click', (event) => {
           event.preventDefault();
           event.stopPropagation();
-          void this.handleRemoveTag(taskEl, taskId, tag);
+          void this.changeTag(taskEl, taskId, tag, 'remove');
         });
         chip.appendChild(removeBtn);
       }
@@ -711,7 +713,7 @@ export class NativeTagRenderer {
       availableTags,
       isDark: this.isDarkTheme,
       onSelectTag: async (tag) => {
-        await this.handleAddTag(taskEl, taskId, tag);
+        await this.changeTag(taskEl, taskId, tag, 'add');
       },
       onClose: () => {
         delete taskEl.dataset.gttPickerOpen;
@@ -725,66 +727,26 @@ export class NativeTagRenderer {
     }
   }
 
-  private async handleAddTag(taskEl: HTMLElement, taskId: string, tag: string): Promise<void> {
-    if (!this.options.onAddTag) {
-      return;
-    }
-    const { tags: currentTags, rawNotes } = this.resolveTagsForElement(taskEl, taskId);
-    if (currentTags.includes(tag)) {
-      return;
-    }
+  private async changeTag(taskEl: HTMLElement, taskId: string, tag: string, mode: 'add' | 'remove'): Promise<void> {
+    const change = mode === 'add' ? this.options.onAddTag : this.options.onRemoveTag;
+    if (!change) return;
+    const { tags, rawNotes } = this.resolveTagsForElement(taskEl, taskId);
+    if (tags.includes(tag) === (mode === 'add')) return;
 
     const lookup = this.buildTaskLookup(taskEl, taskId, rawNotes);
-    const previousOverride = this.pendingTagOverrides.get(taskId);
-    const baseRawNotes = previousOverride ? previousOverride.baseRawNotes : rawNotes;
-    const optimisticTags = [...currentTags, tag];
-
-    this.pendingTagOverrides.set(taskId, {
-      tags: optimisticTags,
-      baseRawNotes,
+    const override = {
+      tags: mode === 'add' ? [...tags, tag] : tags.filter(item => item !== tag),
+      baseRawNotes: rawNotes,
       expiresAt: Date.now() + OPTIMISTIC_OVERRIDE_TTL_MS,
-    });
+    };
+    this.pendingTagOverrides.set(taskId, override);
     this.syncAll();
 
-    const ok = await this.options.onAddTag(lookup, tag);
-    if (!ok) {
-      if (previousOverride) {
-        this.pendingTagOverrides.set(taskId, previousOverride);
-      } else {
-        this.pendingTagOverrides.delete(taskId);
-      }
-      this.syncAll();
-    }
-  }
-
-  private async handleRemoveTag(taskEl: HTMLElement, taskId: string, tag: string): Promise<void> {
-    if (!this.options.onRemoveTag) {
-      return;
-    }
-    const { tags: currentTags, rawNotes } = this.resolveTagsForElement(taskEl, taskId);
-    if (!currentTags.includes(tag)) {
-      return;
-    }
-
-    const lookup = this.buildTaskLookup(taskEl, taskId, rawNotes);
-    const previousOverride = this.pendingTagOverrides.get(taskId);
-    const baseRawNotes = previousOverride ? previousOverride.baseRawNotes : rawNotes;
-    const optimisticTags = currentTags.filter((item) => item !== tag);
-
-    this.pendingTagOverrides.set(taskId, {
-      tags: optimisticTags,
-      baseRawNotes,
-      expiresAt: Date.now() + OPTIMISTIC_OVERRIDE_TTL_MS,
-    });
-    this.syncAll();
-
-    const ok = await this.options.onRemoveTag(lookup, tag);
-    if (!ok) {
-      if (previousOverride) {
-        this.pendingTagOverrides.set(taskId, previousOverride);
-      } else {
-        this.pendingTagOverrides.delete(taskId);
-      }
+    const ok = await change(lookup, tag);
+    // Several clicks can share a single failed PATCH. Only the last one may
+    // roll back the row, and none of the intermediate overrides were saved.
+    if (!ok && this.pendingTagOverrides.get(taskId) === override) {
+      this.pendingTagOverrides.delete(taskId);
       this.syncAll();
     }
   }

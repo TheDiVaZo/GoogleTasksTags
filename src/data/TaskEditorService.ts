@@ -4,6 +4,7 @@ import type { DomBridge } from '../integration/DomBridge';
 import { extractYmdFromDue } from '../shared/dateUtils';
 import type { TaskInsert, TaskPatch } from '../shared/messages';
 import type { GoogleTaskList, TaskItem } from '../shared/types';
+import { TaskMutationService } from './TaskMutationService';
 import { RepositoryError, type TaskRepository } from './TaskRepository';
 import type { TaskStore } from './TaskStore';
 
@@ -40,7 +41,7 @@ export class TaskEditorService {
     private readonly repository: TaskRepository,
     private readonly store: TaskStore,
     private readonly domBridge: DomBridge,
-    private readonly onTagChange?: (previous: TaskItem) => void,
+    private readonly mutations = new TaskMutationService(repository, store),
     private readonly onCreated?: (task: TaskItem, starred: boolean) => void,
   ) {}
 
@@ -129,11 +130,23 @@ export class TaskEditorService {
         this.unconfirmedInsert.delete(draft);
       }
 
+      // If-Match protects a single write without a separate GET. It can also
+      // include tag clicks that are still waiting in the debounce window.
+      if (mode === 'edit' && original.etag && !children.length && !moving && task.starred === original.starred) {
+        await this.patch(task);
+        return;
+      }
+
       // Check all touched resources before doing any writes. If-Match also covers
       // concurrent changes between this check and each individual write.
+      if (moving) {
+        await this.mutations.flushTree(original);
+      }
       const rows = mode === 'inserted' ? [] : [task, ...children.filter(child => child.original)];
       for (let i = 0; i < rows.length; i += 4) {
-        await Promise.all(rows.slice(i, i + 4).map(row => this.verify(row)));
+        await Promise.all(rows.slice(i, i + 4).map(async row => {
+          row.original = await this.mutations.verify(row.original!);
+        }));
       }
 
       // Moving or completing the task may remove the only native star button.
@@ -191,28 +204,12 @@ export class TaskEditorService {
     }
   }
 
-  private async verify(draft: TaskDraft): Promise<void> {
-    const previous = draft.original!;
-    const latest = await this.repository.getTask(previous);
-    if (
-      previous.id !== latest.id || previous.parent !== latest.parent ||
-      (previous.etag && latest.etag && previous.etag !== latest.etag) ||
-      (previous.updated && latest.updated && previous.updated !== latest.updated) ||
-      previous.title !== latest.title || previous.notes !== latest.notes ||
-      previous.due !== latest.due || previous.status !== latest.status
-    ) throw new EditorConflictError();
-    // Earlier local edits may have left a snapshot without an ETag.
-    if (!previous.etag && latest.etag) draft.original = { ...previous, etag: latest.etag };
-  }
-
   private async patch(row: TaskDraft): Promise<void> {
     const task = row.original!;
     const patch = changes(row, task);
     if (!Object.keys(patch).length) return;
-    const updated = await this.repository.patchTask(task.listId, task.listTitle, task.id, patch, task.etag);
+    const updated = await this.mutations.patch(task, patch);
     Object.assign(row, taskDraft(updated), { listId: row.listId });
-    this.store.upsertTask(updated);
-    if (!task.parent && task.tags.join(',') !== updated.tags.join(',')) this.onTagChange?.(task);
   }
 
   private async move(draft: TaskEditorDraft, destination: GoogleTaskList): Promise<void> {

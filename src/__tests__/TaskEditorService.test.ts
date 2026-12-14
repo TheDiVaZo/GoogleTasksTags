@@ -184,7 +184,7 @@ describe('TaskEditorService', () => {
     const updated = { ...parent, title: 'Revised', due: undefined, etag: '"p2"' };
     patch.mockResolvedValueOnce(updated);
     await service.save(draft);
-    expect(get).toHaveBeenCalledExactlyOnceWith(parent);
+    expect(get).not.toHaveBeenCalled();
     expect(patch).toHaveBeenCalledExactlyOnceWith('l1', 'Home', 'p', { title: 'Revised', due: null }, '"p1"');
     expect(store.getTaskById('l1', 'p')).toEqual(updated);
     expect(editorChanged(draft)).toBe(false);

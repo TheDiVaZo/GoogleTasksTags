@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { t } from '../i18n/i18n';
-import { NativeTagRenderer } from '../integration/NativeTagRenderer';
+import { NativeTagRenderer, type NativeTagRendererOptions } from '../integration/NativeTagRenderer';
 import { NATIVE_EDIT, type NativeEditHandler } from '../integration/NativeTaskEditButton';
 import { ThemeAdapter } from '../integration/ThemeAdapter';
 import { DEFAULT_SETTINGS } from '../settings/settingsSchema';
@@ -9,13 +9,13 @@ class TagRow extends EventTarget {
   dataset: Record<string, string> = {};
   parentElement: object | null = null;
   get parentNode() { return this.parentElement; }
-  classList = { toggle: vi.fn() };
+  classList = { toggle: vi.fn(), add: vi.fn() };
   replaceChildren = vi.fn();
   matches(selector: string) { return selector.includes('[data-gtt-native-tags]'); }
   remove() { this.parentElement = null; }
 }
 
-function setup(onEdit?: NativeEditHandler) {
+function setup(onEdit?: NativeEditHandler, tagOptions: NativeTagRendererOptions = {}) {
   let notify!: (records: object[]) => void;
   vi.stubGlobal('MutationObserver', class {
     constructor(callback: typeof notify) { notify = callback; }
@@ -26,8 +26,10 @@ function setup(onEdit?: NativeEditHandler) {
   const frame = vi.fn(() => 1);
   vi.stubGlobal('window', { requestAnimationFrame: frame });
 
-  const parent = { dataset: { taskListId: 'list' } };
+  const parent = { dataset: { taskListId: 'list' }, getAttribute: () => 'list', querySelector: () => null };
+  const buttons: TagRow[] = [];
   class Pencil extends TagRow {
+    constructor() { super(); buttons.push(this); }
     title = '';
     attributes = new Map<string, string>();
     get isConnected() { return !!this.parentElement && card.isConnected; }
@@ -85,18 +87,33 @@ function setup(onEdit?: NativeEditHandler) {
   });
   const theme = new ThemeAdapter();
   vi.spyOn(theme, 'subscribe').mockReturnValue(() => {});
-  const renderer = new NativeTagRenderer(theme, { onEdit });
+  const renderer = new NativeTagRenderer(theme, { onEdit, ...tagOptions });
   renderer.start();
   query.mockClear();
   const removed = { type: 'childList', target: parent, removedNodes: [row], addedNodes: [] };
   return {
-    card, row, renderer, frame, notify, removed, query, mount: meta.insertAdjacentElement,
+    card, row, renderer, frame, notify, removed, query, buttons, mount: meta.insertAdjacentElement,
     header, get pencil() { return pencil; }, Pencil,
   };
 }
 
 describe('native tag row recovery', () => {
   afterEach(() => vi.unstubAllGlobals());
+
+  it('rolls back the entire failed tag batch instead of restoring an intermediate override', async () => {
+    const onRemoveTag = vi.fn(async () => false);
+    const { card, row, renderer, buttons } = setup(undefined, { onRemoveTag });
+    card.notes = ':tags:work,home';
+    renderer.refreshLocale();
+    const initial = row.dataset.gttTagsKey;
+    buttons.at(-1)!.dispatchEvent(new Event('click'));
+    buttons.at(-1)!.dispatchEvent(new Event('click'));
+    expect(onRemoveTag).toHaveBeenCalledTimes(2);
+    expect(row.dataset.gttTagsKey).not.toContain('work');
+    await Promise.resolve();
+    expect(row.dataset.gttTagsKey).toBe(initial);
+    expect(renderer.hasPendingOverride('a')).toBe(false);
+  });
 
   it('restores the same row before the next frame without rebuilding chips or scanning other cards', () => {
     const { row, notify, removed, frame, query, mount } = setup();

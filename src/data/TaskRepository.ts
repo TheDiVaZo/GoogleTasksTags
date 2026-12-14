@@ -1,7 +1,8 @@
-import { TagParser } from '../domain/TagParser';
+import { mapRawTask, mergeTaskUpdates } from './taskUpdates';
 import { t } from '../i18n/i18n';
 import type {
-  AllTasksPayload, BackgroundErrorCode, BackgroundRequest, BackgroundResponse, TaskInsert, TaskPatch,
+  AllTasksPayload, BackgroundErrorCode, BackgroundRequest, BackgroundResponse, BoardChangeEvent,
+  ListDeletionResult, TagChangeResult, TaskChangeEvent, TaskInsert, TaskPatch,
 } from '../shared/messages';
 import type { GoogleTaskList, GoogleTaskRaw, TaskItem } from '../shared/types';
 import { type DomBridge, matchesTaskInDomIdSet } from '../integration/DomBridge';
@@ -18,12 +19,24 @@ export class RepositoryError extends Error {
 }
 
 export class TaskRepository {
-  private inFlightRefresh: Promise<void> | null = null;
+  private inFlightRefresh: { promise: Promise<void>; changes: BoardChangeEvent[] } | null = null;
+  private pendingTransform?: (tasks: TaskItem[]) => TaskItem[];
 
   constructor(
     private readonly store: TaskStore,
     private readonly domBridge: DomBridge,
+    private readonly onListChange?: (previous: GoogleTaskList, title: string | null) => void,
   ) {}
+
+  setPendingTransform(transform: (tasks: TaskItem[]) => TaskItem[]): void {
+    this.pendingTransform = transform;
+  }
+
+  applyRemoteChanges(event: TaskChangeEvent): TaskItem[] {
+    // A slow refresh may already have read this list before the other tab wrote it.
+    if (event.changed.length) this.inFlightRefresh?.changes.push(event);
+    return this.store.applyRemoteChanges(event);
+  }
 
   async checkAuth(): Promise<boolean> {
     const response = await this.sendMessage<{ authenticated: boolean }>({ type: 'AUTH_CHECK' });
@@ -49,19 +62,20 @@ export class TaskRepository {
    */
   async refreshAll(force = false): Promise<void> {
     if (!force && this.inFlightRefresh) {
-      return this.inFlightRefresh;
+      return this.inFlightRefresh.promise;
     }
 
-    const pending = this.sendMessage<AllTasksPayload>({ type: 'FETCH_ALL_TASKS' })
+    const changes: BoardChangeEvent[] = [];
+    const pending = this.sendMessage<AllTasksPayload>({ type: 'FETCH_ALL_TASKS', force })
       .then(response => {
-        if (this.inFlightRefresh !== pending) return;
+        if (this.inFlightRefresh?.promise !== pending) return;
         if (!response.ok) throw new RepositoryError(response.error, response.code);
-        this.applyRefresh(response.data);
+        this.applyRefresh(response.data, changes);
       })
       .finally(() => {
-        if (this.inFlightRefresh === pending) this.inFlightRefresh = null;
+        if (this.inFlightRefresh?.promise === pending) this.inFlightRefresh = null;
       });
-    this.inFlightRefresh = pending;
+    this.inFlightRefresh = { promise: pending, changes };
     return pending;
   }
 
@@ -73,7 +87,7 @@ export class TaskRepository {
     if (response.data.deleted || response.data.hidden) {
       throw new RepositoryError(t('editor.conflict'), 'CONFLICT');
     }
-    return this.mapRawTask(response.data, task.listId, task.listTitle, task.starred);
+    return mapRawTask(response.data, task.listId, task.listTitle, task.starred);
   }
 
   async patchTask(
@@ -91,12 +105,12 @@ export class TaskRepository {
       etag,
     });
     const existing = this.store.getTaskById(listId, taskId);
-    return this.mapRawTask(updated, listId, listTitle, existing?.starred ?? false);
+    return mapRawTask(updated, listId, listTitle, existing?.starred ?? false);
   }
 
   async createTask(list: GoogleTaskList, task: TaskInsert): Promise<TaskItem> {
     const created = await this.write<GoogleTaskRaw>({ type: 'CREATE_TASK', listId: list.id, task });
-    return this.mapRawTask(created, list.id, list.title, false);
+    return mapRawTask(created, list.id, list.title, false);
   }
 
   async createSubtask(
@@ -117,7 +131,7 @@ export class TaskRepository {
       notes,
       due,
     });
-    return this.mapRawTask(created, listId, listTitle, false);
+    return mapRawTask(created, listId, listTitle, false);
   }
 
   async deleteTask(listId: string, taskId: string, etag?: string): Promise<void> {
@@ -128,6 +142,60 @@ export class TaskRepository {
       etag,
     });
     this.domBridge.cancelPendingStar(taskId);
+  }
+
+  async scheduleTaskDelete(listId: string, taskId: string, token: string, etag?: string): Promise<boolean> {
+    const response = await this.sendMessage<{ deleted: boolean }>({
+      type: 'SCHEDULE_TASK_DELETE', listId, taskId, token, etag,
+    });
+    if (!response.ok) throw new RepositoryError(response.error, response.code);
+    return response.data.deleted;
+  }
+
+  async cancelTaskDelete(token: string): Promise<boolean> {
+    const response = await this.sendMessage<{ cancelled: boolean }>({ type: 'CANCEL_TASK_DELETE', token });
+    if (!response.ok) throw new RepositoryError(response.error, response.code);
+    return response.data.cancelled;
+  }
+
+  async changeTag(from: string, to: string | null, confirmation?: string): Promise<TagChangeResult> {
+    const response = await this.sendMessage<TagChangeResult>({ type: 'CHANGE_TAG', from, to, confirmation });
+    if (!response.ok) throw new RepositoryError(response.error, response.code);
+    return response.data;
+  }
+
+  async renameList(list: GoogleTaskList, nextTitle: string): Promise<void> {
+    const updated = await this.write<GoogleTaskList>({
+      type: 'RENAME_TASK_LIST', listId: list.id, title: list.title, nextTitle,
+    });
+    this.applyRemovalOrRename({ type: 'LIST_RENAMED', list: updated });
+  }
+
+  async deleteList(listId: string, confirmation?: string): Promise<ListDeletionResult> {
+    const response = await this.sendMessage<ListDeletionResult>({ type: 'DELETE_TASK_LIST', listId, confirmation });
+    if (!response.ok) throw new RepositoryError(response.error, response.code);
+    if (response.data.kind === 'done') this.applyRemovalOrRename({ type: 'LIST_DELETED', listId });
+    return response.data;
+  }
+
+  applyRemovalOrRename(event: Exclude<BoardChangeEvent, TaskChangeEvent>): void {
+    this.inFlightRefresh?.changes.push(event);
+    if (event.type === 'TASK_DELETED') {
+      this.domBridge.cancelPendingStar(event.taskId);
+      this.store.removeTask(event.listId, event.taskId);
+      return;
+    }
+    const listId = event.type === 'LIST_RENAMED' ? event.list.id : event.listId;
+    const previous = this.store.getSnapshot().lists.find(list => list.id === listId);
+    if (event.type === 'LIST_RENAMED') {
+      this.store.updateList(event.list);
+    } else {
+      for (const task of this.store.getSnapshot().tasks) {
+        if (task.listId === event.listId) this.domBridge.cancelPendingStar(task.id);
+      }
+      this.store.removeList(event.listId);
+    }
+    if (previous) this.onListChange?.(previous, event.type === 'LIST_RENAMED' ? event.list.title : null);
   }
 
   async moveTask(
@@ -147,7 +215,7 @@ export class TaskRepository {
     const existing = this.store.getTaskById(sourceListId, taskId) ?? this.store.getTaskById(destinationList.id, taskId);
     const pendingStar = this.domBridge.cancelPendingStar(taskId);
     if (pendingStar) this.domBridge.queueCreatedStar(moved);
-    return this.mapRawTask(
+    return mapRawTask(
       moved,
       destinationList.id,
       destinationList.title,
@@ -176,54 +244,35 @@ export class TaskRepository {
     return response.data;
   }
 
-  private applyRefresh({ lists, tasksByList }: AllTasksPayload): void {
+  private applyRefresh({ lists, tasksByList }: AllTasksPayload, changes: BoardChangeEvent[]): void {
     const starredIds = this.domBridge.collectStarredTaskIds();
     const allTasks: TaskItem[] = [];
 
+    // Replay confirmed changes even on a tab that is still loading its first snapshot.
+    for (const event of changes) {
+      if (event.type === 'LIST_DELETED') lists = lists.filter(list => list.id !== event.listId);
+      if (event.type === 'LIST_RENAMED') {
+        lists = lists.map(list => list.id === event.list.id ? { ...list, ...event.list } : list);
+      }
+    }
     for (const list of lists) {
       const rawTasks = tasksByList[list.id] ?? [];
       for (const raw of rawTasks) {
         const isStarred = matchesTaskInDomIdSet(raw.id, raw.webViewLink, starredIds);
-        allTasks.push(this.mapRawTask(raw, list.id, list.title, isStarred));
+        allTasks.push(mapRawTask(raw, list.id, list.title, isStarred));
       }
     }
 
-    this.store.replaceAll(lists, allTasks);
-  }
-
-  private mapRawTask(
-    raw: GoogleTaskRaw,
-    listId: string,
-    listTitle: string,
-    starred: boolean,
-  ): TaskItem {
-    const rawNotes = raw.notes ?? '';
-    const isSubtask = Boolean(raw.parent);
-
-    // Tags are supported ONLY on parent tasks. Subtask `:tags:...` text is left intact for search
-    // and ignored for grouping.
-    const parsed = isSubtask
-      ? { tags: [] as string[], displayNotes: rawNotes }
-      : TagParser.parse(rawNotes);
-
-    return {
-      id: raw.id,
-      etag: raw.etag,
-      listId,
-      listTitle,
-      title: raw.title ?? '',
-      notes: rawNotes,
-      displayNotes: parsed.displayNotes,
-      tags: parsed.tags,
-      status: raw.status,
-      due: raw.due,
-      completed: raw.completed,
-      parent: raw.parent,
-      position: raw.position ?? '',
-      updated: raw.updated,
-      starred,
-      webViewLink: raw.webViewLink,
-    };
+    let tasks = allTasks;
+    for (const event of changes) {
+      if (event.type === 'TASK_DELETED') {
+        tasks = tasks.filter(task => task.listId !== event.listId ||
+          (task.id !== event.taskId && task.parent !== event.taskId));
+      } else if (event.type === 'TASKS_PATCHED' || event.type === 'TAGS_CHANGED') {
+        tasks = mergeTaskUpdates(tasks, event).tasks;
+      }
+    }
+    this.store.replaceAll(lists, this.pendingTransform?.(tasks) ?? tasks);
   }
 
   private sendMessage<T>(request: BackgroundRequest): Promise<BackgroundResponse<T>> {
