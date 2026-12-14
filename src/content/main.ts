@@ -76,7 +76,7 @@ class GoogleTasksTagsApp {
     this.nativeTagRenderer = new NativeTagRenderer(this.themeAdapter, {
       board: this.boardOptions('native'),
       getSnapshot: () => this.store.getSnapshot(),
-      readStarredState: (el) => this.domBridge.readStarredState(el),
+      syncNativeStar: (el) => this.domBridge.syncNativeStar(el),
       onDomStarsChange: changes => {
         if (this.navigation.getActiveTab()) this.store.applyStarredStates(task => changes.get(task.id));
       },
@@ -235,6 +235,7 @@ class GoogleTasksTagsApp {
       return;
     }
     this.isRouteMounted = false;
+    this.domBridge.clearPendingStars();
     this.boards.stop();
     if (this.midnightTimer !== null) window.clearTimeout(this.midnightTimer);
     this.midnightTimer = null;

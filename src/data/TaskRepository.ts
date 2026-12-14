@@ -127,6 +127,7 @@ export class TaskRepository {
       taskId,
       etag,
     });
+    this.domBridge.cancelPendingStar(taskId);
   }
 
   async moveTask(
@@ -144,11 +145,13 @@ export class TaskRepository {
     });
     // TaskService already moved the local row, while TaskEditor waits for this response.
     const existing = this.store.getTaskById(sourceListId, taskId) ?? this.store.getTaskById(destinationList.id, taskId);
+    const pendingStar = this.domBridge.cancelPendingStar(taskId);
+    if (pendingStar) this.domBridge.queueCreatedStar(moved);
     return this.mapRawTask(
       moved,
       destinationList.id,
       destinationList.title,
-      existing?.starred ?? false,
+      pendingStar || !!existing?.starred,
     );
   }
 

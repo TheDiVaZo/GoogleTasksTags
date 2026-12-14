@@ -111,7 +111,7 @@ export interface NativeTagRendererSettings {
 export interface NativeTagRendererOptions {
   board?: BoardToolbarOptions;
   getSnapshot?: () => TaskSnapshot;
-  readStarredState?: (el: HTMLElement) => boolean | undefined;
+  syncNativeStar?: (el: HTMLElement) => boolean | undefined;
   onDomStarsChange?: (changes: ReadonlyMap<string, boolean>) => void;
   onDomTagsChange?: (counts: Map<string, number>) => void;
   getFallbackTagsByTaskId?: (taskId: string) => string[] | null;
@@ -191,6 +191,10 @@ export class NativeTagRenderer {
         const target =
           mutation.target instanceof Element ? mutation.target : mutation.target.parentElement;
         if (
+          (mutation.attributeName === 'disabled' || mutation.attributeName === 'aria-disabled') &&
+          !target?.closest(NATIVE_COLUMN)
+        ) continue;
+        if (
           (mutation.attributeName === 'role' || mutation.attributeName === 'tabindex') &&
           !target?.matches('[jsname="rymPhb"]')
         ) continue;
@@ -232,6 +236,8 @@ export class NativeTagRenderer {
           'tabindex',
           'aria-pressed',
           'aria-checked',
+          'disabled',
+          'aria-disabled',
           'data-starred',
           'data-is-starred',
           'data-task-id',
@@ -497,7 +503,7 @@ export class NativeTagRenderer {
       ...fields,
       element,
       title: this.extractTitleText(element),
-      starred: fields.parentId ? undefined : this.options.readStarredState?.(element),
+      starred: fields.parentId ? undefined : this.options.syncNativeStar?.(element),
     });
     rows.set(column, group);
   }

@@ -68,6 +68,25 @@ describe('TaskRepository refresh ordering', () => {
     expect(await moving).toMatchObject({ id: task.id, listId: destination.id, starred: true });
   });
 
+  it('transfers a pending star to the ID returned by a successful move and cancels it on deletion', async () => {
+    const { repository, writes, dom } = setup();
+    const cancel = vi.spyOn(dom, 'cancelPendingStar').mockReturnValue(true);
+    const queue = vi.spyOn(dom, 'queueCreatedStar').mockImplementation(() => {});
+    const destination = { id: 'other', title: 'Work' };
+    const moved = { ...task, id: 'moved' };
+    const moving = repository.moveTask(list.id, task.id, destination);
+    expect(cancel).not.toHaveBeenCalled();
+    writes[0]!({ ok: true, data: moved });
+    expect(await moving).toMatchObject({ id: moved.id, starred: true });
+    expect(cancel).toHaveBeenCalledExactlyOnceWith(task.id);
+    expect(queue).toHaveBeenCalledExactlyOnceWith(moved);
+    const deleting = repository.deleteTask(destination.id, moved.id);
+    writes[1]!({ ok: true, data: { deleted: true } });
+    await deleting;
+    expect(cancel).toHaveBeenLastCalledWith(moved.id);
+    expect(queue).toHaveBeenCalledOnce();
+  });
+
   it('keeps a confirmed patch when a previous board refresh finishes late', async () => {
     const { store, repository, reads, writes, respond } = setup();
     const pending = repository.refreshAll();

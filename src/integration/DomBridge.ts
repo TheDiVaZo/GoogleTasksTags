@@ -1,4 +1,5 @@
 import { t } from '../i18n/i18n';
+import type { TaskItem } from '../shared/types';
 
 const STAR_LABEL_PATTERN = /зв[её]зд|помеч|помет|избран|star/i;
 const DATE_TIME_DIALOG_PATTERN =
@@ -180,6 +181,36 @@ export function matchesTaskInDomIdSet(
  */
 export class DomBridge {
   private readonly observedRootSelector = 'main, [role="main"]';
+  // Each ID variant points to the same group, held only for the lifetime of this Tasks page.
+  private readonly pendingStars = new Map<string, readonly string[]>();
+
+  queueCreatedStar(task: Pick<TaskItem, 'id' | 'webViewLink'>): void {
+    const ids = collectCandidateDomIds(task.id, task.webViewLink);
+    for (const id of ids) this.pendingStars.set(id, ids);
+  }
+
+  cancelPendingStar(taskId: string): boolean {
+    const ids = this.pendingStars.get(taskId);
+    if (!ids) return false;
+    for (const id of ids) this.pendingStars.delete(id);
+    return true;
+  }
+
+  clearPendingStars(): void {
+    this.pendingStars.clear();
+  }
+
+  /** Called by the existing native board observer when Google mounts or changes a card. */
+  syncNativeStar(card: HTMLElement): boolean | undefined {
+    const id = card.dataset.taskId;
+    if (!id || !this.pendingStars.has(id)) return this.readStarredState(card);
+    const button = this.findStarButton(card);
+    if (!button || button.matches(':disabled, [aria-disabled="true"]')) return true;
+    // A click can itself cause mutations. Consume the request before invoking Google.
+    this.cancelPendingStar(id);
+    if (!this.isStarButtonActive(button)) button.click();
+    return true;
+  }
 
   /**
    * Finds the outermost native DOM element representing a Google Task.
@@ -258,7 +289,8 @@ export class DomBridge {
    * Includes both raw DOM IDs and Base64-encoded variants so API `raw.id` lookups match reliably.
    */
   collectStarredTaskIds(): Set<string> {
-    const starredIds = new Set<string>();
+    // Keep a newly starred task in the custom board while Google is loading its card.
+    const starredIds = new Set(this.pendingStars.keys());
     const nodes = document.querySelectorAll<HTMLElement>('[data-task-id], [data-id]');
 
     for (const node of nodes) {
@@ -282,13 +314,37 @@ export class DomBridge {
     return starredIds;
   }
 
-  /**
-   * Toggles the native Google Tasks star button for a task via DOM.
-   */
+  private editorStarButton(task: TaskItem): HTMLElement | null {
+    // A title can change while a draft is open. Never click a similarly named task.
+    if (task.parent) return null;
+    const row = this.findNativeTaskElement(task.id, { webViewLink: task.webViewLink });
+    const button = row && this.findStarButton(row);
+    return button && !button.matches(':disabled, [aria-disabled="true"]') ? button : null;
+  }
+
+  editorStar(task: TaskItem): boolean | undefined {
+    if (this.pendingStars.has(task.id)) return true;
+    const button = this.editorStarButton(task);
+    return button ? this.isStarButtonActive(button) : undefined;
+  }
+
+  setEditorStar(task: TaskItem, desired: boolean): DomActionResult {
+    if (this.pendingStars.has(task.id)) {
+      if (!desired) this.cancelPendingStar(task.id);
+      return { ok: true, nextValue: desired };
+    }
+    const button = this.editorStarButton(task);
+    if (!button) return { ok: false, reason: t('editor.starUnavailable') };
+    if (this.isStarButtonActive(button) !== desired) button.click();
+    return { ok: true, nextValue: desired };
+  }
+
+  /** Toggles the native Google Tasks star button for a task via DOM. */
   toggleStarInDom(
     taskId: string,
     optionsOrTitle?: string | NativeTaskDomMatchOptions,
   ): DomActionResult {
+    if (this.cancelPendingStar(taskId)) return { ok: true, nextValue: false };
     const taskEl = this.findNativeTaskElement(taskId, optionsOrTitle);
     if (!taskEl) {
       return {
@@ -541,18 +597,25 @@ export class DomBridge {
   private findStarButton(taskEl: HTMLElement): HTMLElement | null {
     const buttons = taskEl.querySelectorAll<HTMLElement>('button, [role="button"]');
     let iconFallback: HTMLElement | null = null;
+    let labelFallback: HTMLElement | null = null;
 
     for (const btn of buttons) {
       if (btn.closest('.gtt-native-tags')) {
         continue;
       }
+      const name = btn.getAttribute('jsname');
+      if (name === 'uMAeE') return btn;
+      // Completion and menu labels can contain the task title, including the word "star".
+      if (name === 'vR0ALe' || name === 'pzCKEc' || name === 'nUV0Pd') continue;
+      if (labelFallback) continue;
       const label = [
         btn.getAttribute('aria-label') ?? '',
         btn.getAttribute('data-tooltip') ?? '',
         btn.getAttribute('title') ?? '',
       ].join(' ');
       if (STAR_LABEL_PATTERN.test(label)) {
-        return btn;
+        labelFallback = btn;
+        continue;
       }
       if (!iconFallback) {
         const iconText = this.extractMaterialIconLigature(btn);
@@ -565,7 +628,7 @@ export class DomBridge {
         }
       }
     }
-    return iconFallback;
+    return labelFallback ?? iconFallback;
   }
 
   private isStarButtonActive(starBtn: HTMLElement): boolean {
