@@ -1,7 +1,10 @@
 import type { NativeTaskLookup } from '../data/TaskStore';
 import { TagParser } from '../domain/TagParser';
+import type { TaskItem } from '../shared/types';
+import { collectCandidateDomIds } from './DomBridge';
 import { i18n, t } from '../i18n/i18n';
 import { Icons } from '../ui/icons';
+import { bindTagColor } from '../ui/tagColors';
 import {
   closeActiveTagPicker,
   getActiveTagPickerKey,
@@ -84,6 +87,7 @@ export class NativeTagRenderer {
   };
   private lastDomTagsSignature = '';
   private readonly pendingTagOverrides = new Map<string, PendingTagOverride>();
+  private readonly staleNativeTags = new Map<string, Set<string>>();
 
   constructor(
     private readonly themeAdapter: ThemeAdapter,
@@ -161,6 +165,7 @@ export class NativeTagRenderer {
 
     closeActiveTagPicker();
     this.pendingTagOverrides.clear();
+    this.staleNativeTags.clear();
     this.lastDomTagsSignature = '';
     document
       .querySelectorAll(
@@ -182,6 +187,18 @@ export class NativeTagRenderer {
     if (this.started) {
       this.syncAll();
     }
+  }
+
+  reconcileBulkChange(previous: TaskItem[]): void {
+    for (const task of previous) {
+      for (const id of collectCandidateDomIds(task.id, task.webViewLink)) {
+        const stale = this.staleNativeTags.get(id) ?? new Set<string>();
+        stale.add(task.tags.join(','));
+        this.staleNativeTags.set(id, stale);
+        this.pendingTagOverrides.delete(id);
+      }
+    }
+    this.scheduleSync();
   }
 
   setSettings(settings: NativeTagRendererSettings): void {
@@ -237,7 +254,9 @@ export class NativeTagRenderer {
     if (target.closest('.gtt-root, [data-gtt-tag-picker]')) {
       return;
     }
-    if (target.closest('[data-task-id]')) {
+    const taskId = target.closest('[data-task-id]')?.getAttribute('data-task-id');
+    if (taskId) {
+      this.staleNativeTags.delete(taskId);
       this.scheduleSync();
     }
   };
@@ -344,6 +363,12 @@ export class NativeTagRenderer {
 
     let { tags } = TagParser.parse(rawNotes);
 
+    // Google's native DOM may still show the old notes after an API edit.
+    if (this.staleNativeTags.get(taskId)?.has(tags.join(',')) && !this.isActivelyEditingTask(taskEl)) {
+      const current = this.options.getFallbackTagsByTaskId?.(taskId);
+      if (current) tags = current;
+    }
+
     if (tags.length === 0 && !rawNotes.trim() && taskId && this.options.getFallbackTagsByTaskId) {
       const fallback = this.options.getFallbackTagsByTaskId(taskId);
       if (fallback && fallback.length > 0) {
@@ -397,6 +422,7 @@ export class NativeTagRenderer {
     for (const tag of tags) {
       const chip = document.createElement('span');
       chip.className = 'gtt-tag-chip';
+      bindTagColor(chip, tag);
 
       const chipLabel = document.createElement('span');
       chipLabel.className = 'gtt-tag-chip-label';

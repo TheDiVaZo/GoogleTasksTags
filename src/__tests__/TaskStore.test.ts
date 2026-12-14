@@ -18,6 +18,23 @@ function makeTask(overrides: Partial<TaskItem> & { id: string; title: string }):
 }
 
 describe('TaskStore', () => {
+  it('reconciles only successful bulk updates and moves the in-memory filter on completion', () => {
+    const store = new TaskStore();
+    const task = makeTask({ id: '1', title: 'Task', notes: 'text\n:tags:a,b', tags: ['a', 'b'] });
+    store.replaceAll([], [task, { ...task, listId: 'other' }]);
+    store.setHiddenTags(new Set(['a']));
+    const event = {
+      type: 'TAGS_CHANGED' as const, from: 'a', to: 'z', merged: false,
+      changed: [{ listId: task.listId, taskId: task.id }],
+    };
+    store.applyTagChange({ ...event, complete: false });
+    expect(store.getSnapshot().tasks.map(t => t.notes)).toEqual(['text\n:tags:z,b', task.notes]);
+    expect([...store.getHiddenTags()]).toEqual(['a']);
+    store.applyTagChange({ ...event, changed: [{ listId: 'other', taskId: '1' }], complete: true });
+    expect([...store.getHiddenTags()]).toEqual(['z']);
+    expect(store.getTaskTree()).toHaveLength(0);
+  });
+
   it('synchronizes task deletion across all tag columns and removes its subtasks', () => {
     const store = new TaskStore();
     const grouping = new TaskGroupingService();

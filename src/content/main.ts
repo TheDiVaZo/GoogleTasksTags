@@ -10,6 +10,8 @@ import { ThemeAdapter } from '../integration/ThemeAdapter';
 import type { ExtensionSettings } from '../settings/settingsSchema';
 import { SettingsStore } from '../settings/SettingsStore';
 import type { ExtensionTab, TagFilterItem } from '../shared/types';
+import type { TagChangeEvent } from '../shared/messages';
+import { watchTagColors } from '../ui/tagColors';
 import { createAuthBanner } from '../ui/AuthBanner';
 import { closeAllFloatingPopups, syncAllFloatingPopupThemes } from '../ui/popupManager';
 import { SearchView } from '../ui/SearchView';
@@ -47,6 +49,7 @@ class GoogleTasksTagsApp {
   private unsubscribeStore: (() => void) | null = null;
   private unsubscribeSettings: (() => void) | null = null;
   private unsubscribeHiddenTags: (() => void) | null = null;
+  private stopTagColors: (() => void) | null = null;
   private toastEl: HTMLElement | null = null;
   private toastTimer: number | null = null;
 
@@ -136,6 +139,8 @@ class GoogleTasksTagsApp {
       return;
     }
     this.isRouteMounted = true;
+    this.stopTagColors = watchTagColors();
+    chrome.runtime.onMessage.addListener(this.handleTagChange);
 
     this.settingsLoaded = false;
     this.applySettings(this.settingsStore.get(), false);
@@ -183,6 +188,9 @@ class GoogleTasksTagsApp {
       return;
     }
     this.isRouteMounted = false;
+    this.stopTagColors?.();
+    this.stopTagColors = null;
+    chrome.runtime.onMessage.removeListener(this.handleTagChange);
     this.settingsLoaded = false;
 
     closeAllFloatingPopups();
@@ -225,6 +233,15 @@ class GoogleTasksTagsApp {
       this.applyHiddenTags(savedHiddenTags);
     }
   }
+
+  private readonly handleTagChange = (event: TagChangeEvent): void => {
+    if (event.type !== 'TAGS_CHANGED') return;
+    closeAllFloatingPopups();
+    const previous = this.store.applyTagChange(event);
+    this.nativeTagRenderer.reconcileBulkChange(previous);
+    this.nativeTagRenderer.setHiddenTags(this.store.getHiddenTags());
+    if (event.changed.length) void this.trySilentInitialLoad();
+  };
 
   private applySettings(settings: ExtensionSettings, handlePersistTransition: boolean): void {
     const localeChanged = i18n.setLanguageSetting(settings.language, { includePageLocale: true });

@@ -3,6 +3,7 @@ import type { ExtensionTab, SidebarListVisibilityEntry, TagFilterItem } from '..
 import { simulateUserClick } from './DomBridge';
 import type { ThemeAdapter } from './ThemeAdapter';
 import { Icons } from '../ui/icons';
+import { bindTagColor } from '../ui/tagColors';
 
 const STARRED_LABELS = new Set(['помеченные', 'starred', 'избранные']);
 const ALL_TASKS_LABELS = new Set(['все задачи', 'all tasks']);
@@ -695,6 +696,7 @@ export class Navigation {
       const label = document.createElement('span');
       label.className = 'gtt-tag-filter-label';
       label.textContent = item.tag;
+      bindTagColor(label, item.tag);
 
       li.appendChild(checkbox);
       li.appendChild(label);

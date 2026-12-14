@@ -1,4 +1,7 @@
 import { buildTaskTree } from '../domain/TaskTreeBuilder';
+import { TagParser } from '../domain/TagParser';
+import type { TagChangeEvent } from '../shared/messages';
+import { changeHiddenTags } from '../settings/TagMetadata';
 import type {
   GoogleTaskList,
   SidebarListVisibilityEntry,
@@ -136,6 +139,23 @@ export class TaskStore {
 
   getHiddenTags(): ReadonlySet<string> {
     return this.hiddenTags;
+  }
+
+  applyTagChange(event: TagChangeEvent): TaskItem[] {
+    const { from, to, changed, merged, complete } = event;
+    const previous: TaskItem[] = [];
+    const ids = new Set(changed.map(({ listId, taskId }) => JSON.stringify([listId, taskId])));
+    this.tasks = this.tasks.map(task => {
+      if (task.parent || !ids.has(JSON.stringify([task.listId, task.id]))) return task;
+      previous.push(task);
+      const notes = TagParser.replaceTag(task.notes, from, to);
+      return { ...task, notes, ...TagParser.parse(notes) };
+    });
+    if (complete) {
+      this.hiddenTags = new Set(changeHiddenTags(this.hiddenTags, from, to, merged));
+    }
+    this.emit();
+    return previous;
   }
 
   setHiddenTags(tags: ReadonlySet<string>): void {

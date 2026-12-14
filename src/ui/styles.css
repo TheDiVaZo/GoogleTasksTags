@@ -769,6 +769,23 @@
   white-space: nowrap;
 }
 
+.gtt-colored-tag:is(.gtt-column-title, .gtt-tag-filter-label, .gtt-tag-picker-option-label) {
+  flex: 0 1 auto;
+  padding: 1px 8px;
+  border-radius: 12px;
+  background: var(--gtt-tag-bg);
+  color: var(--gtt-tag-text);
+}
+
+.gtt-tag-filter-label.gtt-colored-tag + .gtt-tag-filter-count {
+  margin-left: auto;
+}
+
+.gtt-tag-chip.gtt-colored-tag .gtt-tag-remove-btn:hover {
+  color: var(--gtt-tag-text);
+  text-decoration: underline;
+}
+
 /* Hover "×" button overlaid inside tag chip — never changes chip width or causes text wrapping */
 .gtt-tag-remove-btn {
   position: absolute;

@@ -1,6 +1,7 @@
 import { TagParser } from '../domain/TagParser';
 import { t } from '../i18n/i18n';
 import { Icons } from './icons';
+import { bindTagColor } from './tagColors';
 import {
   closeOtherFloatingPopups,
   type FloatingPopupController,
@@ -340,6 +341,7 @@ export function openTagPickerPopup(options: TagPickerOptions): TagPickerHandle |
       const label = document.createElement('span');
       label.className = 'gtt-tag-picker-option-label';
       label.textContent = tag;
+      bindTagColor(label, tag);
       optionBtn.appendChild(label);
       optionBtn.addEventListener('pointerdown', (event) => {
         event.preventDefault();

@@ -3,6 +3,7 @@ import { t } from '../i18n/i18n';
 import type { GoogleTaskList, TaskActionCapabilities, TaskTreeNode } from '../shared/types';
 import { Icons } from './icons';
 import { TaskCard } from './TaskCard';
+import { bindTagColor } from './tagColors';
 
 export interface TaskColumnItem {
   node: TaskTreeNode;
@@ -68,6 +69,7 @@ export class TaskColumn {
     const heading = document.createElement('h2');
     heading.className = 'gtt-column-title';
     heading.textContent = title;
+    if (variant === 'board') bindTagColor(heading, title);
     titleWrap.appendChild(heading);
 
     const countBadge = document.createElement('span');

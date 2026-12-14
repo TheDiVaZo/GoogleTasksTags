@@ -7,6 +7,7 @@ import type {
   TaskTreeNode,
 } from '../shared/types';
 import { formatDueDate } from './dateUtils';
+import { bindTagColor } from './tagColors';
 import { openDueDatePickerPopup } from './DueDatePicker';
 import { renderHighlightedText } from './highlight';
 import { Icons } from './icons';
@@ -199,6 +200,7 @@ export class TaskCard {
       for (const tag of task.tags) {
         const chip = document.createElement('span');
         chip.className = 'gtt-tag-chip';
+        bindTagColor(chip, tag);
 
         const chipLabel = document.createElement('span');
         chipLabel.className = 'gtt-tag-chip-label';
