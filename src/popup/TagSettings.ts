@@ -1,12 +1,9 @@
 import { TagParser } from '../domain/TagParser';
 import { i18n, t } from '../i18n/i18n';
-import {
-  cachedTagNames, isTagColor, loadMetadata, TAG_METADATA_KEY, TAG_NAMES_KEY,
-  TagProperty, type TagMetadata,
-} from '../settings/TagMetadata';
+import { cachedTagNames, isTagColor, TAG_NAMES_KEY, TagProperty, TagMetadata } from '../settings/TagMetadata';
 import type { BackgroundRequest, BackgroundResponse, TagChangeResult } from '../shared/messages';
 import { Icons } from '../ui/icons';
-import { tagForeground } from '../ui/tagColors';
+import { changedTagColors, tagForeground, watchTagMetadata } from '../ui/tagColors';
 
 const PALETTE = [
   '#D50000', '#E67C73', '#F4511E', '#F6BF26', '#33B679', '#0B8043',
@@ -36,9 +33,15 @@ export class TagSettings {
   private readonly refresh = document.getElementById('refreshTags') as HTMLButtonElement;
   private readonly signIn = document.getElementById('tagSignIn') as HTMLButtonElement;
   private readonly dialog = document.getElementById('tagDialog') as HTMLDialogElement;
+  private readonly swatches = new Map<string, HTMLButtonElement>();
+  private readonly pendingColors = new Map<string, { color: string | null }>();
+  private catalog = new Set<string>();
   private names: string[] = [];
   private metadata = new Map<string, TagMetadata>();
-  private busy = false;
+  private stopMetadata?: () => void;
+  private readonly changing = new Set<string>();
+  private colorError?: string;
+  private loading = false;
   private editing = false;
   private locale = '';
   private revision = 0;
@@ -54,11 +57,20 @@ export class TagSettings {
           event.clientY < box.top || event.clientY > box.bottom) this.dialog.close();
     };
     chrome.storage.onChanged.addListener(this.onStorageChange);
+    this.stopMetadata = watchTagMetadata(metadata => {
+      const changed = changedTagColors(this.metadata, metadata);
+      this.metadata = metadata;
+      if (changed.some(tag => !this.catalog.has(tag))) this.updateNames();
+      for (const tag of changed) {
+        if (!this.pendingColors.has(tag)) this.updateSwatch(tag);
+      }
+    }, () => this.message(t('tags.error.storage'), true));
     void this.load(false);
   }
 
   stop(): void {
     chrome.storage.onChanged.removeListener(this.onStorageChange);
+    this.stopMetadata?.();
   }
 
   refreshLocale(): void {
@@ -68,32 +80,41 @@ export class TagSettings {
   }
 
   private readonly onStorageChange = (changes: Record<string, chrome.storage.StorageChange>): void => {
-    if (changes[TAG_NAMES_KEY] || changes[TAG_METADATA_KEY]) {
+    if (changes[TAG_NAMES_KEY]) {
       void this.readCatalog().catch(() => this.message(t('tags.error.storage'), true));
     }
   };
 
   private async readCatalog(): Promise<void> {
     const revision = ++this.revision;
-    const [names, metadata] = await Promise.all([cachedTagNames(), loadMetadata()]);
+    const names = await cachedTagNames();
     if (revision !== this.revision) return;
-    this.names = [...new Set([...names, ...metadata.keys()])].sort((a, b) => a.localeCompare(b));
-    this.metadata = metadata;
+    this.catalog = new Set(names);
+    this.updateNames();
+  }
+
+  private updateNames(): void {
+    if (this.editing) return;
+    // Synced metadata can introduce a tag before it appears in the local catalog.
+    const names = new Set([...this.catalog, ...this.metadata.keys()]);
+    if (names.size === this.names.length && this.names.every(name => names.has(name))) return;
+    this.names = [...names].sort((a, b) => a.localeCompare(b));
     this.render();
   }
 
   private async request<T>(message: BackgroundRequest): Promise<T> {
     const response: BackgroundResponse<T> = await chrome.runtime.sendMessage(message);
     if (!response.ok) {
-      this.signIn.hidden = response.code !== 'AUTH_REQUIRED';
+      if (message.type !== 'SET_TAG_COLOR') this.signIn.hidden = response.code !== 'AUTH_REQUIRED';
       throw new Error(response.error);
     }
-    this.signIn.hidden = true;
+    if (message.type !== 'SET_TAG_COLOR') this.signIn.hidden = true;
     return response.data;
   }
 
   private async load(refresh: boolean, signIn = false): Promise<void> {
-    if (this.busy) return;
+    if (this.changing.size || this.loading) return;
+    this.loading = true;
     this.refresh.disabled = true;
     this.message(t('tags.loading'));
     try {
@@ -101,18 +122,20 @@ export class TagSettings {
       if (signIn) await this.request({ type: 'AUTH_SIGN_IN' });
       await this.request({ type: 'GET_TAGS', refresh });
       await this.readCatalog();
-      if (!this.busy) {
+      if (!this.changing.size && !this.notice.classList.contains('is-error')) {
         this.message('');
         if (!this.names.length) this.render();
       }
     } catch (error) {
       this.error(error);
     } finally {
-      this.refresh.disabled = this.busy;
+      this.loading = false;
+      this.refresh.disabled = this.changing.size > 0;
     }
   }
 
   private message(text: string, error = false): void {
+    this.colorError = undefined;
     this.notice.textContent = text;
     this.notice.hidden = !text;
     this.notice.classList.toggle('is-error', error);
@@ -126,6 +149,7 @@ export class TagSettings {
     if (this.editing) return;
     this.count.textContent = String(this.names.length);
     const scroll = this.rows.scrollTop;
+    this.swatches.clear();
     const rows = this.names.map(name => this.row(name));
     if (!rows.length && this.notice.hidden) {
       const empty = document.createElement('div');
@@ -135,6 +159,7 @@ export class TagSettings {
     }
     this.rows.replaceChildren(...rows);
     this.rows.scrollTop = scroll;
+    if (this.changing.size) this.updateLocks();
   }
 
   private row(tag: string): HTMLElement {
@@ -149,23 +174,61 @@ export class TagSettings {
     trash.classList.add('tag-trash');
     header.append(name, edit, trash);
 
-    const color = this.metadata.get(tag)?.getProperty(TagProperty.COLOR);
     const line = document.createElement('div');
     line.className = 'tag-color-row';
     const label = document.createElement('span');
     label.textContent = t('tags.color');
-    const swatch = button('', () => this.chooseColor(tag, color));
+    const swatch = button('', () => this.chooseColor(tag, this.colorFor(tag)));
     swatch.className = 'tag-swatch';
-    swatch.title = color ?? t('tags.default_color');
-    swatch.setAttribute('aria-label', t('tags.pick', { tag }) + ' · ' + swatch.title);
-    if (color) swatch.style.backgroundColor = color;
+    this.swatches.set(tag, swatch);
+    this.updateSwatch(tag);
     line.append(label, swatch);
     row.append(header, line);
     return row;
   }
 
+  private colorFor(tag: string): string | undefined {
+    const pending = this.pendingColors.get(tag);
+    return pending ? pending.color ?? undefined : this.metadata.get(tag)?.getProperty(TagProperty.COLOR);
+  }
+
+  private updateSwatch(tag: string): void {
+    const swatch = this.swatches.get(tag);
+    if (!swatch) return;
+    const color = this.colorFor(tag);
+    swatch.title = color ?? t('tags.default_color');
+    swatch.setAttribute('aria-label', t('tags.pick', { tag }) + ' · ' + swatch.title);
+    swatch.style.backgroundColor = color ?? '';
+  }
+
+  private async saveColor(tag: string, color: string | null): Promise<void> {
+    const selection = { color: color?.toUpperCase() ?? null };
+    if (selection.color === (this.colorFor(tag) ?? null)) return;
+    if (this.colorError === tag) this.message('');
+    this.pendingColors.set(tag, selection);
+    this.updateSwatch(tag);
+    // Dispatch immediately so closing the popup cannot drop a queued edit.
+    try {
+      await this.request({ type: 'SET_TAG_COLOR', tag, color: selection.color });
+      if (this.pendingColors.get(tag) !== selection) return;
+      this.pendingColors.delete(tag);
+      // The reply may precede the storage event. Keep the picker on the saved value.
+      const metadata = this.metadata.get(tag) ?? new TagMetadata();
+      if (selection.color) metadata.setProperty(TagProperty.COLOR, selection.color);
+      else metadata.removeProperty(TagProperty.COLOR);
+      if (Object.keys(metadata.toJSON()).length) this.metadata.set(tag, metadata);
+      else this.metadata.delete(tag);
+    } catch (error) {
+      if (this.pendingColors.get(tag) !== selection) return;
+      this.pendingColors.delete(tag);
+      this.updateSwatch(tag);
+      this.error(error);
+      this.colorError = tag;
+    }
+  }
+
   private editName(tag: string, name: HTMLElement): void {
-    if (this.busy || this.editing) return;
+    if (this.changing.size || this.editing) return;
     this.editing = true;
     const input = document.createElement('input');
     input.name = 'tagName';
@@ -186,6 +249,7 @@ export class TagSettings {
       this.editing = false;
       const next = input.value.trim();
       input.replaceWith(name);
+      this.updateNames();
       if (cancelled || next === tag) return;
       if (!TagParser.isValidTag(next)) {
         this.message(t('tag_picker.hint.invalid'), true);
@@ -197,24 +261,27 @@ export class TagSettings {
     input.select();
   }
 
-  private async run(action: () => Promise<void>): Promise<void> {
-    if (this.busy) return;
-    this.busy = this.rows.inert = this.refresh.disabled = true;
-    this.message(t('tags.updating'));
-    try {
-      await action();
-      await this.readCatalog();
-    } catch (error) {
-      this.error(error);
-    } finally {
-      this.busy = this.rows.inert = this.refresh.disabled = false;
+  private updateLocks(): void {
+    this.refresh.disabled = this.loading || this.changing.size > 0;
+    for (const button of this.rows.querySelectorAll<HTMLButtonElement>('.tag-icon')) {
+      button.disabled = this.changing.size > 0;
     }
+    for (const [tag, swatch] of this.swatches) swatch.disabled = this.changing.has(tag);
   }
 
-  private change(from: string, to: string | null, confirmation?: string): Promise<void> {
-    return this.run(async () => {
+  private async change(from: string, to: string | null, confirmation?: string): Promise<void> {
+    if (this.changing.size) return;
+    this.changing.add(from);
+    if (to) this.changing.add(to);
+    this.updateLocks();
+    this.message(t('tags.updating'));
+    try {
       const result = await this.request<TagChangeResult>({ type: 'CHANGE_TAG', from, to, confirmation });
       if (result.kind === 'confirm') {
+        // Don't replace a color picker opened for another tag during the scan.
+        if (this.dialog.open) {
+          await new Promise<void>(resolve => this.dialog.addEventListener('close', () => resolve(), { once: true }));
+        }
         this.message('');
         const params = { from, to: to ?? '', count: result.count };
         const title = t(to ? 'tags.merge_title' : 'tags.delete_title', params);
@@ -231,8 +298,14 @@ export class TagSettings {
         this.message(t(result.failed ? 'tags.partial' : 'tags.done', {
           count: result.count, failed: result.failed,
         }), result.failed > 0);
+        await this.readCatalog();
       }
-    });
+    } catch (error) {
+      this.error(error);
+    } finally {
+      this.changing.clear();
+      this.updateLocks();
+    }
   }
 
   private showDialog(title: string, body: HTMLElement, confirm: HTMLButtonElement, reset?: HTMLButtonElement): void {
@@ -251,7 +324,7 @@ export class TagSettings {
   }
 
   private chooseColor(tag: string, current?: string): void {
-    if (this.busy) return;
+    if (this.changing.has(tag)) return;
     const body = document.createElement('div');
     const palette = document.createElement('div');
     palette.className = 'tag-palette';
@@ -269,10 +342,7 @@ export class TagSettings {
     hex.spellcheck = false;
     const save = (color: string | null): void => {
       this.dialog.close();
-      void this.run(async () => {
-        await this.request({ type: 'SET_TAG_COLOR', tag, color });
-        this.message('');
-      });
+      void this.saveColor(tag, color);
     };
     const apply = button(t('tags.apply'), () => save(picker.value));
     const select = (value: string): void => {
