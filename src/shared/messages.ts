@@ -1,5 +1,7 @@
 import type { GoogleTaskList, GoogleTaskRaw, TaskStatus } from './types';
 
+export const TASK_DELETE_UNDO_MS = 5_000;
+
 export interface TaskPatch {
   status?: TaskStatus;
   due?: string | null;
@@ -25,6 +27,10 @@ export type BackgroundRequest =
   | { type: 'GET_TAGS'; refresh?: boolean }
   | { type: 'SET_TAG_COLOR'; tag: string; color: string | null }
   | { type: 'CHANGE_TAG'; from: string; to: string | null; confirmation?: string }
+  | { type: 'RENAME_TASK_LIST'; listId: string; title: string; nextTitle: string }
+  | { type: 'DELETE_TASK_LIST'; listId: string; confirmation?: string }
+  | { type: 'SCHEDULE_TASK_DELETE'; listId: string; taskId: string; etag?: string; token: string }
+  | { type: 'CANCEL_TASK_DELETE'; token: string }
   | {
       type: 'PATCH_TASK';
       listId: string;
@@ -87,8 +93,14 @@ export interface TaskUpdate {
 
 export type TaskChangeEvent = TagChangeEvent | { type: 'TASKS_PATCHED'; changed: TaskUpdate[] };
 
+export type ListDeletionResult =
+  | { kind: 'confirm'; title: string; count: number; confirmation: string }
+  | { kind: 'done' };
+
 export type BoardChangeEvent = TaskChangeEvent
-  | { type: 'TASK_DELETED'; listId: string; taskId: string };
+  | { type: 'TASK_DELETED'; listId: string; taskId: string }
+  | { type: 'LIST_RENAMED'; list: GoogleTaskList }
+  | { type: 'LIST_DELETED'; listId: string };
 
 export type BackgroundErrorCode = 'AUTH_REQUIRED' | 'API_ERROR' | 'CONFIG_ERROR' | 'CONFLICT';
 

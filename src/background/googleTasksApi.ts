@@ -93,6 +93,42 @@ export class GoogleTasksApiClient {
     return lists;
   }
 
+  async getTaskList(listId: string): Promise<GoogleTaskList> {
+    return this.request<GoogleTaskList>(`/users/@me/lists/${encodeURIComponent(listId)}`, { cache: 'no-store' });
+  }
+
+  async renameTaskList(listId: string, title: string, etag?: string): Promise<GoogleTaskList> {
+    return this.request<GoogleTaskList>(`/users/@me/lists/${encodeURIComponent(listId)}`, {
+      method: 'PATCH', headers: etag ? { 'If-Match': etag } : undefined,
+      body: JSON.stringify({ title }),
+    });
+  }
+
+  async deleteTaskList(listId: string, etag?: string): Promise<void> {
+    await this.request<void>(`/users/@me/lists/${encodeURIComponent(listId)}`, {
+      method: 'DELETE', headers: etag ? { 'If-Match': etag } : undefined,
+    });
+  }
+
+  /** Count all affected tasks, including subtasks, without downloading notes or titles. */
+  async listTaskIds(listId: string): Promise<string[]> {
+    const ids: string[] = [];
+    const params = new URLSearchParams({
+      maxResults: '100', showCompleted: 'true', showHidden: 'true', showAssigned: 'true',
+      showDeleted: 'false', fields: 'nextPageToken,items(id)',
+    });
+    let pageToken: string | undefined;
+    do {
+      if (pageToken) params.set('pageToken', pageToken);
+      const data: { items?: { id: string }[]; nextPageToken?: string } = await this.request(
+        `/lists/${encodeURIComponent(listId)}/tasks?${params}`, { cache: 'no-store' },
+      );
+      for (const item of data.items ?? []) ids.push(item.id);
+      pageToken = data.nextPageToken;
+    } while (pageToken);
+    return ids;
+  }
+
   async listTasks(listId: string, includeArchived = false): Promise<GoogleTaskRaw[]> {
     const tasks: GoogleTaskRaw[] = [];
     let pageToken: string | undefined;

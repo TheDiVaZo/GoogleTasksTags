@@ -4,6 +4,9 @@ export interface GoogleTaskList {
   id: string;
   title: string;
   updated?: string;
+  etag?: string;
+  /** Only a verified non-default list may show the delete action. */
+  isDefault?: boolean;
 }
 
 export interface GoogleTaskRaw {

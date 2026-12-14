@@ -4,8 +4,12 @@ import type { BackgroundRequest, BackgroundResponse, BoardChangeEvent } from '..
 import { AuthError, getAuthToken } from './auth';
 import { GoogleTasksApiClient, GoogleTasksApiError } from './googleTasksApi';
 import { TagManager } from './TagManager';
+import { TaskDeleteQueue } from './TaskDeleteQueue';
+import { TaskListService } from './TaskListService';
 
 const apiClient = new GoogleTasksApiClient();
+const taskLists = new TaskListService(apiClient);
+const deletions = new TaskDeleteQueue();
 const tagManager = new TagManager(apiClient, broadcastChanges);
 const settingsStore = new SettingsStore();
 
@@ -65,7 +69,8 @@ async function handleRequest(message: BackgroundRequest, senderTabId?: number): 
         // Native list operations bypass the worker's write handlers.
         if (message.force) tagManager.invalidateListMembership();
         const data = await tagManager.fetchVisibleTasks(message.force);
-        return { ok: true, data };
+        const lists = await taskLists.identifyDefault(data.lists);
+        return { ok: true, data: { ...data, lists } };
       }
       case 'GET_TASK':
         return { ok: true, data: await apiClient.getTask(message.listId, message.taskId) };
@@ -104,6 +109,13 @@ async function handleRequest(message: BackgroundRequest, senderTabId?: number): 
         await deleteTask(message.listId, message.taskId, message.etag, senderTabId);
         return { ok: true, data: { deleted: true } };
       }
+      case 'SCHEDULE_TASK_DELETE': {
+        const deleted = await deletions.schedule(message.token, () =>
+          deleteTask(message.listId, message.taskId, message.etag, senderTabId));
+        return { ok: true, data: { deleted } };
+      }
+      case 'CANCEL_TASK_DELETE':
+        return { ok: true, data: { cancelled: deletions.cancel(message.token) } };
       case 'MOVE_TASK': {
         const moved = await apiClient.moveTask(
           message.sourceListId,
@@ -119,7 +131,21 @@ async function handleRequest(message: BackgroundRequest, senderTabId?: number): 
       case 'CREATE_TASK_LIST': {
         const createdList = await apiClient.createTaskList(message.title);
         tagManager.invalidateVisible();
-        return { ok: true, data: createdList };
+        return { ok: true, data: { ...createdList, isDefault: false } };
+      }
+      case 'RENAME_TASK_LIST': {
+        const list = await taskLists.rename(message.listId, message.title, message.nextTitle);
+        tagManager.invalidateVisible();
+        broadcastChanges({ type: 'LIST_RENAMED', list }, senderTabId);
+        return { ok: true, data: list };
+      }
+      case 'DELETE_TASK_LIST': {
+        const data = await taskLists.delete(message.listId, message.confirmation);
+        if (data.kind === 'done') {
+          tagManager.invalidateListMembership();
+          broadcastChanges({ type: 'LIST_DELETED', listId: message.listId }, senderTabId);
+        }
+        return { ok: true, data };
       }
       default: {
         return { ok: false, error: t('service.error.unknown_request'), code: 'API_ERROR' };
