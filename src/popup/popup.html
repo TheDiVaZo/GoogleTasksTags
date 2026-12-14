@@ -210,6 +210,32 @@
         <template id="tabOptions-starred">
           <label class="setting-row">
             <span class="setting-text">
+              <span class="setting-label" data-i18n="popup.setting.replaceStarredBoard.label">
+                Replace the original board
+              </span>
+              <span class="setting-desc" data-i18n="popup.setting.replaceStarredBoard.desc">
+                Use the TaskTags board with search, filters and sorting
+              </span>
+            </span>
+            <span class="switch">
+              <input type="checkbox" data-setting="replaceStarredBoard" />
+              <span class="switch-track"></span>
+            </span>
+          </label>
+
+          <div class="setting-row setting-row-select" id="starredGroupingRow">
+            <label class="setting-label" for="starredGroupingSelect" data-i18n="popup.setting.starredGrouping.label">
+              Grouping
+            </label>
+            <select id="starredGroupingSelect" class="setting-select">
+              <option value="single" data-i18n="popup.setting.starredGrouping.single">One column</option>
+              <option value="lists" data-i18n="popup.setting.starredGrouping.lists">By list</option>
+              <option value="tags" data-i18n="popup.setting.starredGrouping.tags">By tag</option>
+            </select>
+          </div>
+
+          <label class="setting-row">
+            <span class="setting-text">
               <span class="setting-label" data-i18n="popup.setting.showNativeTags.label">
                 Tags on task cards
               </span>

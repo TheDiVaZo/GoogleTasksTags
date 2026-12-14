@@ -132,6 +132,7 @@ class GoogleTasksTagsApp {
       search: view('search'),
       lists: view('lists'),
       tags: view('tags'),
+      starred: view('starred'),
     };
 
     this.pageObserver = new PageObserver((active) => {
@@ -313,6 +314,9 @@ class GoogleTasksTagsApp {
     for (const id of ['search', 'lists', 'tags'] as const) {
       this.views[id].setSettings({ ...badgeSettings, grouping: BOARDS[id].grouping, showTags: true });
     }
+    this.views.starred.setSettings({
+      ...badgeSettings, grouping: settings.starredGrouping, showTags: settings.showStarredTags,
+    });
 
     if (localeChanged) {
       closeAllFloatingPopups();

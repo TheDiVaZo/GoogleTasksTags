@@ -5,7 +5,10 @@ interface ListColumnGroup {
   nodes: TaskTreeNode[];
 }
 
-function compareTagNames(a: string, b: string): number {
+function compareTagNames(a: string | null, b: string | null): number {
+  if (a === b) return 0;
+  if (a === null) return 1;
+  if (b === null) return -1;
   const byBase = a.localeCompare(b, undefined, { sensitivity: 'base' });
   return byBase !== 0 ? byBase : a.localeCompare(b);
 }
@@ -31,30 +34,30 @@ export class TaskGroupingService {
    * - One unique tag = one column, ordered alphabetically.
    * - Tasks with multiple tags appear in each matching column.
    * - A task never appears more than once in the same column.
-   * - Tasks without tags are omitted.
+   * - A board can opt into a separate last column for tasks without tags.
    * - Subtask tags are ignored (only parent task.tags are considered).
    */
   groupByTags(
     nodes: readonly TaskTreeNode[],
     includeEmptyFrom: readonly TaskTreeNode[] = [],
+    includeUntagged = false,
   ): TagColumnGroup[] {
-    const columns = new Map<string, { nodes: TaskTreeNode[]; seenTaskKeys: Set<string> }>();
+    const columns = new Map<string | null, { nodes: TaskTreeNode[]; seenTaskKeys: Set<string> }>();
+    const keys = (tags: readonly string[]) => includeUntagged && !tags.length ? [null] : tags;
     // Only the sidebar-visible tree may contribute empty columns. Counts reflect matches.
     for (const { task } of includeEmptyFrom) {
       if (task.parent) continue;
-      for (const tag of task.tags) {
+      for (const tag of keys(task.tags)) {
         if (!columns.has(tag)) columns.set(tag, { nodes: [], seenTaskKeys: new Set() });
       }
     }
 
     for (const node of nodes) {
       const { task } = node;
-      if (task.parent || task.tags.length === 0) {
-        continue;
-      }
+      if (task.parent) continue;
 
       const taskKey = `${task.listId}:${task.id}`;
-      for (const tag of task.tags) {
+      for (const tag of keys(task.tags)) {
         let column = columns.get(tag);
         if (!column) {
           column = { nodes: [], seenTaskKeys: new Set<string>() };

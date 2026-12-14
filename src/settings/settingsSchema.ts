@@ -1,7 +1,14 @@
 import { isLanguageSetting, type LanguageSetting } from '../i18n/detectLanguage';
+import type { BoardGrouping } from '../domain/BoardDefinitions';
 import { DEFAULT_TABS, sanitizeStartupTab, sanitizeTabs, type StartupTab, type TabPreference } from './tabs';
 
 export type { LanguageSetting };
+
+export type StarredGrouping = BoardGrouping;
+
+export function isStarredGrouping(value: unknown): value is StarredGrouping {
+  return value === 'single' || value === 'lists' || value === 'tags';
+}
 
 export interface ExtensionSettings {
   // General
@@ -15,6 +22,8 @@ export interface ExtensionSettings {
   tabs: readonly TabPreference[];
   startupTab: StartupTab;
   showNativeTags: boolean;
+  replaceStarredBoard: boolean;
+  starredGrouping: StarredGrouping;
   showStarredTags: boolean;
   showNativeColumnCounts: boolean;
   showNativeListsToolbar: boolean;
@@ -29,6 +38,8 @@ export const DEFAULT_SETTINGS: Readonly<ExtensionSettings> = Object.freeze({
   tabs: DEFAULT_TABS,
   startupTab: 'google',
   showNativeTags: true,
+  replaceStarredBoard: true,
+  starredGrouping: 'single',
   showStarredTags: true,
   showNativeColumnCounts: true,
   showNativeListsToolbar: true,
@@ -58,6 +69,8 @@ export function sanitizeSettings(raw: unknown): ExtensionSettings {
     tabs,
     startupTab: sanitizeStartupTab(obj.startupTab, tabs),
     showNativeTags: readBool(obj, 'showNativeTags'),
+    replaceStarredBoard: readBool(obj, 'replaceStarredBoard'),
+    starredGrouping: isStarredGrouping(obj.starredGrouping) ? obj.starredGrouping : DEFAULT_SETTINGS.starredGrouping,
     showStarredTags: readBool(obj, 'showStarredTags'),
     showNativeColumnCounts: readBool(obj, 'showNativeColumnCounts'),
     showNativeListsToolbar: readBool(obj, 'showNativeListsToolbar'),
@@ -95,6 +108,8 @@ export function areSettingsEqual(a: ExtensionSettings, b: ExtensionSettings): bo
     a.tabs.length === b.tabs.length &&
     a.tabs.every(({ id, visible }, i) => b.tabs[i]?.id === id && b.tabs[i]?.visible === visible) &&
     a.showNativeTags === b.showNativeTags &&
+    a.replaceStarredBoard === b.replaceStarredBoard &&
+    a.starredGrouping === b.starredGrouping &&
     a.showStarredTags === b.showStarredTags &&
     a.showNativeColumnCounts === b.showNativeColumnCounts &&
     a.showNativeListsToolbar === b.showNativeListsToolbar &&

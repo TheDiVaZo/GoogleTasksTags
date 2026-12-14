@@ -26,6 +26,7 @@ interface TabTarget {
 export class TabController {
   private tabs: readonly TabPreference[] = DEFAULT_TABS;
   private startup: StartupTab = 'google';
+  private replaceStarredBoard = true;
   private active: TabTarget | null = null;
   private requested: TabTarget | null = null;
   private inFlight: NativeTabId | null = null;
@@ -43,14 +44,18 @@ export class TabController {
     return this.active?.workspace ?? null;
   }
 
-  configure(tabs: readonly TabPreference[], startup: StartupTab): void {
+  configure(tabs: readonly TabPreference[], startup: StartupTab, replaceStarredBoard: boolean): void {
     const selected = this.selected;
     const wasVisible = this.tabs.some(tab => tab.id === selected && tab.visible);
     const rememberNow = this.startup !== 'last' && startup === 'last';
+    const starredChanged = this.replaceStarredBoard !== replaceStarredBoard;
     this.tabs = tabs;
     this.startup = startup;
+    this.replaceStarredBoard = replaceStarredBoard;
     if (selected && wasVisible && !this.visible(selected)) {
       this.select(this.firstVisible());
+    } else if (starredChanged && selected === 'starred' && this.visible(selected)) {
+      this.select(selected);
     } else if (rememberNow && !this.requested && selected && this.visible(selected)) {
       this.host.remember(selected);
     }
@@ -111,7 +116,7 @@ export class TabController {
   }
 
   private resolve(id: TabId): TabTarget {
-    if (id === 'all' || id === 'starred') {
+    if (id === 'all' || (id === 'starred' && !this.replaceStarredBoard)) {
       return { native: id, workspace: null };
     }
     return { native: 'all', workspace: id };
@@ -125,9 +130,12 @@ export class TabController {
       this.finish(target);
       return;
     }
+    // When disabling the replacement during a switch, keep the intermediate
+    // All Tasks board covered until Google returns to its own Starred view.
+    const reversing = target.native === 'starred' && this.waitForBoard;
     this.requested = target;
     this.waitForBoard = !!target.workspace && (wait || native !== 'all');
-    this.host.highlight(id, this.waitForBoard);
+    this.host.highlight(id, this.waitForBoard || reversing);
     window.clearTimeout(this.timer);
     this.timer = window.setTimeout(() => {
       const current = this.host.current();

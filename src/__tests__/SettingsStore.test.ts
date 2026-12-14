@@ -40,6 +40,14 @@ function createMemoryAdapter(): SettingsStorageAdapter & {
 }
 
 describe('settingsSchema', () => {
+  it('starts Starred on the one-column replacement and rejects invalid grouping values', () => {
+    expect(DEFAULT_SETTINGS).toMatchObject({ replaceStarredBoard: true, starredGrouping: 'single' });
+    expect(sanitizeSettings({ replaceStarredBoard: 'false', starredGrouping: 'unknown' }))
+      .toEqual(DEFAULT_SETTINGS);
+    expect(sanitizeSettings({ starredGrouping: 'lists' }).starredGrouping).toBe('lists');
+    expect(sanitizeSettings({ starredGrouping: 'tags' }).starredGrouping).toBe('tags');
+  });
+
   it('requires opt-in for hidden tags and respects a previously saved choice', () => {
     expect(DEFAULT_SETTINGS.persistHiddenTags).toBe(false);
     expect(sanitizeSettings({ language: 'ru' }).persistHiddenTags).toBe(false);
@@ -119,6 +127,28 @@ describe('navigation settings', () => {
 });
 
 describe('SettingsStore', () => {
+  it('preserves Starred grouping across board switches and manages tag visibility in either mode', async () => {
+    const adapter = createMemoryAdapter();
+    const store = new SettingsStore(adapter);
+    const changed = vi.fn();
+    store.subscribe(changed);
+    await store.update({ starredGrouping: 'tags' });
+    await store.update({ replaceStarredBoard: false });
+    await store.update({ showStarredTags: false });
+    expect(changed).toHaveBeenCalledTimes(3);
+
+    const reopened = new SettingsStore(adapter);
+    expect(await reopened.load()).toMatchObject({
+      replaceStarredBoard: false, starredGrouping: 'tags', showStarredTags: false, showNativeTags: true,
+    });
+    expect(await reopened.update({ replaceStarredBoard: true })).toMatchObject({
+      replaceStarredBoard: true, starredGrouping: 'tags', showStarredTags: false,
+    });
+    await reopened.update({ showStarredTags: true, starredGrouping: 'lists' });
+    expect((await new SettingsStore(adapter).load()).starredGrouping).toBe('lists');
+    expect(await reopened.reset()).toEqual(DEFAULT_SETTINGS);
+  });
+
   it('saves independent tab order, visibility and native tag preferences until reset', async () => {
     const adapter = createMemoryAdapter();
     const store = new SettingsStore(adapter);

@@ -8,6 +8,7 @@ import {
   areSettingsEqual,
   DEFAULT_SETTINGS,
   type ExtensionSettings,
+  isStarredGrouping,
 } from '../settings/settingsSchema';
 import { SettingsStore } from '../settings/SettingsStore';
 import { TabSettings } from './TabSettings';
@@ -19,6 +20,7 @@ type BooleanSettingKey = {
 
 const BOOLEAN_KEYS: readonly BooleanSettingKey[] = [
   'showNativeTags',
+  'replaceStarredBoard',
   'showStarredTags',
   'showNativeColumnCounts',
   'showNativeListsToolbar',
@@ -45,6 +47,8 @@ class PopupController {
     'languageOptionAuto',
   ) as HTMLOptionElement | null;
   private readonly listBadgeIconRow = document.getElementById('listBadgeIconRow');
+  private readonly starredGrouping = document.getElementById('starredGroupingSelect') as HTMLSelectElement;
+  private readonly starredGroupingRow = document.getElementById('starredGroupingRow')!;
   private readonly resetBtn = document.getElementById('resetBtn') as HTMLButtonElement | null;
   private readonly openTasksBtn = document.getElementById('openTasksBtn') as HTMLButtonElement | null;
   private readonly syncStatusEl = document.getElementById('syncStatus');
@@ -109,6 +113,13 @@ class PopupController {
       }
     });
 
+    this.starredGrouping.addEventListener('change', () => {
+      const value = this.starredGrouping.value;
+      if (!this.starredGrouping.disabled && isStarredGrouping(value)) {
+        void this.updateSetting({ starredGrouping: value });
+      }
+    });
+
     for (const [key, input] of this.checkboxes) {
       input.addEventListener('change', () => {
         void this.updateSetting({ [key]: input.checked });
@@ -170,6 +181,9 @@ class PopupController {
     }
 
     this.tabs.render(settings);
+    this.starredGrouping.value = settings.starredGrouping;
+    this.starredGrouping.disabled = !settings.replaceStarredBoard;
+    this.starredGroupingRow.classList.toggle('is-disabled', !settings.replaceStarredBoard);
 
     const listBadgeIconInput = this.checkboxes.get('showListBadgeIcon');
     const iconDisabled = !settings.showListBadge;

@@ -16,6 +16,7 @@ function setup(
   native: NativeTabId | null,
   startup: StartupTab = 'google',
   last: TabId | null = null,
+  replaceStarredBoard = false,
   tabs: readonly TabPreference[] = DEFAULT_TABS,
 ) {
   vi.useFakeTimers();
@@ -28,7 +29,7 @@ function setup(
     highlight: vi.fn(), show: vi.fn(), remember: vi.fn(), failed: vi.fn(),
   };
   const nav = new TabController(host);
-  nav.configure(tabs, startup);
+  nav.configure(tabs, startup, replaceStarredBoard);
   nav.start(last);
   return { host, state, nav };
 }
@@ -121,9 +122,9 @@ describe('sidebar tab selection', () => {
   it('keeps other tabs active and picks the first visible tab when hiding the selected one', () => {
     const { nav, host } = setup('all');
     nav.select('lists');
-    nav.configure(except('all', 'starred'), 'last');
+    nav.configure(except('all', 'starred'), 'last', false);
     expect(nav.customTab).toBe('lists');
-    nav.configure(except('all', 'starred', 'lists'), 'last');
+    nav.configure(except('all', 'starred', 'lists'), 'last', false);
     nav.select('lists');
     expect(nav.customTab).toBe('search');
     nav.showNativeWorkspace();
@@ -135,7 +136,7 @@ describe('sidebar tab selection', () => {
 
   it('cancels a pending custom tab when it is hidden', () => {
     const { nav, host, state } = setup('starred', 'tags');
-    nav.configure(except('tags'), 'all');
+    nav.configure(except('tags'), 'all', false);
     state.native = 'all';
     nav.sync();
     expect(nav.selected).toBe('all');
@@ -151,6 +152,151 @@ describe('sidebar tab selection', () => {
     expect(host.highlight).toHaveBeenLastCalledWith(reason === 'stop' ? null : 'starred', false);
     expect(host.failed).toHaveBeenCalledTimes(reason === 'timeout' ? 1 : 0);
     expect(host.show).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe('custom Starred board', () => {
+  it.each(['google', 'last', 'starred'] as const)('restores Starred on startup with %s', startup => {
+    const { nav, host, state } = setup(startup === 'google' ? 'starred' : 'all', startup, 'starred', true);
+    expect(nav.selected).toBe('starred');
+    expect(nav.customTab).toBeNull();
+    nav.sync();
+    state.native = 'all';
+    nav.sync();
+    expect(host.show).not.toHaveBeenCalled();
+    expect(host.remember).not.toHaveBeenCalled();
+    state.ready = true;
+    nav.sync();
+    expect(nav.customTab).toBe('starred');
+    expect(host.activate.mock.calls).toEqual(startup === 'google' ? [['all']] : []);
+    expect(host.show.mock.calls).toEqual([['starred']]);
+    expect(host.highlight.mock.calls).toEqual([['starred', true], ['starred', false]]);
+    expect(host.remember.mock.calls).toEqual(startup === 'last' ? [['starred']] : []);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('waits for Google to announce the initial native tab', () => {
+    const { nav, host, state } = setup(null, 'google', null, true);
+    expect(host.activate).not.toHaveBeenCalled();
+    state.native = 'starred';
+    nav.sync();
+    expect(nav.selected).toBe('starred');
+    expect(host.activate.mock.calls).toEqual([['all']]);
+  });
+
+  it('switches directly between custom tabs and keeps the previous board through history navigation', () => {
+    const { nav, host, state } = setup('all', 'google', null, true);
+    nav.select('starred');
+    nav.select('lists');
+    expect(host.activate).not.toHaveBeenCalled();
+    state.native = 'starred';
+    nav.sync();
+    nav.sync();
+    expect(nav.customTab).toBe('lists');
+    expect(host.highlight).toHaveBeenLastCalledWith('starred', true);
+    state.native = 'all';
+    nav.sync();
+    expect(nav.customTab).toBe('lists');
+    state.ready = true;
+    nav.sync();
+    expect(host.activate.mock.calls).toEqual([['all']]);
+    expect(host.show.mock.calls).toEqual([['starred'], ['lists'], ['starred']]);
+  });
+
+  it('changes the active Starred implementation only once the destination is ready', () => {
+    const { nav, host, state } = setup('all', 'google', null, true);
+    nav.select('starred');
+    nav.configure(DEFAULT_TABS, 'google', false);
+    expect(nav.customTab).toBe('starred');
+    state.native = 'starred';
+    nav.sync();
+    expect(nav.customTab).toBeNull();
+    nav.configure(DEFAULT_TABS, 'google', true);
+    state.native = 'all';
+    nav.sync();
+    expect(nav.customTab).toBeNull();
+    state.ready = true;
+    nav.sync();
+    expect(host.activate.mock.calls).toEqual([['starred'], ['all']]);
+    expect(host.show.mock.calls).toEqual([['starred'], [null], ['starred']]);
+    expect(nav.selected).toBe('starred');
+  });
+
+  it('covers All Tasks when disabling replacement during startup', () => {
+    const { nav, host, state } = setup('starred', 'google', null, true);
+    nav.configure(DEFAULT_TABS, 'google', false);
+    expect(host.activate.mock.calls).toEqual([['all']]);
+    state.native = 'all';
+    nav.sync();
+    nav.select('starred');
+    expect(host.highlight).toHaveBeenLastCalledWith('starred', true);
+    expect(host.activate.mock.calls).toEqual([['all'], ['starred']]);
+    state.native = 'starred';
+    nav.sync();
+    expect(host.highlight).toHaveBeenLastCalledWith('starred', false);
+    expect(host.show).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('serializes an in-flight native click with enabling replacement and a later user selection', () => {
+    const { nav, host, state } = setup('all');
+    nav.select('tags');
+    nav.select('starred');
+    nav.configure(DEFAULT_TABS, 'google', true);
+    expect(nav.customTab).toBe('tags');
+    state.native = 'starred';
+    nav.sync();
+    nav.select('search');
+    state.native = 'all';
+    nav.sync();
+    expect(nav.customTab).toBe('tags');
+    state.ready = true;
+    nav.sync();
+    expect(host.activate.mock.calls).toEqual([['starred'], ['all']]);
+    expect(host.show.mock.calls).toEqual([['tags'], ['search']]);
+  });
+
+  it('uses a hidden All Tasks in the background and skips hidden Starred even on history changes', () => {
+    const { nav, host, state } = setup('all', 'google', null, true, except('all'));
+    state.ready = true;
+    nav.sync();
+    expect(nav.customTab).toBe('starred');
+    nav.configure(except('all', 'starred'), 'google', true);
+    nav.select('starred');
+    expect(nav.customTab).toBe('search');
+    state.native = 'starred';
+    nav.sync();
+    state.native = 'all';
+    nav.sync();
+    expect(nav.selected).toBe('search');
+    expect(host.activate.mock.calls).toEqual([['all']]);
+    expect(host.show.mock.calls).toEqual([['starred'], ['search']]);
+  });
+
+  it('honors visibility before mode changes when hiding a pending Starred tab', () => {
+    const { nav, host, state } = setup('starred', 'google', null, true);
+    nav.configure(except('all', 'starred'), 'last', false);
+    state.native = 'all';
+    nav.sync();
+    expect(nav.selected).toBe('search');
+    expect(host.show).not.toHaveBeenCalled();
+    state.ready = true;
+    nav.sync();
+    expect(host.activate.mock.calls).toEqual([['all']]);
+    expect(host.show.mock.calls).toEqual([['search']]);
+    expect(host.remember.mock.calls).toEqual([['search']]);
+  });
+
+  it('does not mistake native Starred for the requested workspace on timeout', () => {
+    const { nav, host } = setup('starred', 'google', null, true);
+    vi.advanceTimersByTime(6000);
+    nav.sync();
+    expect(nav.customTab).toBeNull();
+    expect(host.show).not.toHaveBeenCalled();
+    expect(host.highlight).toHaveBeenLastCalledWith('starred', false);
+    expect(host.failed.mock.calls).toEqual([['all']]);
+    expect(host.activate.mock.calls).toEqual([['all']]);
     expect(vi.getTimerCount()).toBe(0);
   });
 });

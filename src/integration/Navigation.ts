@@ -107,7 +107,7 @@ export class Navigation {
 
   applySettings(settings: ExtensionSettings): void {
     this.settings = settings;
-    this.controller.configure(settings.tabs, settings.startupTab);
+    this.controller.configure(settings.tabs, settings.startupTab, settings.replaceStarredBoard);
     this.view?.render(settings.tabs, this.controller.selected);
     if (this.observer) this.ensureTagsSectionMounted();
   }

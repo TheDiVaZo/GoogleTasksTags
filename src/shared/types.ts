@@ -74,10 +74,11 @@ export const V1_TASK_CAPABILITIES: Readonly<TaskActionCapabilities> = Object.fre
   canEditTags: false,
 });
 
-export type ExtensionTab = 'search' | 'lists' | 'tags' | null;
+export type ExtensionTab = 'starred' | 'search' | 'lists' | 'tags' | null;
 
 export interface TagColumnGroup {
-  tag: string;
+  /** null denotes the optional column for tasks without tags. */
+  tag: string | null;
   nodes: TaskTreeNode[];
 }
 

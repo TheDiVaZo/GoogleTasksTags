@@ -169,19 +169,23 @@ export class TaskBoardView {
     const { board, store } = this.props;
     switch (this.display.grouping) {
       case 'single': {
-        const title = t(filtered ? 'search.title.results' : 'search.title.all');
+        const title = board.id === 'starred' ? t('nav.tab.starred')
+          : t(filtered ? 'search.title.results' : 'search.title.all');
         return [{ key: 'single', title, nodes }];
       }
       case 'lists':
         return this.groupingService.groupByLists(nodes, store.getVisibleLists(), hideEmpty)
           .map(({ list, nodes }) => ({ key: list.id, title: list.title || t('task.default_list'), nodes }));
       case 'tags':
-        return this.groupingService.groupByTags(nodes, hideEmpty ? [] : tree)
-          .map(({ tag, nodes }) => ({ key: 'tag:' + tag, title: tag, tag, nodes }));
+        return this.groupingService.groupByTags(nodes, hideEmpty ? [] : tree, board.id === 'starred')
+          .map(({ tag, nodes }) => tag === null
+            ? { key: 'untagged', title: t('starred.untagged'), nodes }
+            : { key: 'tag:' + tag, title: tag, tag, nodes });
     }
   }
 
   private emptyMessage(query: string, filtered: boolean, total: number): string {
+    if (this.props.board.id === 'starred' && !filtered) return t('starred.empty');
     if (this.props.board.id === 'search') {
       if (query) return t('search.empty.results', { query });
       if (!filtered && !total) return t('search.empty.no_tasks');

@@ -31,6 +31,21 @@ function makeNode(
 describe('TaskGroupingService', () => {
   const service = new TaskGroupingService();
 
+  it('keeps untagged cards in a separate Starred column, even with a tag of the same name', () => {
+    const untagged = makeNode('1', 'No tags', []);
+    const tagged = makeNode('2', 'Two tags', ['Untagged', 'Work']);
+    const other = makeNode('3', 'Also untagged', []);
+    const nodes = [untagged, tagged, other, untagged];
+    const groups = service.groupByTags(nodes, [], true);
+    expect(groups).toEqual([
+      { tag: 'Untagged', nodes: [tagged] },
+      { tag: 'Work', nodes: [tagged] },
+      { tag: null, nodes: [untagged, other] },
+    ]);
+    expect(service.groupByTags([tagged], nodes, true).at(-1)).toEqual({ tag: null, nodes: [] });
+    expect(service.groupByTags(nodes)).toHaveLength(2);
+  });
+
   it('groups once by list ID in sidebar order, preserving untagged tasks and subtasks', () => {
     const lists = [{ id: 'list-2', title: 'Tasks' }, { id: 'list-1', title: 'Tasks' }];
     const subtask = makeNode('child', 'One step', []);
