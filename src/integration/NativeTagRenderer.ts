@@ -5,6 +5,7 @@ import { BoardToolbar, type BoardToolbarOptions } from '../ui/BoardToolbar';
 import { collectCandidateDomIds } from './DomBridge';
 import { NativeBoard, NATIVE_COLUMN, NATIVE_LISTS_SCROLLER } from './NativeBoard';
 import type { NativeRow } from './NativeBoardTasks';
+import { isVisibleBoardPart } from './NativeVisibility';
 import { i18n, t } from '../i18n/i18n';
 import { Icons } from '../ui/icons';
 import { bindTagColor } from '../ui/tagColors';
@@ -37,13 +38,6 @@ function ownedListsToolbars(): HTMLElement[] {
     element.classList.remove('gtt-native-lists-toolbar', 'gtt-theme-dark', 'gtt-theme-light');
     return false;
   });
-}
-
-function isVisibleBoardPart(element: HTMLElement): boolean {
-  return (
-    !element.closest('.gtt-root, [hidden], [aria-hidden="true"], [inert]') &&
-    element.checkVisibility({ checkVisibilityCSS: true })
-  );
 }
 
 function findListsBoard(columns: readonly HTMLElement[]): { host: HTMLElement; count: number } | null {

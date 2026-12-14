@@ -5,6 +5,7 @@ import { t } from '../i18n/i18n';
 import type { GoogleTaskList } from '../shared/types';
 import type { BoardToolbarOptions } from '../ui/BoardToolbar';
 import { NativeBoardTasks, type NativeRow } from './NativeBoardTasks';
+import { isVisibleBoardPart } from './NativeVisibility';
 
 export const NATIVE_COLUMN = '.bRcSk[data-task-list-id]';
 export const NATIVE_LISTS_SCROLLER = '.ieAuaf > .Hm4iQb';
@@ -25,8 +26,7 @@ function isLoading(column: HTMLElement, includeCompleted: boolean): boolean {
 export function isAllTasksBoardReady(selectedLists: number | undefined): boolean {
   const boards = document.querySelectorAll<HTMLElement>(NATIVE_LISTS_SCROLLER);
   for (const board of Array.from(boards).reverse()) {
-    if (board.closest('.gtt-root, [hidden], [aria-hidden="true"], [inert]') ||
-        !board.checkVisibility({ checkVisibilityCSS: true })) continue;
+    if (!isVisibleBoardPart(board)) continue;
     // Filters can hide every column. Only the scroller itself needs to be visible.
     const columns = board.querySelectorAll<HTMLElement>(NATIVE_COLUMN);
     if (columns.length < (selectedLists ?? 1)) return false;

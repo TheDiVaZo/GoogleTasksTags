@@ -74,6 +74,28 @@ function setup(columns: ReturnType<typeof column>[], mounted: () => ReturnType<t
 describe('native lists toolbar', () => {
   afterEach(() => vi.unstubAllGlobals());
 
+  it('retains the lists toolbar behind Create but drops it when the board itself is hidden', () => {
+    const host = { querySelector: () => null };
+    const list = column(host, 'a');
+    const current = toolbar(host);
+    const mounted = () => current.isConnected ? [current] : [];
+    const renderer = new NativeTagRenderer(setup([list], mounted));
+    renderer.start();
+
+    const dialog = { matches: () => true, checkVisibility: () => true };
+    const page = { parentElement: { children: [dialog] }, querySelector: () => ({}) };
+    const closest = list.closest;
+    list.closest = selector => selector.includes('[aria-hidden="true"]') ? page : closest(selector);
+    renderer.refreshLocale();
+    expect(mounted()).toEqual([current]);
+    expect(current.status.textContent).toBe(t('column.list.count_title', { number: 1 }));
+
+    list.closest = selector => selector.includes('[aria-hidden="true"]') ? host : closest(selector);
+    renderer.refreshLocale();
+    expect(mounted()).toHaveLength(0);
+    renderer.stop();
+  });
+
   it('keeps one counter on the visible board and counts its distinct lists during a switch', () => {
     const previous = {};
     const active = {};
