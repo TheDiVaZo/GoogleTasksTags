@@ -64,6 +64,18 @@
           </div>
         </section>
 
+        <section class="settings-card tag-settings" aria-labelledby="section-tags">
+          <div class="tag-heading">
+            <h2 class="section-title" id="section-tags" data-i18n="popup.section.tags">Tags</h2>
+            <span id="tagCount" class="tag-count"></span>
+            <button type="button" id="refreshTags" class="tag-icon"
+              data-i18n-title="tags.refresh" data-i18n-aria-label="tags.refresh"></button>
+          </div>
+          <div id="tagNotice" class="tag-notice" role="status" hidden></div>
+          <button type="button" class="tag-action" id="tagSignIn" hidden data-i18n="auth.banner.sign_in"></button>
+          <div id="tagRows" class="tag-rows"></div>
+        </section>
+
         <section class="settings-card" aria-labelledby="section-native">
           <h2 class="section-title" id="section-native" data-i18n="popup.section.native">
             "All tasks" &amp; Sidebar
@@ -264,6 +276,7 @@
         </button>
       </footer>
     </div>
+    <dialog class="tag-dialog" id="tagDialog" aria-labelledby="tagDialogTitle"></dialog>
     <script src="popup.js"></script>
   </body>
 </html>

@@ -380,3 +380,163 @@ body {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
+
+/* Tag settings */
+:root {
+  --tag-danger: #b3261e;
+  --tag-default: #edf2fa;
+  --tag-on-accent: #fff;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --tag-danger: #ffb4ab;
+    --tag-default: #282a2c;
+    --tag-on-accent: #062e6f;
+  }
+}
+
+.tag-settings { padding-top: 3px; }
+.tag-heading, .tag-row-header, .tag-color-row, .tag-actions, .tag-custom {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.tag-heading { padding-right: 7px; }
+.tag-heading .section-title { margin: 0; padding-right: 2px; }
+.tag-count {
+  padding: 1px 6px;
+  border-radius: 12px;
+  font-size: 11px;
+  background: var(--surface-subtle);
+  color: var(--text-muted);
+}
+#refreshTags { margin-left: auto; }
+.tag-icon, .tag-swatch, .tag-action {
+  cursor: pointer;
+  color: var(--text-muted);
+  background: transparent;
+  border: none;
+  font: inherit;
+  padding: 0;
+}
+.tag-icon {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  flex: none;
+  border-radius: 50%;
+}
+.tag-icon:hover, .tag-action:hover { background: var(--hover); color: var(--accent); }
+.tag-trash:hover, .tag-notice.is-error { color: var(--tag-danger); }
+.tag-settings button:disabled, .tag-dialog button:disabled, .tag-rows[inert] { opacity: .55; }
+.tag-settings button:focus-visible, .tag-dialog button:focus-visible, .tag-input:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.tag-rows {
+  max-height: 201px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.tag-row { padding: 3px 8px 7px 12px; }
+.tag-row + .tag-row { border-top: 1px solid var(--border); }
+.tag-row h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 500;
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tag-color-row {
+  justify-content: space-between;
+  padding: 2px 4px 2px 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.tag-swatch {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 20%, transparent);
+  background: var(--tag-default);
+}
+.tag-swatch:hover { outline: 1px solid var(--text-muted); outline-offset: 2px; }
+.tag-notice {
+  margin: 3px 12px 8px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+.tag-input {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  border-radius: 5px;
+  padding: 0 6px;
+  font: inherit;
+  font-size: 14px;
+}
+.tag-input[aria-invalid] { outline-color: var(--tag-danger); }
+.tag-dialog {
+  width: 314px;
+  max-width: calc(100% - 28px);
+  padding: 20px;
+  border: 0;
+  border-radius: 22px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 6px 28px #0003;
+  overflow-wrap: anywhere;
+}
+.tag-dialog::backdrop { background: #10131b60; }
+.tag-dialog h2 { font-size: 17px; font-weight: 500; margin: 0 0 16px; }
+.tag-dialog p { line-height: 1.55; color: var(--text-muted); }
+.tag-actions { justify-content: flex-end; margin-top: 18px; gap: 3px; }
+.tag-action {
+  color: var(--accent);
+  font-weight: 500;
+  font-size: 12px;
+  border-radius: 20px;
+  padding: 9px 11px;
+}
+.tag-action.is-primary { color: var(--tag-on-accent); background: var(--accent); }
+.tag-action.is-primary:hover { filter: brightness(.92); }
+.tag-action.is-destructive { color: white; background: #b3261e; }
+.tag-palette {
+  display: grid;
+  grid-template-columns: repeat(6, 32px);
+  justify-content: space-between;
+  row-gap: 10px;
+}
+.tag-palette .tag-swatch { width: 32px; height: 32px; border-radius: 50%; }
+.tag-swatch[aria-pressed=true]::before {
+  content: '';
+  width: 6px;
+  height: 12px;
+  margin-bottom: 3px;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+.tag-custom { gap: 10px; margin-top: 18px; }
+.tag-custom input[type=color] {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  cursor: pointer;
+  background: transparent;
+  border: none;
+}
+.tag-custom input[type=color]::-webkit-color-swatch { border-radius: 6px; border: 1px solid var(--border); }
+.tag-custom .tag-input { height: 32px; font-family: ui-monospace, monospace; }

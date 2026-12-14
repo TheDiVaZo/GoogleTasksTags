@@ -11,6 +11,7 @@ import {
   type TagsSortOrder,
 } from '../settings/settingsSchema';
 import { SettingsStore } from '../settings/SettingsStore';
+import { TagSettings } from './TagSettings';
 
 type BooleanSettingKey = {
   [K in keyof ExtensionSettings]: ExtensionSettings[K] extends boolean ? K : never;
@@ -34,6 +35,7 @@ const VALID_SORT_ORDERS = new Set<TagsSortOrder>(['asc', 'desc', 'count_desc']);
 const POPUP_DETECT_OPTIONS = { includePageLocale: false } as const;
 
 class PopupController {
+  private readonly tags = new TagSettings();
   private readonly store = new SettingsStore();
   private readonly checkboxes = new Map<BooleanSettingKey, HTMLInputElement>();
   private readonly sortButtons: HTMLButtonElement[] = [];
@@ -67,9 +69,11 @@ class PopupController {
 
     const settings = await this.store.load();
     this.render(settings);
+    this.tags.start();
 
     window.addEventListener('unload', () => {
       this.unsubscribeStore?.();
+      this.tags.stop();
       this.store.stopSyncListener();
     });
   }
@@ -154,6 +158,7 @@ class PopupController {
     document.documentElement.lang = i18n.getLocale();
     document.title = t('popup.title');
     i18n.applyToDocument(document);
+    this.tags.refreshLocale();
 
     if (this.languageOptionAuto) {
       this.languageOptionAuto.textContent = t('popup.language.auto', {
