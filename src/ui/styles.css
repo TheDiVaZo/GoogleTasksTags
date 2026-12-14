@@ -721,13 +721,14 @@
 }
 
 .gtt-check-btn {
+  position: relative;
   flex-shrink: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
-  margin-top: 1px;
+  width: 28px;
+  height: 28px;
+  margin: -1px -2px;
   padding: 0;
   border: none;
   border-radius: 50%;
@@ -737,9 +738,22 @@
   transition: color 120ms ease, background-color 120ms ease;
 }
 
-.gtt-check-btn:hover {
+.gtt-check-btn:is(:hover, :focus-visible) {
   color: var(--gtt-accent);
   background-color: var(--gtt-hover-bg);
+}
+
+.gtt-check-btn:focus-visible {
+  outline: 2px solid var(--gtt-accent);
+}
+
+.gtt-check-btn > svg + svg {
+  position: absolute;
+  opacity: 0;
+}
+
+.gtt-check-btn:is(:hover, :focus-visible) > svg + svg {
+  opacity: 1;
 }
 
 .gtt-check-btn.gtt-checked {

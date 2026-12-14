@@ -117,7 +117,8 @@ export class TaskCard {
       checkBtn.setAttribute('aria-label', checkLabel);
       checkBtn.setAttribute('aria-pressed', String(isCompleted));
       checkBtn.title = checkLabel;
-      checkBtn.appendChild(isCompleted ? Icons.checkboxChecked(18) : Icons.checkboxUnchecked(18));
+      checkBtn.appendChild(isCompleted ? Icons.checkboxChecked(20) : Icons.checkboxUnchecked(20));
+      if (!isCompleted) checkBtn.appendChild(Icons.checkboxChecked(14));
       checkBtn.addEventListener('click', async () => {
         const res = await taskService.toggleComplete(task);
         if (!res.ok && res.message) {

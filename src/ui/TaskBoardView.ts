@@ -208,7 +208,7 @@ export class TaskBoardView {
     button.className = 'gtt-create-task';
     button.setAttribute('aria-haspopup', 'dialog');
     if (column) button.setAttribute('aria-description', column.title);
-    button.append(Icons.addTask(), t('editor.createTask'));
+    button.append(Icons.addTask(), t('board.addTask'));
     button.addEventListener('click', event => {
       event.stopPropagation();
       this.props.onCreate(context, button);
