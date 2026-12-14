@@ -268,6 +268,7 @@ export class NativeTagRenderer {
           'data-is-starred',
           'data-task-id',
           'data-task-list-id',
+          'data-gtt-list-deleted',
           'data-type',
           'data-gtt-native-lists-toolbar',
           'data-rendered-value',
@@ -428,7 +429,7 @@ export class NativeTagRenderer {
     const subtasks: HTMLElement[] = [];
 
     for (const taskEl of taskNodes) {
-      if (taskEl.closest('.gtt-root')) {
+      if (taskEl.closest('.gtt-root, [data-gtt-list-deleted]')) {
         continue;
       }
       // Google Tasks attaches `data-task-id` to nested date/menu sub-controllers as well;
@@ -862,7 +863,7 @@ export class NativeTagRenderer {
 
   private syncNativeColumnCounts(rows: ReadonlyMap<HTMLElement, NativeRow[]>): void {
     const columns = Array.from(document.querySelectorAll<HTMLElement>(NATIVE_COLUMN)).filter(
-      (column) => !column.closest('.gtt-root'),
+      (column) => !column.closest('.gtt-root, [data-gtt-list-deleted]'),
     );
     this.board?.sync(columns, rows, this.hiddenListIds);
 

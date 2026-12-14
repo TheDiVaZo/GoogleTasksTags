@@ -1,6 +1,8 @@
 import type { TaskService } from '../data/TaskService';
 import type { GoogleTaskList, TaskActionCapabilities, TaskTreeNode } from '../shared/types';
 import { TaskCard, type TaskEditHandler } from './TaskCard';
+import { columnActions } from './ColumnActions';
+import type { ColumnTarget } from './ColumnManager';
 import { bindTagColor } from './tagColors';
 
 export interface TaskColumnItem {
@@ -26,7 +28,8 @@ export interface TaskColumnProps {
   taskService: TaskService;
   onEdit: TaskEditHandler;
   onNotify: (message: string, tone?: 'info' | 'error') => void;
-  headerExtra?: HTMLElement;
+  target?: ColumnTarget;
+  onColumnChange: (target: ColumnTarget, title: string | null) => void;
 }
 
 /**
@@ -54,7 +57,7 @@ export class TaskColumn {
       taskService,
       onEdit,
       onNotify,
-      headerExtra,
+      target, onColumnChange,
     } = this.props;
 
     const section = document.createElement('section');
@@ -80,8 +83,14 @@ export class TaskColumn {
     titleWrap.appendChild(countBadge);
 
     header.appendChild(titleWrap);
-    if (headerExtra) {
-      header.appendChild(headerExtra);
+    if (target) {
+      header.classList.add('gtt-column-actions-host');
+      header.append(columnActions({
+        kind: target.kind, title, heading,
+        onRename: next => onColumnChange(target, next),
+        onDelete: target.kind === 'tag' || target.isDefault === false
+          ? () => onColumnChange(target, null) : undefined,
+      }));
     }
     section.append(header, this.props.createButton);
 

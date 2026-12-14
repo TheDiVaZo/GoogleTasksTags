@@ -9,6 +9,7 @@ import { createTaskDraft, type TaskCreationContext } from '../domain/TaskCreatio
 import { i18n, t } from '../i18n/i18n';
 import { DomBridge } from '../integration/DomBridge';
 import { NativeTagRenderer } from '../integration/NativeTagRenderer';
+import { NativeListActions } from '../integration/NativeListActions';
 import { nativeEditTarget } from '../integration/NativeTaskEditButton';
 import { Navigation } from '../integration/Navigation';
 import { PageObserver } from '../integration/PageObserver';
@@ -23,6 +24,7 @@ import { createAuthBanner } from '../ui/AuthBanner';
 import type { BoardToolbarOptions } from '../ui/BoardToolbar';
 import { closeAllFloatingPopups, syncAllFloatingPopupThemes } from '../ui/popupManager';
 import { TaskBoardView } from '../ui/TaskBoardView';
+import { ColumnManager, type ColumnTarget } from '../ui/ColumnManager';
 import { TaskEditor } from '../ui/editor/TaskEditor';
 import type { TaskEditHandler } from '../ui/TaskCard';
 
@@ -47,11 +49,20 @@ class GoogleTasksTagsApp {
   private readonly domBridge = new DomBridge();
   private readonly themeAdapter = new ThemeAdapter();
   private readonly nativeTagRenderer: NativeTagRenderer;
-  private readonly repository = new TaskRepository(this.store, this.domBridge);
+  private readonly repository = new TaskRepository(
+    this.store, this.domBridge, (list, title) => this.nativeLists.confirmed(list, title),
+  );
   private readonly mutations = new TaskMutationService(
     this.repository, this.store, previous => this.nativeTagRenderer.reconcileBulkChange([previous]),
   );
   private readonly deletions = new TaskDeletionService(this.store, this.repository, this.mutations);
+  private readonly columns = new ColumnManager(
+    this.repository, this.mutations, this.themeAdapter, (message, tone) => this.showToast(message, tone),
+  );
+  private readonly nativeLists = new NativeListActions({
+    onRename: (id, title, next) => { void this.changeNativeList(id, title, next); },
+    onDelete: (id, title) => { void this.changeNativeList(id, title, null); },
+  });
   private readonly editor = new TaskEditor(
     this.store, this.repository, this.domBridge, this.themeAdapter, () => this.getKnownTags(),
     this.mutations,
@@ -150,6 +161,7 @@ class GoogleTasksTagsApp {
     const onEdit: TaskEditHandler = (task, trigger) => this.editor.open(task, trigger);
     const shared = {
       onEdit,
+      onColumnChange: (target: ColumnTarget, title: string | null) => this.columns.change(target, title),
       onCreate: (context: TaskCreationContext, trigger: HTMLButtonElement) => this.openCreator(context, trigger),
       store: this.store,
       taskService: this.taskService,
@@ -229,6 +241,7 @@ class GoogleTasksTagsApp {
 
     this.nativeTagRenderer.setHiddenTags(this.store.getHiddenTags());
     this.nativeTagRenderer.start();
+    this.nativeLists.start();
     void this.boards.start();
     this.scheduleDateRefresh();
     this.syncSidebarTags();
@@ -270,7 +283,9 @@ class GoogleTasksTagsApp {
     this.flushChanges();
     this.pendingNativeEdit = null;
     this.editor.dispose();
+    this.columns.dispose();
     this.deletions.dispose();
+    this.nativeLists.stop();
     this.domBridge.clearPendingStars();
     this.boards.stop();
     if (this.midnightTimer !== null) window.clearTimeout(this.midnightTimer);
@@ -352,10 +367,12 @@ class GoogleTasksTagsApp {
     const localeChanged = i18n.setLanguageSetting(settings.language, { includePageLocale: true });
 
     this.navigation.applySettings(settings);
+    this.nativeLists.setEnabled(settings.tabActions.all.showColumnActions && !this.navigation.getActiveTab());
 
     this.nativeTagRenderer.setSettings({
       showNativeTags: settings.showNativeTags,
       showNativeTaskEditor: settings.showNativeTaskEditor,
+      showNativeQuickDelete: settings.tabActions.all.showQuickDelete,
       showStarredTags: settings.showStarredTags,
       showNativeColumnCounts: settings.showNativeColumnCounts,
       showNativeListsToolbar: settings.showNativeListsToolbar,
@@ -366,16 +383,20 @@ class GoogleTasksTagsApp {
       showListBadgeIcon: settings.showListBadgeIcon,
     };
     for (const id of ['search', 'lists', 'tags'] as const) {
-      this.views[id].setSettings({ ...badgeSettings, grouping: BOARDS[id].grouping, showTags: true });
+      this.views[id].setSettings({
+        ...badgeSettings, ...settings.tabActions[id], grouping: BOARDS[id].grouping, showTags: true,
+      });
     }
     this.views.starred.setSettings({
-      ...badgeSettings, grouping: settings.starredGrouping, showTags: settings.showStarredTags,
+      ...badgeSettings, ...settings.tabActions.starred,
+      grouping: settings.starredGrouping, showTags: settings.showStarredTags,
     });
 
     if (localeChanged) {
       closeAllFloatingPopups();
       this.navigation.refreshLocale();
       this.nativeTagRenderer.refreshLocale();
+      this.nativeLists.refreshLocale();
       for (const view of Object.values(this.views)) view.refreshLocale();
       this.renderActiveView();
     }
@@ -535,6 +556,17 @@ class GoogleTasksTagsApp {
     }
   }
 
+  private async changeNativeList(id: string, title: string, next: string | null): Promise<void> {
+    let list = this.store.findListByDomId(id);
+    if (!list || list.title.trim() !== title || this.nativeChangedWhileAway) {
+      if (!await this.refreshForNativeAction()) return;
+      list = this.store.findListByDomId(id);
+    }
+    if (!this.isRouteMounted || this.navigation.getActiveTab()) return;
+    if (!list || list.title.trim() !== title) return this.showToast(t('column.listChanged'), 'error');
+    await this.columns.change({ ...list, kind: 'list' }, next);
+  }
+
   private async handleNativeTask(
     lookup: NativeTaskLookup, trigger: HTMLButtonElement, action: 'edit' | 'delete',
   ): Promise<void> {
@@ -625,6 +657,7 @@ class GoogleTasksTagsApp {
 
   private handleTabChange(tab: ExtensionTab): void {
     this.pendingNativeEdit = null;
+    this.nativeLists.setEnabled(tab === null && this.settingsStore.get().tabActions.all.showColumnActions);
     closeAllFloatingPopups();
     if (tab === null) {
       this.hideCustomWorkspace();

@@ -8,6 +8,7 @@ import { t } from '../i18n/i18n';
 import { V1_TASK_CAPABILITIES, type TaskTreeNode } from '../shared/types';
 import { BoardToolbar, type BoardToolbarOptions } from './BoardToolbar';
 import { Icons } from './icons';
+import type { ColumnTarget } from './ColumnManager';
 import type { TaskEditHandler } from './TaskCard';
 import { TaskColumn } from './TaskColumn';
 
@@ -15,6 +16,8 @@ interface BoardDisplay {
   showListBadge: boolean;
   showListBadgeIcon: boolean;
   showTags: boolean;
+  showQuickDelete: boolean;
+  showColumnActions: boolean;
   grouping: BoardGrouping;
 }
 
@@ -24,6 +27,7 @@ interface TaskBoardProps {
   taskService: TaskService;
   onCreate: (context: TaskCreationContext, trigger: HTMLButtonElement) => void;
   onEdit: TaskEditHandler;
+  onColumnChange: (target: ColumnTarget, title: string | null) => void;
   onRefresh: () => void;
   onNotify: (message: string, tone?: 'info' | 'error') => void;
 }
@@ -32,6 +36,7 @@ interface Column {
   key: string;
   title: string;
   tag?: string;
+  target?: ColumnTarget;
   nodes: TaskTreeNode[];
 }
 
@@ -49,6 +54,7 @@ export class TaskBoardView {
     this.display = {
       grouping: BOARDS[props.board.id].grouping,
       showListBadge: true, showListBadgeIcon: true, showTags: true,
+      showQuickDelete: true, showColumnActions: true,
     };
     this.refreshBtn.type = 'button';
     this.refreshBtn.className = 'gtt-icon-btn';
@@ -76,6 +82,8 @@ export class TaskBoardView {
   setSettings(display: BoardDisplay): void {
     const previous = this.display;
     if (previous.grouping === display.grouping && previous.showTags === display.showTags &&
+        previous.showQuickDelete === display.showQuickDelete &&
+        previous.showColumnActions === display.showColumnActions &&
         previous.showListBadge === display.showListBadge &&
         previous.showListBadgeIcon === display.showListBadgeIcon) return;
 
@@ -123,6 +131,12 @@ export class TaskBoardView {
   }
 
   update(): void {
+    // A sync or a pending task save can finish while the user is editing a name.
+    const input = this.boardHost.querySelector<HTMLInputElement>('.gtt-column-name-input:focus');
+    if (input) {
+      input.addEventListener('blur', this.updateAfterRename, { once: true });
+      return;
+    }
     this.controls.update();
     const { board, store } = this.props;
     const tree = store.getTaskTree();
@@ -160,10 +174,12 @@ export class TaskBoardView {
       const column = new TaskColumn({
         columnKey: board.id + ':' + key,
         title, tag,
+        target: this.display.showColumnActions ? group.target : undefined,
+        onColumnChange: this.props.onColumnChange,
         createButton: this.createTaskButton(group),
         items: nodes.map(node => ({ node, forceExpandSubtasks: expanded.has(node) })),
         highlightQuery: query,
-        capabilities: V1_TASK_CAPABILITIES,
+        capabilities: { ...V1_TASK_CAPABILITIES, canDelete: this.display.showQuickDelete },
         showListBadge: this.display.showListBadge,
         showListBadgeIcon: this.display.showListBadgeIcon,
         showTags: this.display.showTags,
@@ -177,6 +193,10 @@ export class TaskBoardView {
     }
     this.boardHost.replaceChildren(fragment);
   }
+
+  private readonly updateAfterRename = (): void => {
+    queueMicrotask(() => { if (this.root.isConnected) this.update(); });
+  };
 
   private createTaskButton(column?: Column): HTMLButtonElement {
     const context: TaskCreationContext = { boardId: this.props.board.id };
@@ -206,12 +226,15 @@ export class TaskBoardView {
       }
       case 'lists':
         return this.groupingService.groupByLists(nodes, store.getVisibleLists(), hideEmpty)
-          .map(({ list, nodes }) => ({ key: list.id, title: list.title || t('task.default_list'), nodes }));
+          .map(({ list, nodes }) => ({
+            key: list.id, title: list.title || t('task.default_list'), nodes,
+            target: { ...list, kind: 'list' },
+          }));
       case 'tags':
         return this.groupingService.groupByTags(nodes, hideEmpty ? [] : tree, board.id === 'starred')
           .map(({ tag, nodes }) => tag === null
             ? { key: 'untagged', title: t('starred.untagged'), nodes }
-            : { key: 'tag:' + tag, title: tag, tag, nodes });
+            : { key: 'tag:' + tag, title: tag, tag, nodes, target: { kind: 'tag', title: tag } });
     }
   }
 

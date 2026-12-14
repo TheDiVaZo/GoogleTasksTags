@@ -1,9 +1,9 @@
 import { t } from '../i18n/i18n';
-import type { ExtensionSettings } from '../settings/settingsSchema';
+import type { ExtensionSettings, TabActions } from '../settings/settingsSchema';
 import { isTabId, reorderTabs, TAB_IDS, type TabId } from '../settings/tabs';
 import { bindTabReorder, dragGripIcon, tabIcon } from '../ui/tabReorder';
 
-type TabSettingsPatch = Partial<Pick<ExtensionSettings, 'tabs' | 'startupTab'>>;
+type TabSettingsPatch = Partial<Pick<ExtensionSettings, 'tabs' | 'startupTab' | 'tabActions'>>;
 
 function createRow(id: TabId) {
   const template = document.getElementById('tabRowTemplate') as HTMLTemplateElement;
@@ -19,28 +19,32 @@ function createRow(id: TabId) {
   const name = document.createElement('span');
   name.dataset.i18n = `nav.tab.${id}`;
   const options = document.getElementById(`tabOptions-${id}`) as HTMLTemplateElement | null;
-  const title = document.createElement(options ? 'button' : 'label');
+  const title = document.createElement('button');
   title.append(tabIcon(id, false, 17), name);
   heading.append(title);
 
-  if (options && title instanceof HTMLButtonElement) {
-    const panel = document.createElement('div');
-    panel.className = 'tab-options';
-    panel.id = `tabPanel-${id}`;
-    panel.hidden = true;
-    panel.append(options.content.cloneNode(true));
-    row.append(panel);
-    title.type = 'button';
-    title.setAttribute('aria-controls', panel.id);
-    title.setAttribute('aria-expanded', 'false');
-    title.addEventListener('click', () => {
-      panel.hidden = !panel.hidden;
-      title.setAttribute('aria-expanded', String(!panel.hidden));
-    });
-  } else {
-    title.setAttribute('for', visibility.id);
+  const panel = document.createElement('div');
+  panel.className = 'tab-options';
+  panel.id = `tabPanel-${id}`;
+  panel.hidden = true;
+  if (options) panel.append(options.content.cloneNode(true));
+  const actions = new Map<keyof TabActions, HTMLInputElement>();
+  const actionTemplate = document.getElementById('tabActionsTemplate') as HTMLTemplateElement;
+  panel.append(actionTemplate.content.cloneNode(true));
+  for (const input of panel.querySelectorAll<HTMLInputElement>('input[data-tab-action]')) {
+    const key = input.dataset.tabAction as keyof TabActions;
+    if (id === 'search' && key === 'showColumnActions') input.closest('label')!.remove();
+    else actions.set(key, input);
   }
-  return { row, grip, title, visibility };
+  row.append(panel);
+  title.type = 'button';
+  title.setAttribute('aria-controls', panel.id);
+  title.setAttribute('aria-expanded', 'false');
+  title.addEventListener('click', () => {
+    panel.hidden = !panel.hidden;
+    title.setAttribute('aria-expanded', String(!panel.hidden));
+  });
+  return { row, grip, title, visibility, actions };
 }
 
 /** Preserve open settings and keyboard focus as tabs move in either UI. */
@@ -52,8 +56,15 @@ export class TabSettings {
   private readonly hint = document.getElementById('lastTabHint')!;
 
   constructor(read: () => ExtensionSettings, save: (patch: TabSettingsPatch) => void) {
-    for (const [id, { row, visibility }] of this.rows) {
+    for (const [id, { row, visibility, actions }] of this.rows) {
       this.container.append(row);
+      for (const [key, input] of actions) {
+        input.addEventListener('change', () => {
+          if (input.disabled) return;
+          const { tabActions } = read();
+          save({ tabActions: { ...tabActions, [id]: { ...tabActions[id], [key]: input.checked } } });
+        });
+      }
       visibility.addEventListener('change', () => {
         const tabs = read().tabs.map(tab =>
           tab.id === id ? { id, visible: visibility.checked } : tab);
@@ -79,7 +90,7 @@ export class TabSettings {
     });
   }
 
-  render({ tabs, startupTab }: ExtensionSettings): void {
+  render({ tabs, startupTab, tabActions, replaceStarredBoard, starredGrouping }: ExtensionSettings): void {
     const active = document.activeElement;
     const visibleCount = tabs.filter(tab => tab.visible).length;
     this.hint.hidden = visibleCount > 1;
@@ -87,12 +98,17 @@ export class TabSettings {
     const options = [new Option(t('popup.tabs.google'), 'google'), new Option(t('popup.tabs.last'), 'last')];
 
     tabs.forEach(({ id, visible }, index) => {
-      const { row, grip, title, visibility } = this.rows.get(id)!;
+      const { row, grip, title, visibility, actions } = this.rows.get(id)!;
       const name = t(`nav.tab.${id}`);
       if (visible) options.push(new Option(name, id));
-      if (title instanceof HTMLButtonElement) {
-        title.title = t('popup.tabs.options', { name });
-        title.setAttribute('aria-label', title.title);
+      title.title = t('popup.tabs.options', { name });
+      title.setAttribute('aria-label', title.title);
+      for (const [key, input] of actions) {
+        input.checked = tabActions[id][key];
+        input.disabled = id === 'starred' && (
+          !replaceStarredBoard || (key === 'showColumnActions' && starredGrouping === 'single')
+        );
+        input.closest('label')!.classList.toggle('is-disabled', input.disabled);
       }
       grip.title = t('nav.reorder', { name });
       grip.setAttribute('aria-label', grip.title);

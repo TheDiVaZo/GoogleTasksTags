@@ -1,6 +1,8 @@
 import { isLanguageSetting, type LanguageSetting } from '../i18n/detectLanguage';
 import type { BoardGrouping } from '../domain/BoardDefinitions';
-import { DEFAULT_TABS, sanitizeStartupTab, sanitizeTabs, type StartupTab, type TabPreference } from './tabs';
+import {
+  DEFAULT_TABS, sanitizeStartupTab, sanitizeTabs, TAB_IDS, type StartupTab, type TabId, type TabPreference,
+} from './tabs';
 
 export type { LanguageSetting };
 
@@ -8,6 +10,26 @@ export type StarredGrouping = BoardGrouping;
 
 export function isStarredGrouping(value: unknown): value is StarredGrouping {
   return value === 'single' || value === 'lists' || value === 'tags';
+}
+
+export interface TabActions {
+  readonly showQuickDelete: boolean;
+  readonly showColumnActions: boolean;
+}
+
+// Keep actions keyed by tab ID so moving, hiding or restoring a tab cannot reset them.
+function sanitizeTabActions(raw: unknown): Readonly<Record<TabId, TabActions>> {
+  const saved = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {};
+  const actions = {} as Record<TabId, TabActions>;
+  for (const id of TAB_IDS) {
+    const entry = saved[id];
+    const options = entry && typeof entry === 'object' ? entry as Record<string, unknown> : {};
+    actions[id] = Object.freeze({
+      showQuickDelete: options.showQuickDelete !== false,
+      showColumnActions: options.showColumnActions !== false,
+    });
+  }
+  return Object.freeze(actions);
 }
 
 export interface ExtensionSettings {
@@ -21,6 +43,7 @@ export interface ExtensionSettings {
 
   // Navigation and native boards
   tabs: readonly TabPreference[];
+  tabActions: Readonly<Record<TabId, TabActions>>;
   startupTab: StartupTab;
   showNativeTags: boolean;
   showNativeTaskEditor: boolean;
@@ -39,6 +62,7 @@ export const DEFAULT_SETTINGS: Readonly<ExtensionSettings> = Object.freeze({
   language: 'auto',
   defaultListId: '',
   tabs: DEFAULT_TABS,
+  tabActions: sanitizeTabActions(undefined),
   startupTab: 'google',
   showNativeTags: true,
   showNativeTaskEditor: true,
@@ -72,6 +96,7 @@ export function sanitizeSettings(raw: unknown): ExtensionSettings {
     language,
     defaultListId: typeof obj.defaultListId === 'string' ? obj.defaultListId.trim() : DEFAULT_SETTINGS.defaultListId,
     tabs,
+    tabActions: sanitizeTabActions(obj.tabActions),
     startupTab: sanitizeStartupTab(obj.startupTab, tabs),
     showNativeTags: readBool(obj, 'showNativeTags'),
     showNativeTaskEditor: readBool(obj, 'showNativeTaskEditor'),
@@ -114,6 +139,9 @@ export function areSettingsEqual(a: ExtensionSettings, b: ExtensionSettings): bo
     a.startupTab === b.startupTab &&
     a.tabs.length === b.tabs.length &&
     a.tabs.every(({ id, visible }, i) => b.tabs[i]?.id === id && b.tabs[i]?.visible === visible) &&
+    TAB_IDS.every(id =>
+      a.tabActions[id].showQuickDelete === b.tabActions[id].showQuickDelete &&
+      a.tabActions[id].showColumnActions === b.tabActions[id].showColumnActions) &&
     a.showNativeTags === b.showNativeTags &&
     a.showNativeTaskEditor === b.showNativeTaskEditor &&
     a.replaceStarredBoard === b.replaceStarredBoard &&

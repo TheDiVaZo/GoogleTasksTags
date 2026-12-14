@@ -64,6 +64,7 @@ export class Navigation {
       attributeFilter: [
         'style', 'hidden', 'aria-hidden', 'inert', 'aria-current', 'aria-selected',
         'data-is-selected', 'data-task-list-id', 'role', 'jsname', 'tabindex', 'data-gtt-native-nav-hidden',
+        'data-gtt-list-deleted',
       ],
     });
     document.addEventListener('change', this.scheduleSync, true);
@@ -546,6 +547,7 @@ export class Navigation {
 
     const entries: SidebarListVisibilityEntry[] = [];
     for (const option of options) {
+      if (option.hasAttribute('data-gtt-list-deleted')) continue;
       const domListId = option.getAttribute('data-task-list-id')?.trim();
       if (!domListId) {
         continue;

@@ -1,0 +1,36 @@
+.TlMQ8b.gtt-column-actions-host {
+  --gtt-text: var(--gm3-sys-color-on-surface, inherit);
+  --gtt-text-muted: var(--tasks-on-surface-variant, var(--gm3-sys-color-on-surface-variant, inherit));
+  --gtt-hover-bg: color-mix(in srgb, currentColor 8%, transparent);
+  --gtt-accent: var(--gm3-sys-color-primary, #1a73e8);
+  --gtt-danger: var(--gm3-sys-color-error, #d93025);
+  display: flex;
+  align-items: center;
+}
+
+.TlMQ8b.gtt-column-actions-host > h2 {
+  min-width: 0;
+}
+
+.TlMQ8b.gtt-column-actions-host > gtt-list-actions {
+  flex: 0 0 auto;
+  margin-block-start: 8px;
+  margin-inline-start: auto;
+}
+
+/* The menu must stay in its original DOM position for Google's renderer. */
+.TlMQ8b.gtt-column-actions-host:has(> gtt-list-actions) > .UImOoe {
+  order: 1;
+  flex: 0 0 auto;
+  margin-left: 0;
+  padding-inline-start: 2px;
+}
+
+.TlMQ8b.gtt-column-actions-host > .gtt-column-name-input {
+  margin-block-start: 8px;
+  margin-inline-start: 12px;
+}
+
+[data-gtt-list-deleted] {
+  display: none !important;
+}

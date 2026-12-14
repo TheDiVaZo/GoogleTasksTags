@@ -83,6 +83,27 @@ describe('settingsSchema', () => {
 });
 
 describe('navigation settings', () => {
+  it('defaults both actions to visible on every tab and ignores invalid or unknown values', () => {
+    const defaults = sanitizeSettings({ tabs: DEFAULT_TABS, showNativeTaskEditor: false });
+    for (const id of TAB_IDS) {
+      expect(defaults.tabActions[id]).toEqual({ showQuickDelete: true, showColumnActions: true });
+    }
+    expect(defaults.showNativeTaskEditor).toBe(false);
+    const partial = sanitizeSettings({
+      tabActions: {
+        all: { showColumnActions: false, showQuickDelete: 0 },
+        lists: { showQuickDelete: false, showColumnActions: 'false' },
+        tags: null,
+        unknown: { showQuickDelete: false },
+      },
+    });
+    expect(partial.tabActions).toEqual({
+      ...DEFAULT_SETTINGS.tabActions,
+      all: { showQuickDelete: true, showColumnActions: false },
+      lists: { showQuickDelete: false, showColumnActions: true },
+    });
+  });
+
   it('ignores old visibility and column order keys while preserving unrelated choices', () => {
     expect(sanitizeSettings({
       showTagsTab: false, showSearchTab: false, showListsTab: false, tagsSortOrder: 'count_desc',
@@ -127,6 +148,30 @@ describe('navigation settings', () => {
 });
 
 describe('SettingsStore', () => {
+  it('saves tab actions independently across reordering, hidden tabs and Starred grouping changes', async () => {
+    const adapter = createMemoryAdapter();
+    const store = new SettingsStore(adapter);
+    const changed = vi.fn();
+    store.subscribe(changed);
+    const { tabActions } = store.get();
+    const edited = {
+      ...tabActions,
+      all: { ...tabActions.all, showQuickDelete: false },
+      starred: { ...tabActions.starred, showColumnActions: false },
+    };
+    await store.update({ tabActions: edited });
+    expect(changed).toHaveBeenCalledOnce();
+    await store.update({ tabActions: { ...edited } });
+    expect(changed).toHaveBeenCalledOnce();
+    const tabs = reorderTabs(DEFAULT_TABS, 'tags', 'all')
+      .map(tab => ({ ...tab, visible: tab.id !== 'all' }));
+    await store.update({ tabs, replaceStarredBoard: false, starredGrouping: 'lists' });
+    const reopened = new SettingsStore(adapter);
+    expect(await reopened.load()).toMatchObject({ tabs, tabActions: edited });
+    expect((await reopened.update({ replaceStarredBoard: true, tabs: DEFAULT_TABS })).tabActions).toEqual(edited);
+    expect((await reopened.reset()).tabActions).toEqual(DEFAULT_SETTINGS.tabActions);
+  });
+
   it('preserves the selected list ID independently of display preferences and resets to automatic', async () => {
     expect(sanitizeSettings({ defaultListId: 42 }).defaultListId).toBe('');
     const adapter = createMemoryAdapter();
