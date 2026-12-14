@@ -74,7 +74,7 @@ export const V1_TASK_CAPABILITIES: Readonly<TaskActionCapabilities> = Object.fre
   canEditTags: false,
 });
 
-export type ExtensionTab = 'search' | 'tags' | null;
+export type ExtensionTab = 'search' | 'lists' | 'tags' | null;
 
 export interface TagColumnGroup {
   tag: string;

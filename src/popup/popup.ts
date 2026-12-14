@@ -23,6 +23,7 @@ const BOOLEAN_KEYS: readonly BooleanSettingKey[] = [
   'showNativeListsToolbar',
   'showSidebarTagsSection',
   'showSearchTab',
+  'showListsTab',
   'showTagsTab',
   'showListBadge',
   'showListBadgeIcon',

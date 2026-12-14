@@ -108,7 +108,7 @@
 }
 
 /* ==========================================================================
-   Left Navigation Items ("Фильтр задач", "Задачи по тегам")
+   Custom tabs in the left navigation
    ========================================================================== */
 .gtt-nav-list {
   position: relative;
@@ -442,9 +442,9 @@
 }
 
 /* ==========================================================================
-   Tags View ("Задачи по тегам") — matches "Все задачи" horizontal board
+   Horizontal boards grouped by lists or tags
    ========================================================================== */
-.gtt-tags-view {
+.gtt-grouped-view {
   flex: 1 1 auto;
   min-height: 0;
   display: flex;
@@ -476,7 +476,7 @@
   align-items: center;
 }
 
-.gtt-tags-board {
+.gtt-board-columns {
   flex: 1 1 auto;
   min-height: 0;
   display: flex;
@@ -489,7 +489,7 @@
 }
 
 /* ==========================================================================
-   Task Column (shared by SearchView and TagsView)
+   Task Column (shared by SearchView and GroupedBoardView)
    Dynamic height up to viewport max, then scrolls internally
    ========================================================================== */
 .gtt-column {

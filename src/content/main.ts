@@ -18,7 +18,7 @@ import { createAuthBanner } from '../ui/AuthBanner';
 import type { BoardToolbarOptions } from '../ui/BoardToolbar';
 import { closeAllFloatingPopups, syncAllFloatingPopupThemes } from '../ui/popupManager';
 import { SearchView } from '../ui/SearchView';
-import { TagsView } from '../ui/TagsView';
+import { GroupedBoardView } from '../ui/GroupedBoardView';
 
 type AppState =
   | { status: 'ready' }
@@ -46,8 +46,11 @@ class GoogleTasksTagsApp {
   private readonly navigation: Navigation;
   private readonly pageObserver: PageObserver;
 
-  private readonly searchView: SearchView;
-  private readonly tagsView: TagsView;
+  private readonly views: {
+    search: SearchView;
+    lists: GroupedBoardView;
+    tags: GroupedBoardView;
+  };
 
   private rootEl: HTMLElement | null = null;
   private viewSlotEl: HTMLElement | null = null;
@@ -123,21 +126,19 @@ class GoogleTasksTagsApp {
       void this.loadTasks(true);
     };
 
-    this.searchView = new SearchView({
-      board: this.boardOptions('search'),
+    const shared = {
       store: this.store,
       taskService: this.taskService,
       onRefresh: handleRefresh,
       onNotify: handleNotify,
-    });
-
-    this.tagsView = new TagsView({
-      board: this.boardOptions('tags'),
-      store: this.store,
-      taskService: this.taskService,
-      onRefresh: handleRefresh,
-      onNotify: handleNotify,
-    });
+    };
+    const grouped = (grouping: 'lists' | 'tags') =>
+      new GroupedBoardView({ ...shared, grouping, board: this.boardOptions(grouping) });
+    this.views = {
+      search: new SearchView({ ...shared, board: this.boardOptions('search') }),
+      lists: grouped('lists'),
+      tags: grouped('tags'),
+    };
 
     this.pageObserver = new PageObserver((active) => {
       if (active) {
@@ -302,6 +303,7 @@ class GoogleTasksTagsApp {
 
     this.navigation.setVisibilitySettings({
       showSearchTab: settings.showSearchTab,
+      showListsTab: settings.showListsTab,
       showTagsTab: settings.showTagsTab,
       showSidebarTagsSection: settings.showSidebarTagsSection,
     });
@@ -312,23 +314,20 @@ class GoogleTasksTagsApp {
       showNativeListsToolbar: settings.showNativeListsToolbar,
     });
 
-    this.searchView.setSettings({
+    const badgeSettings = {
       showListBadge: settings.showListBadge,
       showListBadgeIcon: settings.showListBadgeIcon,
-    });
-
-    this.tagsView.setSettings({
-      tagsSortOrder: settings.tagsSortOrder,
-      showListBadge: settings.showListBadge,
-      showListBadgeIcon: settings.showListBadgeIcon,
-    });
+    };
+    const boardSettings = { ...badgeSettings, tagsSortOrder: settings.tagsSortOrder };
+    this.views.search.setSettings(badgeSettings);
+    this.views.lists.setSettings(boardSettings);
+    this.views.tags.setSettings(boardSettings);
 
     if (localeChanged) {
       closeAllFloatingPopups();
       this.navigation.refreshLocale();
       this.nativeTagRenderer.refreshLocale();
-      this.searchView.refreshLocale();
-      this.tagsView.refreshLocale();
+      for (const view of Object.values(this.views)) view.refreshLocale();
       this.renderActiveView();
     }
 
@@ -537,7 +536,7 @@ class GoogleTasksTagsApp {
 
     if (tab === 'search') {
       requestAnimationFrame(() => {
-        this.searchView.focusInput();
+        this.views.search.focusInput();
       });
     }
   }
@@ -714,16 +713,10 @@ class GoogleTasksTagsApp {
       return;
     }
 
-    if (tab === 'search') {
-      this.searchView.update();
-      if (this.viewSlotEl.firstElementChild !== this.searchView.getElement()) {
-        this.viewSlotEl.replaceChildren(this.searchView.getElement());
-      }
-    } else if (tab === 'tags') {
-      this.tagsView.update();
-      if (this.viewSlotEl.firstElementChild !== this.tagsView.getElement()) {
-        this.viewSlotEl.replaceChildren(this.tagsView.getElement());
-      }
+    const view = this.views[tab];
+    view.update();
+    if (this.viewSlotEl.firstElementChild !== view.getElement()) {
+      this.viewSlotEl.replaceChildren(view.getElement());
     }
   }
 

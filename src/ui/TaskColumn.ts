@@ -19,7 +19,7 @@ export interface TaskColumnProps {
   availableTags: string[];
   availableLists: GoogleTaskList[];
   emptyMessage: string;
-  variant: 'single' | 'board';
+  variant: 'single' | 'tags' | 'lists';
   taskService: TaskService;
   onNotify: (message: string, tone?: 'info' | 'error') => void;
   headerExtra?: HTMLElement;
@@ -65,7 +65,7 @@ export class TaskColumn {
     const heading = document.createElement('h2');
     heading.className = 'gtt-column-title';
     heading.textContent = title;
-    if (variant === 'board') bindTagColor(heading, title);
+    if (variant === 'tags') bindTagColor(heading, title);
     titleWrap.appendChild(heading);
 
     const countBadge = document.createElement('span');

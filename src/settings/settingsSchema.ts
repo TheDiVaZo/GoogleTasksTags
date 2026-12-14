@@ -13,8 +13,9 @@ export interface ExtensionSettings {
   showNativeListsToolbar: boolean;
   showSidebarTagsSection: boolean;
 
-  // Custom tabs ("Фильтр задач" & "Задачи по тегам")
+  // Custom tabs
   showSearchTab: boolean;
+  showListsTab: boolean;
   showTagsTab: boolean;
   tagsSortOrder: TagsSortOrder;
   showListBadge: boolean;
@@ -32,6 +33,7 @@ export const DEFAULT_SETTINGS: Readonly<ExtensionSettings> = Object.freeze({
   showNativeListsToolbar: true,
   showSidebarTagsSection: true,
   showSearchTab: true,
+  showListsTab: true,
   showTagsTab: true,
   tagsSortOrder: 'asc',
   showListBadge: true,
@@ -67,6 +69,7 @@ export function sanitizeSettings(raw: unknown): ExtensionSettings {
     showNativeListsToolbar: readBool(obj, 'showNativeListsToolbar'),
     showSidebarTagsSection: readBool(obj, 'showSidebarTagsSection'),
     showSearchTab: readBool(obj, 'showSearchTab'),
+    showListsTab: readBool(obj, 'showListsTab'),
     showTagsTab: readBool(obj, 'showTagsTab'),
     tagsSortOrder,
     showListBadge: readBool(obj, 'showListBadge'),
@@ -103,6 +106,7 @@ export function areSettingsEqual(a: ExtensionSettings, b: ExtensionSettings): bo
     a.showNativeListsToolbar === b.showNativeListsToolbar &&
     a.showSidebarTagsSection === b.showSidebarTagsSection &&
     a.showSearchTab === b.showSearchTab &&
+    a.showListsTab === b.showListsTab &&
     a.showTagsTab === b.showTagsTab &&
     a.tagsSortOrder === b.tagsSortOrder &&
     a.showListBadge === b.showListBadge &&

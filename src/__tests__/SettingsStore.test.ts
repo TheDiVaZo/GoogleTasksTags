@@ -74,6 +74,19 @@ describe('settingsSchema', () => {
 });
 
 describe('SettingsStore', () => {
+  it('shows the list board by default and saves its visibility independently of other tabs', async () => {
+    const adapter = createMemoryAdapter();
+    adapter.data.set(SETTINGS_STORAGE_KEY, { showTagsTab: false });
+    const store = new SettingsStore(adapter);
+    expect((await store.load()).showListsTab).toBe(true);
+    await store.update({ showListsTab: false });
+    const reopened = new SettingsStore(adapter);
+    expect(await reopened.load()).toMatchObject({
+      showSearchTab: true, showListsTab: false, showTagsTab: false,
+    });
+    expect((await reopened.reset()).showListsTab).toBe(true);
+  });
+
   it('loads, updates, resets, and persists settings via adapter', async () => {
     const adapter = createMemoryAdapter();
     adapter.data.set(SETTINGS_STORAGE_KEY, { showNativeListsToolbar: false });

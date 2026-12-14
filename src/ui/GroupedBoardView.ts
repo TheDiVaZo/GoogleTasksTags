@@ -9,13 +9,14 @@ import { BoardToolbar, type BoardToolbarOptions } from './BoardToolbar';
 import { Icons } from './icons';
 import { TaskColumn } from './TaskColumn';
 
-export interface TagsViewSettings {
+export interface GroupedBoardViewSettings {
   tagsSortOrder: TagsSortOrder;
   showListBadge: boolean;
   showListBadgeIcon: boolean;
 }
 
-export interface TagsViewProps {
+export interface GroupedBoardViewProps {
+  grouping: 'lists' | 'tags';
   board: BoardToolbarOptions;
   store: TaskStore;
   taskService: TaskService;
@@ -23,27 +24,23 @@ export interface TagsViewProps {
   onNotify: (message: string, tone?: 'info' | 'error') => void;
 }
 
-/**
- * "Tasks by Tags" tab view:
- * Horizontal board of columns matching Google Tasks' "All tasks" view,
- * with one column per unique tag from parent tasks.
- */
-export class TagsView {
+/** Horizontal task board shared by the list and tag tabs. */
+export class GroupedBoardView {
   private readonly groupingService = new TaskGroupingService();
   private readonly controls: BoardToolbar;
   private readonly root: HTMLElement;
   private readonly toolbarStatus: HTMLElement;
   private readonly refreshBtn: HTMLButtonElement;
   private readonly boardHost: HTMLElement;
-  private settings: TagsViewSettings = {
+  private settings: GroupedBoardViewSettings = {
     tagsSortOrder: 'asc',
     showListBadge: true,
     showListBadgeIcon: true,
   };
 
-  constructor(private readonly props: TagsViewProps) {
+  constructor(private readonly props: GroupedBoardViewProps) {
     this.root = document.createElement('div');
-    this.root.className = 'gtt-tags-view';
+    this.root.className = `gtt-grouped-view gtt-${props.grouping}-view`;
 
     const toolbar = document.createElement('div');
     toolbar.className = 'gtt-tags-toolbar';
@@ -53,7 +50,7 @@ export class TagsView {
 
     const iconWrap = document.createElement('span');
     iconWrap.className = 'gtt-tags-toolbar-icon';
-    iconWrap.appendChild(Icons.labelTag(18));
+    iconWrap.appendChild(props.grouping === 'tags' ? Icons.labelTag(18) : Icons.list(18));
     headingGroup.appendChild(iconWrap);
 
     this.toolbarStatus = document.createElement('span');
@@ -75,7 +72,7 @@ export class TagsView {
     this.root.appendChild(this.controls.getElement());
 
     this.boardHost = document.createElement('div');
-    this.boardHost.className = 'gtt-tags-board';
+    this.boardHost.className = 'gtt-board-columns';
     this.root.appendChild(this.boardHost);
     this.applyStaticTexts();
   }
@@ -84,9 +81,9 @@ export class TagsView {
     return this.root;
   }
 
-  setSettings(settings: TagsViewSettings): void {
+  setSettings(settings: GroupedBoardViewSettings): void {
     const changed =
-      this.settings.tagsSortOrder !== settings.tagsSortOrder ||
+      (this.props.grouping === 'tags' && this.settings.tagsSortOrder !== settings.tagsSortOrder) ||
       this.settings.showListBadge !== settings.showListBadge ||
       this.settings.showListBadgeIcon !== settings.showListBadgeIcon;
     if (!changed) {
@@ -110,21 +107,21 @@ export class TagsView {
     const tree = this.props.store.getTaskTree();
     const settings = this.props.board.getSettings();
     const query = this.props.board.getQuery();
-    // Each tag column is a subsequence of the same sorted list, even for multi-tag cards.
+    // Each column retains the board's sort order, including ties and multi-tag cards.
     const matches = applyBoardView(tree, settings, query);
     const expanded = new Set(matches.filter(m => m.matchedInSubtask).map(m => m.node));
-    const groups = this.groupingService.groupByTags(
-      matches.map(m => m.node),
-      this.settings.tagsSortOrder,
-      settings.hideEmpty ? [] : tree,
-    );
-    const availableTags = Array.from(this.props.store.getAllTagCounts().keys());
-    const availableLists = this.props.store.getSnapshot().lists;
+    const nodes = matches.map(m => m.node);
+    const byTags = this.props.grouping === 'tags';
+    const groups = byTags
+      ? this.groupingService.groupByTags(nodes, this.settings.tagsSortOrder, settings.hideEmpty ? [] : tree)
+      : this.groupingService.groupByLists(nodes, this.props.store.getVisibleLists(), settings.hideEmpty);
 
-    this.toolbarStatus.textContent = t('column.tags.count_title', { number: groups.length });
+    this.toolbarStatus.textContent = t(byTags ? 'column.tags.count_title' : 'column.list.count_title', {
+      number: groups.length,
+    });
 
     if (groups.length === 0) {
-      if (tree.some(node => node.task.tags.length) || query.trim() || settings.filters.children.length) {
+      if (!byTags || tree.some(node => node.task.tags.length) || query.trim() || settings.filters.children.length) {
         const message = document.createElement('div');
         message.className = 'gtt-empty-state';
         message.textContent = t('board.empty');
@@ -135,11 +132,14 @@ export class TagsView {
       return;
     }
 
+    const availableTags = Array.from(this.props.store.getAllTagCounts().keys());
+    // The list picker must still offer lists hidden in the sidebar.
+    const availableLists = this.props.store.getSnapshot().lists;
     const fragment = document.createDocumentFragment();
     for (const group of groups) {
       const column = new TaskColumn({
-        columnKey: `tag:${group.tag}`,
-        title: group.tag,
+        columnKey: 'tag' in group ? `tag:${group.tag}` : `list:${group.list.id}`,
+        title: 'tag' in group ? group.tag : group.list.title || t('task.default_list'),
         items: group.nodes.map((node) => ({ node, forceExpandSubtasks: expanded.has(node) })),
         highlightQuery: query,
         capabilities: V1_TASK_CAPABILITIES,
@@ -148,7 +148,7 @@ export class TagsView {
         availableTags,
         availableLists,
         emptyMessage: t('board.empty'),
-        variant: 'board',
+        variant: this.props.grouping,
         taskService: this.props.taskService,
         onNotify: this.props.onNotify,
       });

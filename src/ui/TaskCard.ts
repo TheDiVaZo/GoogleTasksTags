@@ -29,7 +29,7 @@ export interface TaskCardProps {
 }
 
 /**
- * Reusable task card component shared by SearchView ("Фильтр задач") and TagsView ("Задачи по тегам").
+ * Task card shared by the search view and boards grouped by list or tag.
  * Renders parent task, interactive tag chips, clickable list badge, due date chip, action toolbar,
  * floating due-date/tag/list picker popups, inline subtask creation form, and nested subtasks.
  */

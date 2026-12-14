@@ -7,9 +7,15 @@ import { bindTagColor } from '../ui/tagColors';
 
 const STARRED_LABELS = new Set(['помеченные', 'starred', 'избранные']);
 const ALL_TASKS_LABELS = new Set(['все задачи', 'all tasks']);
+const CUSTOM_TABS = [
+  { id: 'search', setting: 'showSearchTab', icon: Icons.filterSearch },
+  { id: 'lists', setting: 'showListsTab', icon: Icons.list },
+  { id: 'tags', setting: 'showTagsTab', icon: Icons.labelTag },
+] as const;
 
 export interface NavigationVisibilitySettings {
   showSearchTab: boolean;
+  showListsTab: boolean;
   showTagsTab: boolean;
   showSidebarTagsSection: boolean;
 }
@@ -22,7 +28,7 @@ interface NavAnchor {
 }
 
 /**
- * Integrates "Фильтр задач" and "Задачи по тегам" plus the collapsible "Теги" filter section
+ * Integrates custom tabs and the collapsible "Теги" filter section
  * directly into Google Tasks' left navigation sidebar, mirroring native styles, hover states,
  * and active styling while remaining resilient to SPA re-renders.
  */
@@ -32,14 +38,14 @@ export class Navigation {
   private sidebarClickAbort: AbortController | null = null;
   private attachedSidebar: HTMLElement | null = null;
   private navListEl: HTMLElement | null = null;
-  private searchNavBtn: HTMLElement | null = null;
-  private tagsNavBtn: HTMLElement | null = null;
+  private readonly navButtons = new Map<NonNullable<ExtensionTab>, HTMLElement>();
   private tagsSectionEl: HTMLElement | null = null;
   private tagsListEl: HTMLElement | null = null;
   private tagsSectionExpanded = true;
   private tagFilterItems: TagFilterItem[] = [];
   private visibilitySettings: NavigationVisibilitySettings = {
     showSearchTab: true,
+    showListsTab: true,
     showTagsTab: true,
     showSidebarTagsSection: true,
   };
@@ -131,8 +137,7 @@ export class Navigation {
     document
       .querySelectorAll('[data-gtt-nav-list], [data-gtt-nav-item], [data-gtt-tags-section]')
       .forEach((el) => el.remove());
-    this.searchNavBtn = null;
-    this.tagsNavBtn = null;
+    this.navButtons.clear();
   }
 
   getActiveTab(): ExtensionTab {
@@ -161,8 +166,7 @@ export class Navigation {
 
   setVisibilitySettings(settings: NavigationVisibilitySettings): void {
     const changed =
-      this.visibilitySettings.showSearchTab !== settings.showSearchTab ||
-      this.visibilitySettings.showTagsTab !== settings.showTagsTab ||
+      CUSTOM_TABS.some(({ setting }) => this.visibilitySettings[setting] !== settings[setting]) ||
       this.visibilitySettings.showSidebarTagsSection !== settings.showSidebarTagsSection;
     if (!changed) {
       return;
@@ -170,10 +174,7 @@ export class Navigation {
 
     this.visibilitySettings = { ...settings };
 
-    if (
-      (this.activeTab === 'search' && !this.visibilitySettings.showSearchTab) ||
-      (this.activeTab === 'tags' && !this.visibilitySettings.showTagsTab)
-    ) {
+    if (CUSTOM_TABS.some(({ id, setting }) => this.activeTab === id && !settings[setting])) {
       this.setActiveTab(null, true);
     }
 
@@ -188,22 +189,12 @@ export class Navigation {
   }
 
   refreshLocale(): void {
-    if (this.searchNavBtn) {
-      const searchLabel = t('nav.tab.search');
-      this.searchNavBtn.setAttribute('aria-label', searchLabel);
-      const labelEl = this.searchNavBtn.querySelector<HTMLElement>('.gtt-nav-label');
-      if (labelEl) {
-        labelEl.textContent = searchLabel;
-      }
-    }
-
-    if (this.tagsNavBtn) {
-      const tagsLabel = t('nav.tab.tags');
-      this.tagsNavBtn.setAttribute('aria-label', tagsLabel);
-      const labelEl = this.tagsNavBtn.querySelector<HTMLElement>('.gtt-nav-label');
-      if (labelEl) {
-        labelEl.textContent = tagsLabel;
-      }
+    for (const [tab, button] of this.navButtons) {
+      const label = t(`nav.tab.${tab}`);
+      button.title = label;
+      button.setAttribute('aria-label', label);
+      const labelEl = button.querySelector<HTMLElement>('.gtt-nav-label');
+      if (labelEl) labelEl.textContent = label;
     }
 
     if (this.tagsSectionEl) {
@@ -305,14 +296,12 @@ export class Navigation {
   private isNavMounted(): boolean {
     if (
       !this.navListEl?.isConnected ||
-      !this.searchNavBtn?.isConnected ||
-      !this.tagsNavBtn?.isConnected
+      CUSTOM_TABS.some(({ id }) => !this.navButtons.get(id)?.isConnected)
     ) {
       return false;
     }
 
-    const anyCustomTabVisible =
-      this.visibilitySettings.showSearchTab || this.visibilitySettings.showTagsTab;
+    const anyCustomTabVisible = CUSTOM_TABS.some(({ setting }) => this.visibilitySettings[setting]);
     if (anyCustomTabVisible && !this.isElementVisible(this.navListEl)) {
       return false;
     }
@@ -332,15 +321,12 @@ export class Navigation {
   }
 
   private applyNavVisibility(): void {
-    const { showSearchTab, showTagsTab } = this.visibilitySettings;
-    if (this.searchNavBtn) {
-      this.searchNavBtn.hidden = !showSearchTab;
-    }
-    if (this.tagsNavBtn) {
-      this.tagsNavBtn.hidden = !showTagsTab;
+    for (const { id, setting } of CUSTOM_TABS) {
+      const button = this.navButtons.get(id);
+      if (button) button.hidden = !this.visibilitySettings[setting];
     }
     if (this.navListEl) {
-      this.navListEl.hidden = !showSearchTab && !showTagsTab;
+      this.navListEl.hidden = !CUSTOM_TABS.some(({ setting }) => this.visibilitySettings[setting]);
     }
   }
 
@@ -367,6 +353,7 @@ export class Navigation {
 
     // Remove any stale duplicates before inserting cleanly
     this.detachNavThemes();
+    this.navButtons.clear();
     this.navListEl?.remove();
     document.querySelectorAll('[data-gtt-nav-list], [data-gtt-nav-item]').forEach((el) => el.remove());
 
@@ -383,23 +370,11 @@ export class Navigation {
       navList.setAttribute('role', 'menu');
     }
 
-    const searchBtn = this.createNavItem(
-      'search',
-      t('nav.tab.search'),
-      Icons.filterSearch(20),
-      anchor,
-      useListItem,
-    );
-    const tagsBtn = this.createNavItem(
-      'tags',
-      t('nav.tab.tags'),
-      Icons.labelTag(20),
-      anchor,
-      useListItem,
-    );
-
-    navList.appendChild(searchBtn);
-    navList.appendChild(tagsBtn);
+    for (const { id, icon } of CUSTOM_TABS) {
+      const button = this.createNavItem(id, t(`nav.tab.${id}`), icon(20), anchor, useListItem);
+      navList.appendChild(button);
+      this.navButtons.set(id, button);
+    }
 
     // Mount OUTSIDE Google's Wiz/Incremental-DOM managed <ul role="menu"> wrapper so
     // switching between "Все задачи" and "Помеченные" never deletes our custom tabs.
@@ -430,13 +405,12 @@ export class Navigation {
     }
 
     if (this.themeAdapter) {
-      this.themeDetachers.push(this.themeAdapter.attach(searchBtn));
-      this.themeDetachers.push(this.themeAdapter.attach(tagsBtn));
+      for (const button of this.navButtons.values()) {
+        this.themeDetachers.push(this.themeAdapter.attach(button));
+      }
     }
 
     this.navListEl = navList;
-    this.searchNavBtn = searchBtn;
-    this.tagsNavBtn = tagsBtn;
     this.applyNavVisibility();
     this.bindSidebarNativeClicks(anchor.sidebarContainer);
     this.updateButtonStates();
@@ -735,7 +709,7 @@ export class Navigation {
   }
 
   private createNavItem(
-    tab: 'search' | 'tags',
+    tab: NonNullable<ExtensionTab>,
     label: string,
     icon: SVGSVGElement,
     anchor: NavAnchor,
@@ -752,6 +726,7 @@ export class Navigation {
     }
     el.className = 'gtt-nav-item';
     el.dataset.gttNavItem = tab;
+    el.title = label;
     el.setAttribute('aria-label', label);
 
     const rowStyle = window.getComputedStyle(anchor.anchorButton);
@@ -831,15 +806,10 @@ export class Navigation {
   }
 
   private updateButtonStates(): void {
-    if (this.searchNavBtn) {
-      const active = this.activeTab === 'search';
-      this.searchNavBtn.classList.toggle('gtt-nav-item-active', active);
-      this.searchNavBtn.setAttribute('aria-current', active ? 'true' : 'false');
-    }
-    if (this.tagsNavBtn) {
-      const active = this.activeTab === 'tags';
-      this.tagsNavBtn.classList.toggle('gtt-nav-item-active', active);
-      this.tagsNavBtn.setAttribute('aria-current', active ? 'true' : 'false');
+    for (const [id, button] of this.navButtons) {
+      const active = this.activeTab === id;
+      button.classList.toggle('gtt-nav-item-active', active);
+      button.setAttribute('aria-current', active ? 'true' : 'false');
     }
   }
 
