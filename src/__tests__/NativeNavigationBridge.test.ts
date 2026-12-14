@@ -18,7 +18,20 @@ function element(tagName: string) {
 }
 
 function drawer() {
-  const page = element('DIV');
+  const dialog = {
+    visible: false,
+    checkVisibility: () => dialog.visible,
+  };
+  const overlay = {
+    matches: () => false,
+    querySelector: (selector: string) => selector.includes('[aria-modal="true"]') ? dialog : null,
+  };
+  const page = {
+    ...element('C-WIZ'),
+    parentElement: { children: [overlay] },
+    querySelector: (selector: string): object | null => selector.includes('[role="navigation"]') ? sidebar : null,
+    dialog,
+  };
   const wrapper = { ...element('DIV'), childElementCount: 1 };
   const menu = {
     ...element('UL'), childElementCount: 2, parentElement: wrapper,
@@ -43,8 +56,16 @@ function drawer() {
   const starred = button('starПомеченные', 'igjuKf');
   all.attrs.set('aria-current', 'page');
   const sidebar = {
-    ...element('DIV'), closest: () => null, checkVisibility: () => true,
+    ...element('DIV'), checkVisibility: () => true,
+    closest(selector: string): object | null {
+      if (selector.includes('[hidden]') && page.hasAttribute('hidden')) return page;
+      if (selector.includes('[inert]') && page.hasAttribute('inert')) return page;
+      if (!selector.includes('[aria-hidden="true"]')) return null;
+      if (this.attrs.get('aria-hidden') === 'true') return this;
+      return page.attrs.get('aria-hidden') === 'true' ? page : null;
+    },
     contains: (node: object) => node !== page,
+    querySelector: () => null,
     querySelectorAll: () => [create, list, all, starred],
   };
   return { page, wrapper, menu, sidebar, all, starred, create, list };
@@ -84,6 +105,37 @@ describe('native navigation bridge', () => {
     bridge.restore();
     expect(menu.hasAttribute(marker)).toBe(false);
     expect(all.attrs.get('aria-current')).toBe('false');
+  });
+
+  it('keeps the menu mounted while Google masks the page behind the Create dialog', () => {
+    const { bridge, page, menu } = setup();
+    const anchor = bridge.locate();
+    expect(bridge.hide()).toBe(true);
+    page.dialog.visible = true;
+    page.attrs.set('aria-hidden', 'true');
+    expect(bridge.isMounted()).toBe(true);
+    expect(bridge.locate()).toBe(anchor);
+    expect(menu.hasAttribute(marker)).toBe(true);
+    expect(page.attrs.get('aria-hidden')).toBe('true');
+    page.attrs.delete('aria-hidden');
+    page.dialog.visible = false;
+    expect(bridge.locate()).toBe(anchor);
+    expect(bridge.current()).toBe('all');
+  });
+
+  it('rejects an inactive page or drawer even when a dialog exists', () => {
+    const { bridge, page, sidebar } = setup();
+    page.attrs.set('aria-hidden', 'true');
+    expect(bridge.locate()).toBeNull();
+    page.dialog.visible = true;
+    sidebar.attrs.set('aria-hidden', 'true');
+    expect(bridge.locate()).toBeNull();
+    sidebar.attrs.delete('aria-hidden');
+    for (const attr of ['hidden', 'inert']) {
+      page.attrs.set(attr, '');
+      expect(bridge.locate()).toBeNull();
+      page.attrs.delete(attr);
+    }
   });
 
   it('keeps the same menu when the outer Google page switches to ~starred and back', () => {

@@ -1,5 +1,6 @@
 import type { NativeTabId } from '../settings/tabs';
 import { simulateUserClick } from './DomBridge';
+import { isHiddenNativeRegion } from './NativeVisibility';
 
 const HIDDEN = 'data-gtt-native-nav-hidden';
 const CURRENT = '[aria-current="true"], [aria-current="page"], [aria-selected="true"]';
@@ -150,7 +151,7 @@ export class NativeNavigationBridge {
     const navs = document.querySelectorAll<HTMLElement>('nav, [role="navigation"]');
     let collapsed: Binding | null = null;
     for (const nav of Array.from(navs).reverse()) {
-      if (nav.closest('.gtt-root, [data-gtt-nav-list], [hidden], [aria-hidden="true"], [inert]')) continue;
+      if (nav.closest('[data-gtt-nav-list]') || isHiddenNativeRegion(nav)) continue;
       const binding = findBinding(nav);
       if (!binding) continue;
       if (nav.checkVisibility({ checkVisibilityCSS: true })) return binding;
