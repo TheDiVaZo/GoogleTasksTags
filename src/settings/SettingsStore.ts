@@ -8,52 +8,177 @@ import {
   SETTINGS_STORAGE_KEY,
 } from './settingsSchema';
 
+type StorageAreaName = 'sync' | 'local' | 'memory';
+
 export interface SettingsStorageAdapter {
   get(key: string): Promise<unknown>;
   set(key: string, value: unknown): Promise<void>;
   remove(key: string): Promise<void>;
   onChange?(listener: (changes: Record<string, { newValue?: unknown }>) => void): () => void;
+  areaFor?(key: string): StorageAreaName;
+}
+
+// A rejected sync write can leave an older value readable in sync, even after a reload.
+const pendingKey = (key: string): string => `${key}_pending`;
+
+async function readArea(
+  area: chrome.storage.StorageArea | undefined,
+  keys: string | string[],
+): Promise<Record<string, unknown> | undefined> {
+  try {
+    return await area?.get<Record<string, unknown>>(keys);
+  } catch {
+    // An empty result is a successful read. Only a missing or failing area returns undefined.
+    return undefined;
+  }
 }
 
 export class ChromeSyncStorageAdapter implements SettingsStorageAdapter {
+  private readonly areas = new Map<string, StorageAreaName>();
+
+  areaFor(key: string): StorageAreaName {
+    const storage = globalThis.chrome?.storage;
+    return this.areas.get(key) ?? (storage?.sync ? 'sync' : storage?.local ? 'local' : 'memory');
+  }
+
   async get(key: string): Promise<unknown> {
-    if (typeof chrome === 'undefined' || !chrome.storage?.sync) {
-      return undefined;
+    const storage = globalThis.chrome?.storage;
+    const pending = pendingKey(key);
+    const pendingTags = pendingKey(HIDDEN_TAGS_STORAGE_KEY);
+    const keys = key === SETTINGS_STORAGE_KEY ? [key, pending, pendingTags] : [key, pending];
+    const [synced, local] = await Promise.all([
+      readArea(storage?.sync, key),
+      readArea(storage?.local, keys),
+    ]);
+
+    // Retry a failed deletion even when the user has disabled hidden-tag persistence.
+    if (storage?.sync && local?.[pendingTags] === 'remove') {
+      await this.remove(HIDDEN_TAGS_STORAGE_KEY).catch(() => {});
+      if (key === HIDDEN_TAGS_STORAGE_KEY) {
+        return undefined;
+      }
     }
-    const data = await chrome.storage.sync.get(key);
-    return data[key];
+
+    if (synced && !local?.[pending]) {
+      this.areas.set(key, 'sync');
+      return synced[key];
+    }
+    if (local) {
+      this.areas.set(key, 'local');
+      return local[key];
+    }
+    this.areas.set(key, 'memory');
+    throw new Error('Settings storage unavailable');
   }
 
-  async set(key: string, value: unknown): Promise<void> {
-    if (typeof chrome === 'undefined' || !chrome.storage?.sync) {
-      return;
-    }
-    await chrome.storage.sync.set({ [key]: value });
+  set(key: string, value: unknown): Promise<void> {
+    return this.write(key, value);
   }
 
-  async remove(key: string): Promise<void> {
-    if (typeof chrome === 'undefined' || !chrome.storage?.sync) {
+  remove(key: string): Promise<void> {
+    return this.write(key, undefined);
+  }
+
+  private async trySyncWrite(key: string, value: unknown): Promise<boolean> {
+    const sync = globalThis.chrome?.storage?.sync;
+    if (!sync) {
+      return false;
+    }
+    try {
+      if (value === undefined) {
+        await sync.remove(key);
+      } else {
+        // Do not discard the local value until sync can be read again.
+        if (this.areaFor(key) === 'local') {
+          await sync.get(key);
+        }
+        await sync.set({ [key]: value });
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private async write(key: string, value: unknown): Promise<void> {
+    const local = globalThis.chrome?.storage?.local;
+    const pending = pendingKey(key);
+    if (await this.trySyncWrite(key, value)) {
+      this.areas.set(key, 'sync');
+      // Cleaning up a previous fallback is independent of the successful sync write.
+      await local?.remove([key, pending]);
       return;
     }
-    await chrome.storage.sync.remove(key);
+
+    this.areas.set(key, 'memory');
+    if (!local) {
+      return;
+    }
+    if (value === undefined) {
+      await local.remove(key);
+      // Keep only a deletion marker so an old synced filter cannot reappear.
+      await local.set({ [pending]: 'remove' });
+    } else {
+      await local.set({ [key]: value, [pending]: 'set' });
+    }
+    this.areas.set(key, 'local');
   }
 
   onChange(listener: (changes: Record<string, { newValue?: unknown }>) => void): () => void {
-    if (typeof chrome === 'undefined' || !chrome.storage?.onChanged) {
+    const storage = globalThis.chrome?.storage;
+    const events = storage?.onChanged;
+    if (!events) {
       return () => {};
     }
+    let active = true;
+    const resumeSync = async (key: string): Promise<void> => {
+      // A failed read may have recovered, but an unsaved local edit still takes priority.
+      const pending = pendingKey(key);
+      const [data, local] = await Promise.all([
+        readArea(storage.sync, key),
+        readArea(storage.local, pending),
+      ]);
+      if (active && data && !local?.[pending] && this.areaFor(key) === 'local') {
+        this.areas.set(key, 'sync');
+        listener({ [key]: { newValue: data[key] } });
+      }
+    };
     const handler = (
       changes: Record<string, chrome.storage.StorageChange>,
       areaName: string,
     ): void => {
-      if (areaName !== 'sync') {
+      if (areaName !== 'sync' && areaName !== 'local') {
         return;
       }
-      listener(changes);
+      const relevant: Record<string, chrome.storage.StorageChange> = {};
+      for (const key of [SETTINGS_STORAGE_KEY, HIDDEN_TAGS_STORAGE_KEY]) {
+        const change = changes[key];
+        const marker = changes[pendingKey(key)];
+        const usingLocal = this.areaFor(key) === 'local';
+        // The marker can disappear without a sync event if the synced value didn't change.
+        const resumed = areaName === 'sync' ? change : marker && !marker.newValue;
+        if (usingLocal && resumed) {
+          if (storage.sync) {
+            void resumeSync(key);
+          }
+          continue;
+        }
+        if (areaName === 'local' && !usingLocal && !marker?.newValue) {
+          continue;
+        }
+        if (change || (marker?.newValue === 'remove' && !usingLocal)) {
+          this.areas.set(key, areaName);
+          relevant[key] = change ?? {};
+        }
+      }
+      if (Object.keys(relevant).length > 0) {
+        listener(relevant);
+      }
     };
-    chrome.storage.onChanged.addListener(handler);
+    events.addListener(handler);
     return () => {
-      chrome.storage.onChanged.removeListener(handler);
+      active = false;
+      events.removeListener(handler);
     };
   }
 }
@@ -62,7 +187,7 @@ type SettingsListener = (settings: ExtensionSettings) => void;
 type HiddenTagsListener = (tags: string[]) => void;
 
 /**
- * Reactive settings store backed by `chrome.storage.sync` (via SettingsStorageAdapter).
+ * Reactive settings store backed by Chrome sync storage with a local fallback.
  * Only stores lightweight UI preferences and optional hidden-tag filter names — never task content or tokens.
  */
 export class SettingsStore {
@@ -75,6 +200,10 @@ export class SettingsStore {
 
   get(): ExtensionSettings {
     return { ...this.current };
+  }
+
+  get storageArea(): StorageAreaName {
+    return this.storage.areaFor?.(SETTINGS_STORAGE_KEY) ?? 'memory';
   }
 
   async load(): Promise<ExtensionSettings> {
@@ -96,18 +225,14 @@ export class SettingsStore {
     } catch {
       // Non-fatal: keep optimistic in-memory settings
     }
+    if (patch.persistHiddenTags === false) {
+      await this.clearHiddenTags();
+    }
     return this.get();
   }
 
   async reset(): Promise<ExtensionSettings> {
-    const next: ExtensionSettings = { ...DEFAULT_SETTINGS };
-    this.applyNext(next);
-    try {
-      await this.storage.set(SETTINGS_STORAGE_KEY, next);
-    } catch {
-      // Non-fatal
-    }
-    return this.get();
+    return this.update(DEFAULT_SETTINGS);
   }
 
   subscribe(listener: SettingsListener): () => void {
@@ -125,6 +250,9 @@ export class SettingsStore {
   }
 
   async loadHiddenTags(): Promise<string[]> {
+    if (!this.current.persistHiddenTags) {
+      return [];
+    }
     try {
       const raw = await this.storage.get(HIDDEN_TAGS_STORAGE_KEY);
       return sanitizeHiddenTags(raw);
@@ -134,6 +262,9 @@ export class SettingsStore {
   }
 
   async saveHiddenTags(tags: Iterable<string>): Promise<void> {
+    if (!this.current.persistHiddenTags) {
+      return;
+    }
     const sanitized = sanitizeHiddenTags(Array.from(tags));
     try {
       if (sanitized.length === 0) {
@@ -166,7 +297,7 @@ export class SettingsStore {
       }
 
       const hiddenTagsChange = changes[HIDDEN_TAGS_STORAGE_KEY];
-      if (hiddenTagsChange) {
+      if (hiddenTagsChange && this.current.persistHiddenTags) {
         const nextHiddenTags = sanitizeHiddenTags(hiddenTagsChange.newValue);
         for (const listener of this.hiddenTagsListeners) {
           listener(nextHiddenTags);

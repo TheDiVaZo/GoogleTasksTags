@@ -36,7 +36,7 @@ export const DEFAULT_SETTINGS: Readonly<ExtensionSettings> = Object.freeze({
   tagsSortOrder: 'asc',
   showListBadge: true,
   showListBadgeIcon: true,
-  persistHiddenTags: true,
+  persistHiddenTags: false,
 });
 
 const VALID_SORT_ORDERS = new Set<TagsSortOrder>(['asc', 'desc', 'count_desc']);

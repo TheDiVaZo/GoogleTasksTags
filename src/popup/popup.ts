@@ -146,6 +146,10 @@ class PopupController {
     this.flashStatus(t('popup.footer.reset_done'));
   }
 
+  private storageStatus(): string {
+    return t(`popup.footer.${this.store.storageArea}_status`);
+  }
+
   private applyLocale(): void {
     document.documentElement.lang = i18n.getLocale();
     document.title = t('popup.title');
@@ -158,7 +162,7 @@ class PopupController {
     }
 
     if (this.syncStatusEl && this.statusTimer === null) {
-      this.syncStatusEl.textContent = t('popup.footer.sync_status');
+      this.syncStatusEl.textContent = this.storageStatus();
     }
   }
 
@@ -204,12 +208,12 @@ class PopupController {
     if (this.statusTimer !== null) {
       window.clearTimeout(this.statusTimer);
     }
-    this.syncStatusEl.textContent = message;
+    this.syncStatusEl.textContent = this.store.storageArea === 'memory' ? this.storageStatus() : message;
     this.syncStatusEl.classList.add('is-highlight');
 
     this.statusTimer = window.setTimeout(() => {
       if (this.syncStatusEl) {
-        this.syncStatusEl.textContent = t('popup.footer.sync_status');
+        this.syncStatusEl.textContent = this.storageStatus();
         this.syncStatusEl.classList.remove('is-highlight');
       }
       this.statusTimer = null;

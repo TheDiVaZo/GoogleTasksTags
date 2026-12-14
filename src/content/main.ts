@@ -261,20 +261,16 @@ class GoogleTasksTagsApp {
       this.renderActiveView();
     }
 
-    if (handlePersistTransition) {
-      if (this.lastPersistHiddenTags && !settings.persistHiddenTags) {
-        void this.settingsStore.clearHiddenTags();
-      } else if (!this.lastPersistHiddenTags && settings.persistHiddenTags) {
-        const currentHidden = this.store.getHiddenTags();
-        if (currentHidden.size > 0) {
-          void this.settingsStore.saveHiddenTags(currentHidden);
-        } else {
-          void this.settingsStore.loadHiddenTags().then((savedHiddenTags) => {
-            if (this.isRouteMounted && this.settingsStore.get().persistHiddenTags) {
-              this.applyHiddenTags(savedHiddenTags);
-            }
-          });
-        }
+    if (handlePersistTransition && !this.lastPersistHiddenTags && settings.persistHiddenTags) {
+      const currentHidden = this.store.getHiddenTags();
+      if (currentHidden.size > 0) {
+        void this.settingsStore.saveHiddenTags(currentHidden);
+      } else {
+        void this.settingsStore.loadHiddenTags().then((savedHiddenTags) => {
+          if (this.isRouteMounted && this.settingsStore.get().persistHiddenTags) {
+            this.applyHiddenTags(savedHiddenTags);
+          }
+        });
       }
     }
 

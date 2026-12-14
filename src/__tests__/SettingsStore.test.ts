@@ -39,6 +39,12 @@ function createMemoryAdapter(): SettingsStorageAdapter & {
 }
 
 describe('settingsSchema', () => {
+  it('requires opt-in for hidden tags and respects a previously saved choice', () => {
+    expect(DEFAULT_SETTINGS.persistHiddenTags).toBe(false);
+    expect(sanitizeSettings({ language: 'ru' }).persistHiddenTags).toBe(false);
+    expect(sanitizeSettings({ persistHiddenTags: true }).persistHiddenTags).toBe(true);
+  });
+
   it('merges partial and invalid values safely with defaults', () => {
     const merged = sanitizeSettings({
       language: 'ru',
@@ -108,7 +114,7 @@ describe('SettingsStore', () => {
     store.startSyncListener();
 
     adapter.triggerChange({
-      [SETTINGS_STORAGE_KEY]: { newValue: { ...DEFAULT_SETTINGS, showSearchTab: false } },
+      [SETTINGS_STORAGE_KEY]: { newValue: { showSearchTab: false, persistHiddenTags: true } },
       [HIDDEN_TAGS_STORAGE_KEY]: { newValue: ['urgent', 'work'] },
     });
 
@@ -123,10 +129,29 @@ describe('SettingsStore', () => {
     const adapter = createMemoryAdapter();
     const store = new SettingsStore(adapter);
 
+    await store.saveHiddenTags(['private']);
+    expect(adapter.data.has(HIDDEN_TAGS_STORAGE_KEY)).toBe(false);
+
+    await store.update({ persistHiddenTags: true });
     await store.saveHiddenTags(['alpha', 'beta']);
     expect(await store.loadHiddenTags()).toEqual(['alpha', 'beta']);
 
     await store.saveHiddenTags([]);
     expect(adapter.data.has(HIDDEN_TAGS_STORAGE_KEY)).toBe(false);
+  });
+
+  it('clears hidden tags on opt-out and reset even with no open Tasks tab', async () => {
+    const adapter = createMemoryAdapter();
+    const store = new SettingsStore(adapter);
+    await store.update({ persistHiddenTags: true });
+    await store.saveHiddenTags(['one']);
+    await store.update({ persistHiddenTags: false });
+    expect(adapter.data.has(HIDDEN_TAGS_STORAGE_KEY)).toBe(false);
+
+    await store.update({ persistHiddenTags: true });
+    await store.saveHiddenTags(['two']);
+    await store.reset();
+    expect(adapter.data.has(HIDDEN_TAGS_STORAGE_KEY)).toBe(false);
+    expect(store.get().persistHiddenTags).toBe(false);
   });
 });
