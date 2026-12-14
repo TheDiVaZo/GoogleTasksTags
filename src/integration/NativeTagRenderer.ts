@@ -16,6 +16,37 @@ import type { ThemeAdapter } from './ThemeAdapter';
 const TITLE_FIELD_PATTERN = /название|title/i;
 const NOTES_FIELD_PATTERN = /описан|информац|detail|note|desc/i;
 const OPTIMISTIC_OVERRIDE_TTL_MS = 15_000;
+const NATIVE_COLUMN = '.bRcSk[data-task-list-id]';
+const BOARD_PARTS = `.ieAuaf, .Hm4iQb, ${NATIVE_COLUMN}`;
+const VISIBILITY_ATTRIBUTES = ['hidden', 'aria-hidden', 'inert', 'class', 'style'];
+
+function isVisibleBoardPart(element: HTMLElement): boolean {
+  return (
+    !element.closest('.gtt-root, [hidden], [aria-hidden="true"], [inert]') &&
+    element.checkVisibility({ checkVisibilityCSS: true })
+  );
+}
+
+function findListsBoard(columns: readonly HTMLElement[]): { host: HTMLElement; count: number } | null {
+  // During a Google Tasks view transition multiple boards can be mounted at once.
+  let host: HTMLElement | null = null;
+  const ids = new Set<string>();
+  for (const column of columns) {
+    const id = column.dataset.taskListId;
+    if (!id || !isVisibleBoardPart(column)) continue;
+    const owner =
+      column.closest<HTMLElement>('.ieAuaf') ?? column.closest<HTMLElement>('.Hm4iQb')?.parentElement;
+    if (!owner) continue;
+    host ??= owner;
+    if (owner === host) ids.add(id);
+  }
+  if (host) return { host, count: ids.size };
+
+  // All lists can be unchecked while the native board is still open.
+  const empty = Array.from(document.querySelectorAll<HTMLElement>('.ieAuaf > .Hm4iQb'))
+    .find(isVisibleBoardPart);
+  return empty?.parentElement ? { host: empty.parentElement, count: 0 } : null;
+}
 
 interface PendingTagOverride {
   tags: string[];
@@ -24,10 +55,11 @@ interface PendingTagOverride {
 }
 
 function isOwnTagNode(node: Node): boolean {
+  // A cloned or relocated lists toolbar must trigger reconciliation even on its own.
   return (
     node instanceof Element &&
     node.matches(
-      '[data-gtt-native-tags], [data-gtt-tag-picker], [data-gtt-native-column-count], [data-gtt-native-lists-toolbar]',
+      '[data-gtt-native-tags], [data-gtt-tag-picker], [data-gtt-native-column-count]',
     )
   );
 }
@@ -114,6 +146,16 @@ export class NativeTagRenderer {
         }
         const target =
           mutation.target instanceof Element ? mutation.target : mutation.target.parentElement;
+        // Ignore frequent style changes within tasks. Only board visibility affects the toolbar.
+        if (
+          target &&
+          mutation.attributeName &&
+          VISIBILITY_ATTRIBUTES.includes(mutation.attributeName) &&
+          !target.matches(BOARD_PARTS) &&
+          !target.querySelector(BOARD_PARTS)
+        ) {
+          continue;
+        }
         if (
           target?.closest(
             '.gtt-root, [data-gtt-nav-list], [data-gtt-nav-item], [data-gtt-tags-section], [data-gtt-native-tags], [data-gtt-native-column-count], [data-gtt-native-lists-toolbar], [data-gtt-tag-picker]',
@@ -133,6 +175,8 @@ export class NativeTagRenderer {
         characterData: true,
         attributes: true,
         attributeFilter: [
+          ...VISIBILITY_ATTRIBUTES,
+          'data-task-list-id',
           'data-rendered-value',
           'data-is-empty',
           'data-is-editing',
@@ -667,9 +711,9 @@ export class NativeTagRenderer {
   }
 
   private syncNativeColumnCounts(): void {
-    const columns = Array.from(
-      document.querySelectorAll<HTMLElement>('.bRcSk[data-task-list-id]'),
-    ).filter((column) => !column.closest('.gtt-root'));
+    const columns = Array.from(document.querySelectorAll<HTMLElement>(NATIVE_COLUMN)).filter(
+      (column) => !column.closest('.gtt-root'),
+    );
 
     if (!this.settings.showNativeColumnCounts) {
       document.querySelectorAll('[data-gtt-native-column-count]').forEach((el) => {
@@ -712,34 +756,17 @@ export class NativeTagRenderer {
   }
 
   private syncNativeListsToolbar(columns: readonly HTMLElement[]): void {
-    if (!this.settings.showNativeListsToolbar) {
-      document.querySelectorAll('[data-gtt-native-lists-toolbar]').forEach((el) => {
-        el.remove();
-      });
-      return;
+    const board = this.settings.showNativeListsToolbar ? findListsBoard(columns) : null;
+    let toolbar: HTMLElement | null = null;
+    for (const existing of document.querySelectorAll<HTMLElement>('[data-gtt-native-lists-toolbar]')) {
+      if (board && !toolbar && existing.parentElement === board.host) {
+        toolbar = existing;
+      } else {
+        existing.remove();
+      }
     }
+    if (!board) return;
 
-    const firstColumn = columns[0];
-    let boardHost: HTMLElement | null =
-      firstColumn?.closest<HTMLElement>('.ieAuaf') ??
-      firstColumn?.closest<HTMLElement>('.Hm4iQb')?.parentElement ??
-      null;
-
-    if (!boardHost) {
-      const fallbackScroller = Array.from(
-        document.querySelectorAll<HTMLElement>('.ieAuaf > .Hm4iQb'),
-      ).find((el) => !el.closest('.gtt-root'));
-      boardHost = fallbackScroller?.parentElement ?? null;
-    }
-
-    if (!boardHost) {
-      document.querySelectorAll('[data-gtt-native-lists-toolbar]').forEach((el) => {
-        el.remove();
-      });
-      return;
-    }
-
-    let toolbar = boardHost.querySelector<HTMLElement>(':scope > [data-gtt-native-lists-toolbar]');
     if (!toolbar) {
       toolbar = document.createElement('div');
       toolbar.className = this.isDarkTheme
@@ -760,14 +787,14 @@ export class NativeTagRenderer {
       headingGroup.appendChild(status);
 
       toolbar.appendChild(headingGroup);
-      boardHost.insertBefore(toolbar, boardHost.firstChild);
+      board.host.insertBefore(toolbar, board.host.firstChild);
     } else {
       toolbar.classList.toggle('gtt-theme-dark', this.isDarkTheme);
       toolbar.classList.toggle('gtt-theme-light', !this.isDarkTheme);
     }
 
     const statusEl = toolbar.querySelector<HTMLElement>('.gtt-tags-toolbar-status');
-    const nextStatusText = t('column.list.count_title', { number: columns.length });
+    const nextStatusText = t('column.list.count_title', { number: board.count });
     if (statusEl && statusEl.textContent !== nextStatusText) {
       statusEl.textContent = nextStatusText;
     }
