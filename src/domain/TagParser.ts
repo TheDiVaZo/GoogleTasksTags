@@ -15,7 +15,11 @@ export class TagParser {
     if (!notes) {
       return { tags: [], displayNotes: '' };
     }
+    return { tags: this.extractTags(notes), displayNotes: this.stripDirectives(notes) };
+  }
 
+  static extractTags(notes: string | undefined): string[] {
+    if (!notes) return [];
     const seen = new Set<string>();
     const tags: string[] = [];
 
@@ -34,8 +38,7 @@ export class TagParser {
       match = TAG_DIRECTIVE_PATTERN.exec(notes);
     }
 
-    const displayNotes = TagParser.stripDirectives(notes);
-    return { tags, displayNotes };
+    return tags;
   }
 
   /**
@@ -122,65 +125,54 @@ export class TagParser {
    * dropping any directive/line that becomes empty while preserving surrounding notes.
    */
   static removeTag(notes: string | undefined, rawTag: string): string {
-    const tag = rawTag.trim();
-    const base = notes ?? '';
-    if (!tag || !base) {
-      return base;
+    return this.replaceTag(notes ?? '', rawTag.trim(), null);
+  }
+
+  /** Replace exact tokens, keeping the first occurrence when merging across directives. */
+  static replaceTag(notes: string, from: string, to: string | null): string {
+    if (!this.isValidTag(from) || from === to || (to !== null && !this.isValidTag(to))) {
+      return notes;
     }
-
-    TAG_DIRECTIVE_PATTERN.lastIndex = 0;
-    if (!TAG_DIRECTIVE_PATTERN.test(base)) {
-      return base;
+    if (!this.extractTags(notes).includes(from)) {
+      return notes;
     }
-
-    const lines = base.split(/\r?\n/);
-    const resultLines: string[] = [];
-    let removedAnyLine = false;
-
+    let seenTarget = false;
+    const lines = notes.split(/(?<=\n)/);
+    const kept: string[] = [];
+    let removedFirst = false;
+    let removedLast = false;
     for (const line of lines) {
-      TAG_DIRECTIVE_PATTERN.lastIndex = 0;
-      if (!TAG_DIRECTIVE_PATTERN.test(line)) {
-        resultLines.push(line);
-        continue;
-      }
-
-      TAG_DIRECTIVE_PATTERN.lastIndex = 0;
-      let lineModified = false;
-      const updatedLine = line.replace(TAG_DIRECTIVE_PATTERN, (fullMatch, rawList: string) => {
-        const parts = (rawList ?? '')
-          .split(',')
-          .map((segment) => segment.trim())
-          .filter((segment) => segment.length > 0);
-        const filtered = parts.filter((item) => item !== tag);
-        if (filtered.length === parts.length) {
-          return fullMatch;
+      const updated = line.replace(TAG_DIRECTIVE_PATTERN, (original, raw: string) => {
+        const tokens: string[] = [];
+        let changed = false;
+        for (const part of raw.split(',')) {
+          const tag = part.trim();
+          if (tag !== from && tag !== to) {
+            tokens.push(part);
+          } else if (to && !seenTarget) {
+            tokens.push(part.replace(tag, to));
+            seenTarget = true;
+            changed ||= tag === from;
+          } else {
+            changed = true;
+          }
         }
-        lineModified = true;
-        return filtered.length > 0 ? `:tags:${filtered.join(',')}` : '';
+        if (!changed) return original;
+        return tokens.some(token => token.trim()) ? ':tags:' + tokens.join(',') : '';
       });
-
-      if (!lineModified) {
-        resultLines.push(line);
+      if (updated !== line && !updated.trim()) {
+        removedFirst ||= kept.length === 0;
+        removedLast = true;
         continue;
       }
-
-      const trimmedEnd = updatedLine.trimEnd();
-      if (trimmedEnd.trim().length === 0) {
-        removedAnyLine = true;
-        continue;
-      }
-      resultLines.push(trimmedEnd);
+      removedLast = false;
+      kept.push(updated === line || updated.includes(':tags:')
+        ? updated
+        : updated.replace(/[ \t]+(?=\r?\n|$)/, ''));
     }
-
-    if (removedAnyLine) {
-      while (resultLines.length > 0 && resultLines[0]?.trim() === '') {
-        resultLines.shift();
-      }
-      while (resultLines.length > 0 && resultLines[resultLines.length - 1]?.trim() === '') {
-        resultLines.pop();
-      }
-    }
-
-    return resultLines.join('\n').replace(/\n{3,}/g, '\n\n');
+    let result = kept.join('');
+    if (removedFirst) result = result.replace(/^(?:[ \t]*\r?\n)+/, '');
+    if (removedLast) result = result.replace(/(?:\r?\n[ \t]*)+$/, '');
+    return result;
   }
 }

@@ -2,6 +2,23 @@ import { describe, expect, it } from 'vitest';
 import { TagParser } from '../domain/TagParser';
 
 describe('TagParser', () => {
+  it('changes exact case-sensitive tags across directives while preserving normal text and CRLF', () => {
+    const notes = 'Универ\r\n\r\n:tags: Универ,универ,Универ_2026\r\nТекст :tags:Универ,дом';
+    expect(TagParser.replaceTag(notes, 'Универ', 'Учёба')).toBe(
+      'Универ\r\n\r\n:tags: Учёба,универ,Универ_2026\r\nТекст :tags:дом',
+    );
+    expect(TagParser.replaceTag(notes, 'уни', 'новый')).toBe(notes);
+    expect(TagParser.replaceTag(notes, 'Универ', 'bad,tag')).toBe(notes);
+    expect(TagParser.replaceTag(':tags:a,b\n\ntext\n:tags:a,b,c', 'a', 'b')).toBe(
+      ':tags:b\n\ntext\n:tags:c',
+    );
+  });
+
+  it('drops only emptied directives, keeping unrelated blank lines and malformed tokens', () => {
+    const notes = 'a\n\n\n\nb\n:tags:one\ntext :tags:two,one,bad tag\n:tags:one';
+    expect(TagParser.replaceTag(notes, 'one', null)).toBe('a\n\n\n\nb\ntext :tags:two,bad tag');
+  });
+
   it('parses tags with hyphens and underscores and strips directive line', () => {
     const notes = [
       'Необходимо реализовать систему авторизации пользователей',
