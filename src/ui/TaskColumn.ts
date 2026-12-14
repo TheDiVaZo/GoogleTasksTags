@@ -1,6 +1,6 @@
 import type { TaskService } from '../data/TaskService';
 import type { GoogleTaskList, TaskActionCapabilities, TaskTreeNode } from '../shared/types';
-import { TaskCard } from './TaskCard';
+import { TaskCard, type TaskEditHandler } from './TaskCard';
 import { bindTagColor } from './tagColors';
 
 export interface TaskColumnItem {
@@ -23,6 +23,7 @@ export interface TaskColumnProps {
   singleColumn: boolean;
   tag?: string;
   taskService: TaskService;
+  onEdit: TaskEditHandler;
   onNotify: (message: string, tone?: 'info' | 'error') => void;
   headerExtra?: HTMLElement;
 }
@@ -50,6 +51,7 @@ export class TaskColumn {
       singleColumn,
       tag,
       taskService,
+      onEdit,
       onNotify,
       headerExtra,
     } = this.props;
@@ -107,6 +109,7 @@ export class TaskColumn {
           availableTags,
           availableLists,
           taskService,
+          onEdit,
           onNotify,
         });
         list.appendChild(card.render());

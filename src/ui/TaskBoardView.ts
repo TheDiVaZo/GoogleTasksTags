@@ -7,6 +7,7 @@ import { t } from '../i18n/i18n';
 import { V1_TASK_CAPABILITIES, type TaskTreeNode } from '../shared/types';
 import { BoardToolbar, type BoardToolbarOptions } from './BoardToolbar';
 import { Icons } from './icons';
+import type { TaskEditHandler } from './TaskCard';
 import { TaskColumn } from './TaskColumn';
 
 interface BoardDisplay {
@@ -20,6 +21,7 @@ interface TaskBoardProps {
   board: BoardToolbarOptions;
   store: TaskStore;
   taskService: TaskService;
+  onEdit: TaskEditHandler;
   onRefresh: () => void;
   onNotify: (message: string, tone?: 'info' | 'error') => void;
 }
@@ -158,6 +160,7 @@ export class TaskBoardView {
         availableTags, availableLists, emptyMessage,
         singleColumn: this.display.grouping === 'single',
         taskService: this.props.taskService,
+        onEdit: this.props.onEdit,
         onNotify: this.props.onNotify,
       });
       fragment.append(column.render());

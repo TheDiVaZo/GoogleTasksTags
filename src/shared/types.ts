@@ -57,7 +57,6 @@ export interface TaskActionCapabilities {
   canToggleStar: boolean;
   canAddSubtask: boolean;
   canDelete: boolean;
-  /** Reserved for v2 extensibility; disabled in v1 per specification. */
   canEditTitle: boolean;
   canEditNotes: boolean;
   canEditTags: boolean;
@@ -70,9 +69,9 @@ export const V1_TASK_CAPABILITIES: Readonly<TaskActionCapabilities> = Object.fre
   canToggleStar: true,
   canAddSubtask: true,
   canDelete: true,
-  canEditTitle: false,
-  canEditNotes: false,
-  canEditTags: false,
+  canEditTitle: true,
+  canEditNotes: true,
+  canEditTags: true,
 });
 
 export type ExtensionTab = 'starred' | 'search' | 'lists' | 'tags' | null;

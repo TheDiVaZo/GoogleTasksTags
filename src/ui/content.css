@@ -1,3 +1,5 @@
 @import './styles.css';
 @import './boardToolbar.css';
 @import './nativeBoard.css';
+@import './editor/editor.css';
+@import './editor/fields.css';

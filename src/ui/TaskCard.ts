@@ -14,6 +14,8 @@ import { Icons } from './icons';
 import { openListPickerPopup } from './ListPicker';
 import { openTagPickerPopup } from './TagPicker';
 
+export type TaskEditHandler = (task: TaskItem, trigger: HTMLButtonElement) => void;
+
 export interface TaskCardProps {
   columnKey: string;
   node: TaskTreeNode;
@@ -26,6 +28,7 @@ export interface TaskCardProps {
   availableTags: string[];
   availableLists: GoogleTaskList[];
   taskService: TaskService;
+  onEdit: TaskEditHandler;
   onNotify: (message: string, tone?: 'info' | 'error') => void;
 }
 
@@ -298,6 +301,21 @@ export class TaskCard {
         }
       });
       actions.appendChild(deleteBtn);
+    }
+
+    if (capabilities.canEditTitle) {
+      const editBtn = document.createElement('button');
+      editBtn.type = 'button';
+      editBtn.className = 'gtt-icon-btn gtt-edit-btn';
+      editBtn.title = t(isSubtask ? 'editor.editSubtask' : 'editor.editTask');
+      editBtn.setAttribute('aria-label', editBtn.title);
+      editBtn.setAttribute('aria-haspopup', 'dialog');
+      editBtn.appendChild(Icons.edit(17));
+      editBtn.addEventListener('click', (event) => {
+        event.stopPropagation();
+        this.props.onEdit(task, editBtn);
+      });
+      actions.appendChild(editBtn);
     }
 
     if (capabilities.canToggleStar && (!isCompleted || task.starred)) {

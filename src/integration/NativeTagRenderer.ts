@@ -215,7 +215,7 @@ export class NativeTagRenderer {
         }
         if (
           target?.closest(
-            '.gtt-root, [data-gtt-nav-list], [data-gtt-nav-item], [data-gtt-tags-section], [data-gtt-native-tags], [data-gtt-native-column-count], [data-gtt-tag-picker]',
+            '.gtt-root, .gtt-editor, [data-gtt-nav-list], [data-gtt-nav-item], [data-gtt-tags-section], [data-gtt-native-tags], [data-gtt-native-column-count], [data-gtt-tag-picker]',
           )
         ) {
           continue;

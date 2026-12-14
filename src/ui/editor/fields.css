@@ -1,0 +1,252 @@
+.gtt-editor .gtt-editor-properties {
+  display: grid;
+  gap: 3px;
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.gtt-editor .gtt-editor-property {
+  display: grid;
+  grid-template-columns: clamp(148px, 25%, 188px) minmax(0, 1fr);
+  column-gap: 14px;
+  align-items: start;
+}
+
+.gtt-editor .gtt-editor-property dt,
+.gtt-editor .gtt-editor-property dd {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 34px;
+  min-width: 0;
+  margin: 0;
+}
+
+.gtt-editor .gtt-editor-property dt,
+.gtt-editor .gtt-editor-property time,
+.gtt-editor .gtt-editor-date-empty {
+  color: var(--gtt-editor-muted);
+}
+
+.gtt-editor .gtt-editor-property dt svg {
+  flex-shrink: 0;
+  opacity: .85;
+}
+
+.gtt-editor .gtt-editor-property time {
+  padding-inline: 8px;
+}
+
+.gtt-editor .gtt-editor-select,
+.gtt-editor .gtt-editor-date-field,
+.gtt-editor .gtt-editor-tag-entry {
+  display: inline-flex;
+  position: relative;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.gtt-editor .gtt-editor-select select,
+.gtt-editor .gtt-editor-date,
+.gtt-editor .gtt-editor-tag-input,
+.gtt-editor .gtt-editor-markdown {
+  min-width: 0;
+  padding: 5px 8px;
+  border-radius: 6px;
+}
+
+.gtt-editor .gtt-editor-select select,
+.gtt-editor .gtt-editor-tag-input,
+.gtt-editor .gtt-editor-date {
+  min-height: 32px;
+  max-width: 100%;
+}
+
+.gtt-editor .gtt-editor-select select {
+  appearance: none;
+  field-sizing: content;
+  padding-inline-end: 28px;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.gtt-editor .gtt-editor-select select option {
+  color: var(--gtt-text);
+  background-color: var(--gtt-card-bg);
+}
+
+.gtt-editor .gtt-editor-select > svg,
+.gtt-editor .gtt-editor-tag-entry > svg {
+  position: absolute;
+  color: var(--gtt-editor-muted);
+  pointer-events: none;
+}
+
+.gtt-editor .gtt-editor-select > svg {
+  inset-inline-end: 6px;
+}
+
+.gtt-editor .gtt-editor-property[data-property="status"] select {
+  padding-inline-start: 24px;
+  border-radius: 16px;
+  background: var(--gtt-surface-subtle);
+}
+
+.gtt-editor .gtt-editor-property[data-property="status"] .gtt-editor-select::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  position: absolute;
+  border-radius: 50%;
+  inset-inline-start: 10px;
+  pointer-events: none;
+  background: var(--gtt-editor-muted);
+}
+
+.gtt-editor .gtt-editor-property[data-property="status"] .is-complete::before {
+  background: #249961;
+}
+
+.gtt-editor .gtt-editor-date-empty {
+  position: absolute;
+  inset-inline-start: 8px;
+  pointer-events: none;
+}
+
+.gtt-editor .gtt-editor-date:focus + .gtt-editor-date-empty,
+.gtt-editor .gtt-editor-date:not(:focus):has(+ .gtt-editor-date-empty:not([hidden]))::-webkit-datetime-edit {
+  visibility: hidden;
+}
+
+.gtt-editor .gtt-editor-date::-webkit-calendar-picker-indicator {
+  cursor: pointer;
+}
+
+.gtt-editor .gtt-editor-clear {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+}
+
+.gtt-editor .gtt-editor-tags {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  width: 100%;
+  min-width: 0;
+  padding-inline-start: 6px;
+}
+
+.gtt-editor .gtt-editor-chips {
+  display: contents;
+}
+
+.gtt-editor .gtt-editor-chip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  padding: 1px 2px 1px 8px;
+  border-radius: 6px;
+  background-color: var(--gtt-tag-bg);
+  color: var(--gtt-tag-text);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.gtt-editor .gtt-editor-chip .gtt-editor-clear {
+  width: 20px;
+  height: 20px;
+  margin-inline-start: 3px;
+}
+
+.gtt-editor .gtt-editor-tag-entry {
+  flex: 1 0 120px;
+}
+
+.gtt-editor .gtt-editor-tag-entry > svg {
+  inset-inline-start: 4px;
+}
+
+.gtt-editor .gtt-editor-tag-input {
+  width: 100%;
+  padding-inline-start: 24px;
+}
+
+.gtt-editor .gtt-editor-tag-input[aria-invalid="true"] {
+  color: var(--gtt-danger);
+}
+
+.gtt-editor .gtt-editor-suggestions {
+  position: absolute;
+  z-index: 3;
+  inset-inline-start: 5px;
+  top: calc(100% + 3px);
+  width: min(100%, 340px);
+  max-height: min(205px, 30dvh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 4px;
+  border: 1px solid var(--gtt-editor-line);
+  border-radius: 10px;
+  background: var(--gtt-card-bg);
+  box-shadow: var(--gtt-shadow-popover);
+}
+
+.gtt-editor .gtt-editor-suggestion,
+.gtt-editor .gtt-editor-tag-hint {
+  padding: 6px 10px;
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+}
+
+.gtt-editor .gtt-editor-tag-hint {
+  color: var(--gtt-editor-muted);
+  font-size: 13px;
+}
+
+.gtt-editor .gtt-editor-suggestion {
+  cursor: pointer;
+}
+
+.gtt-editor .gtt-editor-suggestion:is(:hover, [aria-selected="true"]),
+.gtt-editor .gtt-editor-tag-input:hover,
+.gtt-editor .gtt-editor-date:hover,
+.gtt-editor .gtt-editor-select select:hover {
+  background: var(--gtt-hover-bg);
+}
+
+.gtt-editor .gtt-editor-description {
+  margin-block-start: 20px;
+  border-block-start: 1px solid var(--gtt-editor-line);
+  padding-block-start: 20px;
+}
+
+.gtt-editor .gtt-editor-markdown {
+  display: block;
+  field-sizing: content;
+  width: 100%;
+  min-height: 95px;
+  resize: none;
+  padding-inline: 0;
+  overflow-wrap: anywhere;
+  font-size: 15px;
+  line-height: 1.6;
+  tab-size: 4;
+}
+
+@media (max-width: 540px) {
+  .gtt-editor .gtt-editor-property {
+    grid-template-columns: minmax(105px, 33%) minmax(0, 1fr);
+    column-gap: 6px;
+  }
+
+  .gtt-editor .gtt-editor-property dt {
+    gap: 6px;
+    font-size: 13px;
+  }
+}

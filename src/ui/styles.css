@@ -1204,6 +1204,7 @@
   position: absolute;
   top: 5px;
   right: 6px;
+  max-width: calc(100% - 50px);
   z-index: 2;
   display: flex;
   align-items: center;
@@ -1255,8 +1256,45 @@
   opacity: 0;
 }
 
-.gtt-task-row:not(:hover):not(:focus-within) .gtt-task-actions:has(.gtt-starred) .gtt-icon-btn:not(.gtt-starred) {
-  display: none;
+@media (hover: hover) {
+  .gtt-task-row:not(:hover):not(:focus-within) .gtt-task-actions:has(.gtt-starred) .gtt-icon-btn:not(.gtt-starred) {
+    display: none;
+  }
+
+  .gtt-column-board .gtt-task-actions .gtt-icon-btn {
+    width: 26px;
+    height: 26px;
+  }
+}
+
+/* Keep actions reachable without hover and leave the task title unobscured. */
+@media (hover: none) {
+  .gtt-task-row {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+
+  .gtt-task-row:has(.gtt-starred) {
+    padding-right: 8px;
+  }
+
+  .gtt-task-content {
+    flex-basis: 0;
+  }
+
+  .gtt-task-actions {
+    position: static;
+    flex: 0 0 100%;
+    max-width: 100%;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .gtt-task-actions::before {
+    display: none;
+  }
 }
 
 .gtt-icon-btn {

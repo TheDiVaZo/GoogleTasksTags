@@ -19,6 +19,8 @@ import { createAuthBanner } from '../ui/AuthBanner';
 import type { BoardToolbarOptions } from '../ui/BoardToolbar';
 import { closeAllFloatingPopups, syncAllFloatingPopupThemes } from '../ui/popupManager';
 import { TaskBoardView } from '../ui/TaskBoardView';
+import { TaskEditor } from '../ui/editor/TaskEditor';
+import type { TaskEditHandler } from '../ui/TaskCard';
 
 type AppState =
   | { status: 'ready' }
@@ -42,6 +44,13 @@ class GoogleTasksTagsApp {
   private readonly themeAdapter = new ThemeAdapter();
   private readonly nativeTagRenderer: NativeTagRenderer;
   private readonly repository = new TaskRepository(this.store, this.domBridge);
+  private readonly editor = new TaskEditor(
+    this.store, this.repository, this.domBridge, this.themeAdapter, () => this.getKnownTags(),
+    previous => this.nativeTagRenderer.reconcileBulkChange([previous]),
+    (task, starred) => {
+      if (starred && this.isRouteMounted) this.domBridge.queueCreatedStar(task);
+    },
+  );
   private readonly taskService: TaskService;
   private readonly navigation: Navigation;
   private readonly pageObserver: PageObserver;
@@ -121,7 +130,9 @@ class GoogleTasksTagsApp {
       void this.loadTasks(true);
     };
 
+    const onEdit: TaskEditHandler = (task, trigger) => this.editor.open(task, trigger);
     const shared = {
+      onEdit,
       store: this.store,
       taskService: this.taskService,
       onRefresh: handleRefresh,
@@ -235,6 +246,7 @@ class GoogleTasksTagsApp {
       return;
     }
     this.isRouteMounted = false;
+    this.editor.dispose();
     this.domBridge.clearPendingStars();
     this.boards.stop();
     if (this.midnightTimer !== null) window.clearTimeout(this.midnightTimer);

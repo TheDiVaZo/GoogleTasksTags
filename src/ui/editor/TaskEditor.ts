@@ -1,0 +1,256 @@
+import { EditorConflictError, TaskEditorService } from '../../data/TaskEditorService';
+import type { TaskRepository } from '../../data/TaskRepository';
+import type { TaskStore } from '../../data/TaskStore';
+import {
+  copyDraft, editorChanged, importTagDirectives, sameDraft, taskDraft, validateDraft,
+  type TaskDraft, type TaskEditorDraft,
+} from '../../domain/TaskEditorDraft';
+import { t } from '../../i18n/i18n';
+import type { DomBridge } from '../../integration/DomBridge';
+import type { ThemeAdapter } from '../../integration/ThemeAdapter';
+import type { TaskItem } from '../../shared/types';
+import { Icons } from '../icons';
+import { closeAllFloatingPopups } from '../popupManager';
+import { button, element, ModalManager } from './ModalManager';
+import { SubtaskListEditor } from './SubtaskListEditor';
+import { TaskDescriptionEditor } from './TaskDescriptionEditor';
+import { TaskProperties } from './TaskProperties';
+
+type EditorMode =
+  | { kind: 'edit' }
+  | { kind: 'create'; onSaved: (task: TaskItem) => void }
+  | { kind: 'child'; apply: (task: TaskDraft) => void };
+
+export class TaskEditor {
+  private readonly modals: ModalManager;
+  private readonly service: TaskEditorService;
+
+  constructor(
+    private readonly store: TaskStore,
+    private readonly repository: TaskRepository,
+    private readonly dom: DomBridge,
+    theme: ThemeAdapter,
+    private readonly availableTags: () => string[],
+    onTagChange: (previous: TaskItem) => void,
+    onCreated: (task: TaskItem, starred: boolean) => void,
+  ) {
+    this.modals = new ModalManager(theme);
+    this.service = new TaskEditorService(repository, store, dom, onTagChange, onCreated);
+  }
+
+  create(task: TaskDraft, trigger: HTMLButtonElement, onSaved: (created: TaskItem) => void): void {
+    if (this.modals.active) return;
+    closeAllFloatingPopups();
+    this.show({ task, subtasks: [] }, trigger, { kind: 'create', onSaved });
+  }
+
+  open(task: TaskItem, trigger: HTMLButtonElement): void {
+    if (this.modals.active) return;
+    closeAllFloatingPopups();
+    const current = this.store.getTaskById(task.listId, task.id) ?? task;
+    const draft = taskDraft(current);
+    if (!draft.isSubtask) {
+      const star = this.dom.editorStar(current);
+      if (star !== undefined && star !== current.starred) {
+        draft.starred = star;
+        draft.original = { ...current, starred: star };
+      }
+    }
+    // Board filters and search may omit some of the task's children.
+    const subtasks = draft.isSubtask ? [] : this.store.getSnapshot().tasks
+      .filter(item => item.parent === current.id && item.listId === current.listId)
+      .sort((a, b) => a.position.localeCompare(b.position))
+      .map(taskDraft);
+    this.show({ task: draft, subtasks }, trigger, { kind: 'edit' });
+  }
+
+  dispose(): void {
+    this.modals.dispose();
+  }
+
+  private show(draft: TaskEditorDraft, trigger: HTMLButtonElement, mode: EditorMode): void {
+    const { task, subtasks } = draft;
+    const initial = copyDraft(task);
+    const dialog = element('dialog', 'gtt-editor');
+    const label = t(mode.kind === 'create' ? 'editor.createTask' : task.isSubtask ? 'editor.editSubtask' : 'editor.editTask');
+    dialog.setAttribute('aria-label', label);
+    dialog.classList.toggle('gtt-editor-child', task.isSubtask);
+    const header = element('header', 'gtt-editor-top');
+    const body = element('div', 'gtt-editor-body');
+    const footer = element('footer', 'gtt-editor-actions');
+    const error = element('div', 'gtt-editor-error');
+    error.setAttribute('role', 'alert');
+    const message = element('span', '');
+    error.hidden = true;
+    let busy = false;
+    const dismiss = () => {
+      this.modals.dismiss(dialog);
+      if (mode.kind !== 'child' && trigger.isConnected) trigger.focus({ preventScroll: true });
+    };
+    const changed = () => { error.hidden = true; };
+    const title = element('textarea', 'gtt-editor-title');
+    title.placeholder = t('task.untitled');
+    title.setAttribute('aria-label', t('board.field.title'));
+    title.rows = 1;
+    title.dir = 'auto';
+    title.value = task.title;
+    title.autofocus = true;
+    const fitTitle = () => {
+      if (CSS.supports('field-sizing', 'content')) return;
+      title.style.height = 'auto';
+      title.style.height = title.scrollHeight + 'px';
+    };
+    title.addEventListener('input', () => {
+      task.title = title.value;
+      fitTitle();
+      changed();
+    });
+    title.addEventListener('keydown', event => {
+      if (event.key === 'Enter' && !event.ctrlKey && !event.metaKey && !event.isComposing) event.preventDefault();
+    });
+
+    const properties = new TaskProperties(task, this.store.getSnapshot().lists, this.availableTags(), changed);
+    const importTags = () => {
+      if (importTagDirectives(task)) {
+        properties.refreshTags();
+        description.refresh();
+      }
+    };
+    const description = new TaskDescriptionEditor(task, changed, importTags);
+    const children: SubtaskListEditor | null = task.isSubtask ? null : new SubtaskListEditor(
+      subtasks, task, child => {
+        this.show({ task: copyDraft(child), subtasks: [] }, trigger, {
+          kind: 'child',
+          apply: updated => {
+            Object.assign(child, updated);
+            children?.refresh();
+            changed();
+          },
+        });
+      }, changed,
+    );
+
+    const cancel = () => {
+      if (busy) return;
+      const dirty = mode.kind === 'child' ? !sameDraft(initial, task) : editorChanged(draft, initial);
+      if (dirty || properties.hasPendingTag || children?.hasPendingTitle) this.modals.confirmDiscard(dismiss);
+      else dismiss();
+    };
+    const saveText = () => t(mode.kind === 'child' ? 'editor.done' : !task.original ? 'editor.create' : 'editor.save');
+    const submit = button('gtt-editor-primary', saveText(), () => void save());
+    const cancelBtn = button('gtt-editor-secondary', t('task.subtask.cancel'), cancel);
+    const setBusy = (value: boolean) => {
+      busy = value;
+      header.inert = body.inert = footer.inert = value;
+      dialog.setAttribute('aria-busy', String(value));
+      submit.textContent = value ? t('editor.saving') : saveText();
+    };
+
+    const showError = (text: string, conflict = false) => {
+      message.textContent = text;
+      error.hidden = false;
+      reload.hidden = !conflict || !task.original;
+    };
+    const reload = button('gtt-editor-undo', t('editor.reload'), () => {
+      if (busy) return;
+      this.modals.confirmDiscard(async () => {
+        setBusy(true);
+        try {
+          await this.repository.refreshAll(true);
+          if (!dialog.isConnected) return;
+          const original = task.original!;
+          const latest = this.store.getTaskById(original.listId, original.id);
+          if (!latest) {
+            showError(t('editor.unavailable'));
+            return;
+          }
+          dismiss();
+          this.open(latest, trigger);
+        } catch {
+          showError(t('editor.reloadFailed'), true);
+        } finally {
+          setBusy(false);
+        }
+      }, true);
+    });
+    error.append(message, reload);
+
+    const save = async () => {
+      if (busy || !properties.flush()) return;
+      children?.flush();
+      importTags();
+      for (const row of [task, ...subtasks]) {
+        const problem = validateDraft(row);
+        if (!problem) continue;
+        const reason = t(problem);
+        showError(row === task ? reason : t('editor.invalidChild', {
+          title: row.title || t('task.untitled'), reason,
+        }));
+        if (row === task) {
+          if (problem === 'editor.notesLimit') description.textarea.focus();
+          else title.focus();
+        }
+        return;
+      }
+      if (mode.kind === 'child') {
+        dismiss();
+        mode.apply(task);
+        return;
+      }
+      setBusy(true);
+      error.hidden = true;
+      try {
+        if (mode.kind === 'create') {
+          const created = await this.service.create(draft);
+          if (dialog.isConnected) {
+            dismiss();
+            mode.onSaved(created);
+          }
+        } else {
+          await this.service.save(draft);
+          if (dialog.isConnected) dismiss();
+        }
+      } catch (cause) {
+        children?.refresh();
+        showError(cause instanceof Error ? cause.message : t('editor.saveFailed'), cause instanceof EditorConflictError);
+      } finally {
+        setBusy(false);
+      }
+    };
+
+    const breadcrumb = element('div', 'gtt-editor-label',
+      mode.kind === 'create' ? label : t(task.isSubtask ? 'editor.subtask' : 'editor.task'));
+    breadcrumb.prepend(task.isSubtask ? Icons.addSubtask(18) : Icons.tasks(18));
+    header.append(breadcrumb);
+    if (!task.isSubtask) header.append(this.starButton(task, changed));
+    header.append(button('gtt-editor-icon', t('editor.close'), cancel, Icons.close(19)));
+    body.append(title, properties.element, description.element);
+    if (children) body.append(children.element);
+    footer.append(error, cancelBtn, submit);
+    dialog.append(header, body, footer);
+    this.modals.show(dialog, () => {
+      if (!properties.closePopup()) cancel();
+    }, () => void save());
+    fitTitle();
+    title.setSelectionRange(title.value.length, title.value.length);
+    description.refresh();
+  }
+
+  private starButton(task: TaskDraft, onChange: () => void): HTMLElement {
+    const star = button('gtt-editor-icon gtt-editor-star', '', () => {
+      task.starred = !task.starred;
+      update();
+      onChange();
+    });
+    const unavailable = !!task.original && this.dom.editorStar(task.original) === undefined;
+    star.disabled = unavailable;
+    const update = () => {
+      star.title = t(unavailable ? 'editor.starUnavailable' : task.starred ? 'task.star.remove' : 'task.star.add');
+      star.setAttribute('aria-label', star.title);
+      star.setAttribute('aria-pressed', String(task.starred));
+      star.replaceChildren(task.starred ? Icons.starFilled(20) : Icons.starOutline(20));
+    };
+    update();
+    return star;
+  }
+}
