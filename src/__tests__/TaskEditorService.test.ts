@@ -1,0 +1,318 @@
+import { describe, expect, it, vi } from 'vitest';
+import { EditorConflictError, TaskEditorService } from '../data/TaskEditorService';
+import { RepositoryError, TaskRepository } from '../data/TaskRepository';
+import { TaskStore } from '../data/TaskStore';
+import { editorChanged, newSubtask, newTask, taskDraft, type TaskEditorDraft } from '../domain/TaskEditorDraft';
+import { t } from '../i18n/i18n';
+import { DomBridge } from '../integration/DomBridge';
+import type { TaskItem } from '../shared/types';
+
+const list = { id: 'l1', title: 'Home' };
+const other = { id: 'l2', title: 'Work' };
+const parent: TaskItem = {
+  id: 'p', listId: list.id, listTitle: list.title, title: 'Parent',
+  notes: 'Read  \r\n:tags:old', displayNotes: 'Read', tags: ['old'], starred: false,
+  status: 'needsAction', position: '0', etag: '"p1"', due: '2026-11-01T00:00:00.000Z',
+};
+const child: TaskItem = {
+  ...parent, id: 's', title: 'Subtask', notes: '', displayNotes: '', tags: [],
+  parent: parent.id, etag: '"s1"', due: undefined,
+};
+
+function setup() {
+  const store = new TaskStore();
+  store.replaceAll([list, other], [parent, child]);
+  const dom = new DomBridge();
+  const repository = new TaskRepository(store, dom);
+  const onCreated = vi.fn();
+  const service = new TaskEditorService(repository, store, dom, undefined, onCreated);
+  const get = vi.spyOn(repository, 'getTask').mockImplementation(async task => ({ ...task }));
+  const patch = vi.spyOn(repository, 'patchTask');
+  const create = vi.spyOn(repository, 'createTask');
+  const insert = vi.spyOn(repository, 'createSubtask');
+  const remove = vi.spyOn(repository, 'deleteTask').mockResolvedValue(undefined);
+  const move = vi.spyOn(repository, 'moveTask');
+  const refresh = vi.spyOn(repository, 'refreshAll').mockResolvedValue(undefined);
+  const star = vi.spyOn(dom, 'setEditorStar').mockReturnValue({ ok: true });
+  const draft: TaskEditorDraft = { task: taskDraft(parent), subtasks: [taskDraft(child)] };
+  return { store, draft, service, get, patch, create, insert, remove, move, star, onCreated, refresh, dom };
+}
+
+function newDraft(): TaskEditorDraft {
+  return {
+    task: { ...newTask(list.id), title: 'New task', due: '2026-11-01', description: 'Read  ', tags: ['old'] },
+    subtasks: [],
+  };
+}
+
+describe('TaskEditorService creation', () => {
+  const created: TaskItem = {
+    ...parent, id: 'created', title: 'New task', notes: 'Read  \n:tags:old', etag: '"new1"',
+  };
+
+  it('inserts the parent with the selected list, notes and due date and defers the requested star', async () => {
+    const { create, service, store, onCreated, get, star, patch } = setup();
+    const draft = newDraft();
+    draft.task.listId = other.id;
+    draft.task.starred = true;
+    draft.task.tags.push('work');
+    const saved = {
+      ...created, listId: other.id, listTitle: other.title,
+      notes: 'Read  \n:tags:old,work', tags: ['old', 'work'],
+    };
+    create.mockResolvedValueOnce(saved);
+    onCreated.mockImplementation(task => {
+      expect(store.getTaskById(other.id, saved.id)).toBe(task);
+    });
+    const result = await service.create(draft);
+    expect(create).toHaveBeenCalledExactlyOnceWith(other, {
+      title: saved.title, notes: saved.notes, due: saved.due, status: 'needsAction',
+    });
+    expect(onCreated).toHaveBeenCalledExactlyOnceWith(result, true);
+    expect(result).toEqual({ ...saved, starred: true });
+    expect(get).not.toHaveBeenCalled();
+    expect(star).not.toHaveBeenCalled();
+    expect(patch).not.toHaveBeenCalled();
+    expect(editorChanged(draft)).toBe(false);
+  });
+
+  it('creates a completed task in one request, with no empty date or tag directive', async () => {
+    const { create, service, patch, onCreated } = setup();
+    const draft = newDraft();
+    Object.assign(draft.task, { due: '', tags: [], description: '', status: 'completed' });
+    create.mockResolvedValueOnce({ ...created, due: undefined, notes: '', tags: [], status: 'completed' });
+    const result = await service.create(draft);
+    expect(create).toHaveBeenCalledExactlyOnceWith(list, {
+      title: created.title, status: 'completed', completed: expect.stringMatching(/Z$/),
+    });
+    expect(onCreated).toHaveBeenCalledExactlyOnceWith(result, false);
+    expect(patch).not.toHaveBeenCalled();
+  });
+
+  it('resumes failed subtask creation without repeating the parent or successful children', async () => {
+    const { create, service, insert, patch, store, onCreated } = setup();
+    const draft = newDraft();
+    draft.subtasks.push(
+      { ...newSubtask(other.id), title: 'First' }, { ...newSubtask(other.id), title: 'Second' },
+    );
+    const first = { ...child, parent: created.id, id: 'first', title: 'First' };
+    const second = { ...first, id: 'second', title: 'Second' };
+    create.mockResolvedValueOnce(created);
+    insert.mockResolvedValueOnce(first)
+      .mockRejectedValueOnce(new RepositoryError('timeout', 'API_ERROR'))
+      .mockResolvedValueOnce(second);
+    await expect(service.create(draft)).rejects.toThrow(t('editor.saveFailed'));
+    expect(draft.task.original).toEqual(created);
+    expect(store.getTaskById(list.id, created.id)).toEqual(created);
+    expect(store.getTaskById(list.id, first.id)).toEqual(first);
+    expect(insert).toHaveBeenNthCalledWith(1, list.id, list.title, created.id, first.title, '', undefined, undefined);
+    draft.task.title = 'Updated before retry';
+    patch.mockResolvedValueOnce({ ...created, title: draft.task.title });
+    const result = await service.create(draft);
+    expect(create).toHaveBeenCalledOnce();
+    expect(onCreated).toHaveBeenCalledOnce();
+    expect(result.title).toBe('Updated before retry');
+    expect(insert.mock.calls.map(call => call[3])).toEqual(['First', 'Second', 'Second']);
+    expect(insert.mock.calls.map(call => call[6])).toEqual([undefined, first.id, first.id]);
+    expect(store.getTaskById(list.id, second.id)).toEqual(second);
+    expect(editorChanged(draft)).toBe(false);
+  });
+
+  it('can request a star on retry while Google still has no card for the new parent', async () => {
+    const { create, service, dom, store, insert, star, onCreated } = setup();
+    const draft = newDraft();
+    draft.subtasks.push({ ...newSubtask(list.id), title: 'Child' });
+    const queue = vi.spyOn(dom, 'queueCreatedStar');
+    create.mockResolvedValueOnce(created);
+    insert.mockRejectedValueOnce(new RepositoryError('timeout', 'API_ERROR'))
+      .mockResolvedValueOnce({ ...child, parent: created.id, id: 'newChild', title: 'Child' });
+    await expect(service.create(draft)).rejects.toThrow(t('editor.saveFailed'));
+    draft.task.starred = true;
+    await service.create(draft);
+    expect(create).toHaveBeenCalledOnce();
+    expect(onCreated).toHaveBeenCalledOnce();
+    expect(star).not.toHaveBeenCalled();
+    expect(queue).toHaveBeenCalledExactlyOnceWith(created);
+    expect(store.getTaskById(list.id, created.id)?.starred).toBe(true);
+  });
+
+  it('refuses an ambiguous second parent POST after a lost response even when the target changed', async () => {
+    const { create, service, refresh, onCreated, store } = setup();
+    const draft = newDraft();
+    create.mockRejectedValueOnce(new RepositoryError('offline', 'API_ERROR'));
+    await expect(service.create(draft)).rejects.toThrow(t('editor.createUnconfirmed'));
+    store.upsertTask(created);
+    draft.task.listId = other.id;
+    await expect(service.create(draft)).rejects.toThrow(t('editor.createUnconfirmed'));
+    expect(refresh).toHaveBeenCalledExactlyOnceWith(true);
+    expect(create).toHaveBeenCalledOnce();
+    expect(onCreated).not.toHaveBeenCalled();
+    expect(draft.task.original).toBeNull();
+  });
+
+  it('lets the user retry when no new parent appeared in the target list', async () => {
+    const { create, service, refresh, onCreated } = setup();
+    const draft = newDraft();
+    create.mockRejectedValueOnce(new RepositoryError('offline', 'API_ERROR')).mockResolvedValueOnce(created);
+    await expect(service.create(draft)).rejects.toThrow(t('editor.createUnconfirmed'));
+    expect(await service.create(draft)).toEqual(created);
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(refresh).toHaveBeenCalledOnce();
+    expect(onCreated).toHaveBeenCalledOnce();
+  });
+
+  it('does not silently switch lists if the selected destination has disappeared', async () => {
+    const { create, service } = setup();
+    const draft = newDraft();
+    draft.task.listId = 'missing';
+    await expect(service.create(draft)).rejects.toThrow(t('editor.createUnavailable'));
+    expect(create).not.toHaveBeenCalled();
+    draft.task.listId = list.id;
+    create.mockRejectedValueOnce(new RepositoryError('404', 'CONFLICT'));
+    await expect(service.create(draft)).rejects.toThrow(t('editor.createUnavailable'));
+    expect(draft.task.original).toBeNull();
+  });
+});
+
+describe('TaskEditorService', () => {
+  it('writes only changed fields, preserving untouched Markdown and tag directives', async () => {
+    const { service, draft, get, patch, store } = setup();
+    await service.save(draft);
+    expect(get).not.toHaveBeenCalled();
+    draft.task.title = 'Revised';
+    draft.task.due = '';
+    const updated = { ...parent, title: 'Revised', due: undefined, etag: '"p2"' };
+    patch.mockResolvedValueOnce(updated);
+    await service.save(draft);
+    expect(get).toHaveBeenCalledExactlyOnceWith(parent);
+    expect(patch).toHaveBeenCalledExactlyOnceWith('l1', 'Home', 'p', { title: 'Revised', due: null }, '"p1"');
+    expect(store.getTaskById('l1', 'p')).toEqual(updated);
+    expect(editorChanged(draft)).toBe(false);
+  });
+
+  it('saves Markdown and tags together, then moves the family with the new ETag and parent ID', async () => {
+    const { service, draft, patch, move, store } = setup();
+    draft.task.description = '**text**  \nnext';
+    draft.task.tags = ['new'];
+    draft.task.listId = other.id;
+    const notes = '**text**  \nnext\n:tags:new';
+    const updated = { ...parent, notes, tags: ['new'], etag: '"p2"' };
+    patch.mockResolvedValueOnce(updated);
+    move.mockResolvedValueOnce({ ...updated, id: 'moved', listId: other.id, listTitle: other.title });
+    await service.save(draft);
+    expect(patch).toHaveBeenCalledExactlyOnceWith('l1', 'Home', 'p', { notes }, '"p1"');
+    expect(move).toHaveBeenCalledExactlyOnceWith('l1', 'p', other, '"p2"');
+    expect(store.getTaskById('l2', 's')?.parent).toBe('moved');
+    expect(draft.subtasks[0]?.original).toMatchObject({ listId: 'l2', parent: 'moved' });
+    expect(store.getTaskById('l1', 'p')).toBeUndefined();
+    expect(editorChanged(draft)).toBe(false);
+  });
+
+  it('preserves literal tag text in a directly opened subtask', async () => {
+    const { service, patch, store } = setup();
+    const task = taskDraft(child);
+    task.description = ':tags:literal';
+    task.due = '2027-03-14';
+    const due = '2027-03-14T00:00:00.000Z';
+    patch.mockResolvedValueOnce({ ...child, notes: task.description, due });
+    await service.save({ task, subtasks: [] });
+    expect(patch).toHaveBeenCalledExactlyOnceWith('l1', 'Home', 's', { notes: ':tags:literal', due }, '"s1"');
+    expect(store.getTaskById('l1', 's')?.tags).toEqual([]);
+  });
+
+  it('detects a concurrent subtask edit before any destructive action or star click', async () => {
+    const { service, draft, get, patch, remove, star } = setup();
+    draft.task.starred = true;
+    draft.task.title = 'Changed';
+    draft.subtasks[0]!.deleted = true;
+    get.mockResolvedValueOnce(parent).mockResolvedValueOnce({ ...child, etag: '"s2"' });
+    await expect(service.save(draft)).rejects.toThrow(EditorConflictError);
+    expect(star).not.toHaveBeenCalled();
+    expect(patch).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
+    expect(draft.task.title).toBe('Changed');
+  });
+
+  it('treats failed conditional writes as conflicts without publishing the unconfirmed edit', async () => {
+    const { service, draft, patch, store } = setup();
+    draft.task.title = 'Draft title';
+    patch.mockRejectedValueOnce(new RepositoryError('412', 'CONFLICT'));
+    await expect(service.save(draft)).rejects.toThrow(EditorConflictError);
+    expect(draft.task.original).toEqual(parent);
+    expect(store.getTaskById('l1', 'p')).toEqual(parent);
+    expect(editorChanged(draft)).toBe(true);
+  });
+
+  it('checks content and acquires a fresh ETag when the local snapshot has none', async () => {
+    const { service, draft, get, patch } = setup();
+    draft.task.original = { ...parent, etag: undefined };
+    draft.task.title = 'Edited';
+    get.mockResolvedValueOnce({ ...parent, notes: 'Different' }).mockResolvedValueOnce(parent);
+    await expect(service.save(draft)).rejects.toThrow(EditorConflictError);
+    expect(patch).not.toHaveBeenCalled();
+    patch.mockResolvedValueOnce({ ...parent, title: 'Edited' });
+    await service.save(draft);
+    expect(patch).toHaveBeenCalledExactlyOnceWith('l1', 'Home', 'p', { title: 'Edited' }, '"p1"');
+  });
+
+  it('keeps an unavailable star and unsubmitted API edits pending', async () => {
+    const { service, draft, star, patch, store } = setup();
+    draft.task.starred = true;
+    draft.task.title = 'Edited';
+    star.mockReturnValueOnce({ ok: false, reason: 'No button' });
+    await expect(service.save(draft)).rejects.toThrow('No button');
+    expect(patch).not.toHaveBeenCalled();
+    expect(draft.task.original).toEqual(parent);
+    expect(store.getTaskById(list.id, parent.id)?.starred).toBe(false);
+  });
+
+  it('retries only the outstanding completion after a successful star, edit and insert', async () => {
+    const { service, draft, insert, patch, star, store } = setup();
+    draft.task.title = 'Edited';
+    draft.task.starred = true;
+    const row = newSubtask(list.id);
+    row.title = 'New';
+    row.status = 'completed';
+    draft.subtasks.push(row);
+    const created = { ...child, title: 'New', id: 'new', etag: '"n1"' };
+    insert.mockResolvedValueOnce(created);
+    patch.mockResolvedValueOnce({ ...parent, title: 'Edited', starred: true, etag: '"p2"' })
+      .mockRejectedValueOnce(new RepositoryError('offline', 'API_ERROR'))
+      .mockResolvedValueOnce({ ...created, status: 'completed' });
+    await expect(service.save(draft)).rejects.toThrow();
+    expect(row.original).toEqual(created);
+    expect(store.getTaskById('l1', 'new')?.status).toBe('needsAction');
+    await service.save(draft);
+    expect(star).toHaveBeenCalledExactlyOnceWith(parent, true);
+    expect(insert).toHaveBeenCalledOnce();
+    expect(patch.mock.calls.map(call => call[2])).toEqual(['p', 'new', 'new']);
+    expect(store.getTaskById('l1', 'new')?.status).toBe('completed');
+    expect(editorChanged(draft)).toBe(false);
+  });
+
+  it('checks for a created child after a lost response before retrying a POST', async () => {
+    const { service, draft, insert, store } = setup();
+    draft.subtasks.push({ ...newSubtask(list.id), title: 'New' });
+    insert.mockRejectedValueOnce(new RepositoryError('network interrupted', 'API_ERROR'));
+    await expect(service.save(draft)).rejects.toThrow();
+    store.upsertTask({ ...child, title: 'New', id: 'appeared' });
+    await expect(service.save(draft)).rejects.toThrow(EditorConflictError);
+    expect(insert).toHaveBeenCalledOnce();
+  });
+
+  it('does not repeat a successful deletion if the move failed', async () => {
+    const { service, draft, move, remove, store } = setup();
+    draft.subtasks[0]!.deleted = true;
+    draft.task.listId = other.id;
+    move.mockRejectedValueOnce(new RepositoryError('offline', 'API_ERROR'))
+      .mockResolvedValueOnce({ ...parent, listId: other.id, listTitle: other.title });
+    await expect(service.save(draft)).rejects.toThrow();
+    expect(draft.subtasks).toHaveLength(0);
+    expect(store.getTaskById('l1', 's')).toBeUndefined();
+    expect(store.getTaskById('l1', 'p')).toEqual(parent);
+    await service.save(draft);
+    expect(remove).toHaveBeenCalledExactlyOnceWith('l1', 's', '"s1"');
+    expect(move).toHaveBeenCalledTimes(2);
+    expect(editorChanged(draft)).toBe(false);
+  });
+});
