@@ -37,25 +37,48 @@
           The extension uses Google OAuth 2.0 through <code>chrome.identity</code> to request the
           <code>https://www.googleapis.com/auth/tasks</code> scope. This lets it read lists, tasks,
           and subtasks and apply changes you request. You can edit titles, descriptions, tags,
-          completion status, and dates, move tasks between lists, create lists, tasks, and subtasks, and
-          delete tasks and subtasks.
+          completion status, and dates, move tasks between lists, rename lists, and
+          create or delete lists, tasks, and subtasks.
         </p>
         <p>
-          On TaskTags boards, <strong>Create task</strong> opens a draft with editable defaults
+          On TaskTags boards, <strong>Add task</strong> opens a draft with editable defaults
           from the board, column, and your list preference. When you choose <strong>Create</strong>,
           TaskTags sends the new task to the Google Tasks API for the selected list. It then uses
           the returned task ID to create any subtasks. If a later operation fails, Google retains
           the items already created.
         </p>
         <p>
-          By default, TaskTags adds an edit button to task and subtask cards in Google’s All Tasks
-          view. When you use it, the extension reads task and list IDs from the page to match the
-          card to Google Tasks API data. It may ask you to sign in and refresh that data. You can
-          hide the button under <strong>Tabs → All Tasks</strong>.
+          By default, TaskTags adds edit and quick delete buttons to task and subtask cards in
+          Google’s All Tasks view. To match a card to Google Tasks API data, TaskTags reads
+          task and list IDs from the page. It may ask you to sign in and refresh that data.
+          You can hide these buttons separately under <strong>Tabs → All Tasks</strong>.
         </p>
         <p>
-          When you choose <strong>Save</strong> in the task editor, TaskTags checks Google Tasks
-          for conflicting changes before sending updates through the Google Tasks API. To change
+          Quick delete hides a task and its subtasks immediately on your boards in the current
+          tab. Select <strong>Undo</strong> within five seconds to cancel the deletion before
+          TaskTags sends it to Google. The background worker holds the IDs, version
+          identifier, timer, and cancellation token in memory. Closing the tab does not cancel
+          a scheduled deletion. This delay applies only to the trash button on a card.
+        </p>
+        <p>
+          List column buttons use the Google Tasks API to rename or delete lists. Pressing Enter
+          or leaving the name field saves a rename. In All Tasks, TaskTags reads list IDs, names,
+          and permissions from the page. It looks up Google’s default list to protect it from
+          deletion. While Google refreshes the page, TaskTags keeps confirmed changes in tab
+          memory to display the new name or hide a deleted list in the board and sidebar.
+        </p>
+        <p>
+          Deleting a list requires confirmation and removes the entire list, including
+          subtasks, completed and archived tasks, and tasks hidden by filters. Google also
+          deletes assigned tasks from their originating Google Docs or Chat spaces. For its
+          own confirmation dialog, TaskTags reads task IDs to count all affected tasks. It
+          compares a temporary hash of the list ID, name, and task IDs before deletion and
+          asks again if they changed. It keeps this information in memory only.
+        </p>
+        <p>
+          When you choose <strong>Save</strong> in the task editor, TaskTags uses the task’s version
+          identifier (ETag) to check for conflicting changes when saving through the Google Tasks API.
+          It may also read the current task and affected subtasks before saving. To change
           a star, the editor simulates one click on the task’s star button on the Google Tasks
           page when available. A save can involve several operations. If one fails, changes
           already applied remain in Google Tasks. Google controls when saved changes appear on
@@ -69,7 +92,14 @@
           ordinary text.
         </p>
         <p>
-          The Tags section reads tag names from parent task descriptions across all lists, including completed and archived tasks. Renaming a tag updates matching <code>:tags:</code> entries in Google Tasks when you press Enter or leave the field. Merging tags and deleting a tag require confirmation. These actions preserve the tasks and leave subtask descriptions intact.
+          The Tags settings and tag column buttons act on parent tasks across all lists,
+          regardless of the current board or filters, including
+          completed and archived tasks. Renaming a tag updates matching <code>:tags:</code> entries
+          in Google Tasks when you press Enter or leave the field. Merging tags and deleting a tag
+          require confirmation. TaskTags can use a recent count for the preview. It checks the
+          affected tasks again with Google before applying the change and asks for confirmation
+          again if the set of tasks changed. These actions preserve the tasks and leave subtask
+          descriptions intact.
         </p>
         <p>
           To keep the sidebar in sync with Google Tasks, the extension reads the navigation controls
@@ -106,6 +136,19 @@
             values described below can contain information from your tasks.
           </li>
           <li>
+            <strong>Tag index.</strong> The background worker temporarily associates tag names
+            with list and task IDs in memory to count matching tasks. The index contains no
+            descriptions and is cleared when the worker stops.
+          </li>
+          <li>
+            <strong>Pending changes and open tabs.</strong> TaskTags shows card edits immediately
+            and briefly groups rapid tag changes to the same task before sending them to Google.
+            Pending edits stay in tab memory and may be lost if the tab closes before sending.
+            To keep boards in sync, the extension shares confirmed updates, including list names and IDs, task IDs,
+            descriptions, and version identifiers, with its own components in other open Google
+            Tasks views in this browser.
+          </li>
+          <li>
             <strong>Editor drafts.</strong> Unsaved edits stay in tab memory only. Subtask changes
             made inside a task editor share the parent task’s draft, including pending additions
             and deletions. Discarding the draft, reloading the page, or closing the tab clears
@@ -138,13 +181,14 @@
             <code>chrome.storage.local</code> so the settings panel can open quickly. These names
             come from your descriptions and may contain personal information. Names remain in the
             catalog even after the last task using them disappears, until you rename or delete the
-            tag in settings or clear the extension’s local data.
+            tag in settings or on a board, or clear the extension’s local data.
           </li>
           <li>
             <strong>Preferences and tag colors.</strong> The extension saves sidebar tab order,
             visibility, the startup preference, display settings, and tag names with their chosen
             colors in <code>chrome.storage.sync</code>. Display settings include whether to show
-            the editor button in All Tasks, whether to replace
+            the editor button in All Tasks, quick delete buttons and column actions
+            on individual tabs, whether to replace
             Google’s Starred board, how to group starred tasks, and whether to show tags on task
             cards in both versions of Starred. Chrome may synchronize these values across devices
             using the same Chrome profile. If sync storage is unavailable, the extension uses
@@ -178,15 +222,22 @@
           <li>
             <strong>Filters and sorting.</strong> When you select <strong>Apply</strong>, the
             extension saves filters separately for All Tasks, the TaskTags Starred board, Tasks by List,
-            Tasks by Tags, and Task Filter. Each TaskTags board also saves sorting rules. Google Tasks
-            controls task order in All Tasks. The extension stores rules in <code>chrome.storage.sync</code>, with the
+            Tasks by Tags, and Task Filter. Each TaskTags board also saves its sorting rules and the
+            <strong>Group tasks</strong> preference. Google controls task order in its own All Tasks
+            and Starred views. The extension stores rules in <code>chrome.storage.sync</code>, with the
             same local fallback and Chrome profile sharing as other preferences.
             Rules include the filter logic, text you enter in
             conditions, selected tag names and list IDs, dates, numbers, sort fields, directions,
             order of priority, and the option to hide empty columns. These values may contain
             personal information. They remain until you change or reset them. Unapplied edits stay
-            in memory. Filtering and sorting only change the display on your device and do not
-            update tasks or their order in Google Tasks.
+            in memory.
+          </li>
+          <li>
+            <strong>Groups within columns.</strong> TaskTags uses the selected sort fields, including
+            tags, to group tasks locally. Group headings can show task titles, list names, tags, dates,
+            star status, and counts. The extension keeps group values and your choice of which groups
+            to collapse in tab memory until you reload or close the page. Filtering, sorting, and
+            grouping change only the display. They do not change your tasks or their order in Google Tasks.
           </li>
           <li>
             <strong>Starred board rules.</strong> The TaskTags Starred board shows one column by
