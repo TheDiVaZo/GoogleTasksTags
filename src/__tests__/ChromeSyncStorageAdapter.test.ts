@@ -125,6 +125,31 @@ describe('board preferences', () => {
     page.stop();
   });
 
+  it('syncs tag sorting and grouping per board, remembering grouping after removing the last rule', async () => {
+    const { sync } = mockStorage();
+    sync.data.gtt_board_lists_v1 = { groupBySort: true, hideEmpty: false };
+    const page = new BoardStore(vi.fn());
+    const other = new BoardStore(vi.fn());
+    await page.start();
+    await other.start();
+    expect(sync.data.gtt_board_lists_v1).toEqual({ filters: defaultBoardSettings().filters, hideEmpty: false });
+    const settings = defaultBoardSettings();
+    settings.sorting.push({ field: 'tags', direction: 'desc' });
+    settings.groupBySort = true;
+    await page.apply('tags', settings);
+    expect(other.getSettings('tags')).toEqual(settings);
+    expect(other.getSettings('lists').groupBySort).toBe(false);
+    await page.apply('native', settings);
+    expect(other.getSettings('native')).toEqual(defaultBoardSettings());
+    expect(sync.data.gtt_board_lists_v1).toEqual({ filters: settings.filters, hideEmpty: true });
+    await page.apply('tags', { ...settings, sorting: [] });
+    expect(other.getSettings('tags')).toEqual({ ...settings, sorting: [] });
+    await other.apply('tags', defaultBoardSettings());
+    expect(page.getSettings('tags').groupBySort).toBe(false);
+    page.stop();
+    other.stop();
+  });
+
   it('reopens locally saved filters when sync rejects a write, then resets on all pages', async () => {
     const { sync, local } = mockStorage();
     const page = new BoardStore(vi.fn());
@@ -133,6 +158,7 @@ describe('board preferences', () => {
     lists.sorting.push({ field: 'due', direction: 'desc' });
     await page.apply('lists', lists);
     lists.filters.children.push({ field: 'due', operator: 'tomorrow' });
+    lists.groupBySort = true;
     sync.set.mockRejectedValueOnce(new Error('Quota exceeded'));
     await page.apply('lists', lists);
     const reopened = new BoardStore(vi.fn());

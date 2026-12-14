@@ -1,10 +1,11 @@
-import { extractYmdFromDue, toLocalYmd } from '../shared/dateUtils';
+import { extractYmdFromDue, localDay, toLocalYmd } from '../shared/dateUtils';
 import type { SearchMatchResult, TaskTreeNode } from '../shared/types';
 import { BOARDS, type BoardId } from './BoardDefinitions';
+import { compileBoardSort } from './BoardSorting';
 import { TaskSearchService } from './TaskSearchService';
 
 export const SORT_FIELDS = [
-  'title', 'due', 'updated', 'completed', 'list', 'tagCount', 'subtaskCount', 'starred',
+  'title', 'due', 'updated', 'completed', 'list', 'tags', 'tagCount', 'subtaskCount', 'starred',
 ] as const;
 
 const TEXT_OPERATORS = ['contains', 'equals', 'startsWith', 'endsWith', 'empty'] as const;
@@ -54,11 +55,12 @@ export type FilterExpression = FilterGroup | FilterCondition;
 export interface BoardSettings {
   filters: FilterGroup;
   sorting: SortRule[];
+  groupBySort: boolean;
   hideEmpty: boolean;
 }
 
 export function defaultBoardSettings(): BoardSettings {
-  return { filters: { operator: 'and', children: [] }, sorting: [], hideEmpty: true };
+  return { filters: { operator: 'and', children: [] }, sorting: [], groupBySort: false, hideEmpty: true };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -131,11 +133,13 @@ function parseGroup(raw: unknown, board: BoardId, depth = 0): FilterGroup | null
   return result;
 }
 
-export function parseBoardSettings(raw: unknown, board: BoardId = 'native'): BoardSettings {
+export function parseBoardSettings(raw: unknown, board: BoardId = 'lists'): BoardSettings {
   const result = defaultBoardSettings();
   if (!isRecord(raw)) return result;
   result.filters = parseGroup(raw.filters, board) ?? result.filters;
   if (typeof raw.hideEmpty === 'boolean') result.hideEmpty = raw.hideEmpty;
+  if (board === 'native') return result;
+  result.groupBySort = raw.groupBySort === true;
   if (Array.isArray(raw.sorting)) {
     for (const rule of raw.sorting) {
       if (!isRecord(rule)) continue;
@@ -168,12 +172,6 @@ export function includesCompleted(expr: FilterExpression, inverted = false): boo
   if ('children' in expr) return expr.children.some(child => includesCompleted(child, negated));
   if (expr.field === 'status') return (expr.operator === 'completed') !== negated;
   return expr.field === 'completed' && !negated;
-}
-
-function localDay(timestamp?: string): string | null {
-  if (!timestamp) return null;
-  const date = new Date(timestamp);
-  return Number.isFinite(date.getTime()) ? toLocalYmd(date) : null;
 }
 
 function calendar(now: Date) {
@@ -283,25 +281,7 @@ function compileFilter(expr: FilterExpression, days: ReturnType<typeof calendar>
   return expr.negated ? result => !test(result) : test;
 }
 
-const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
-
-function sortValue({ task, subtasks }: TaskTreeNode, field: SortField): string | number | null {
-  switch (field) {
-    case 'title': return task.title.trim() || null;
-    case 'list': return task.listTitle.trim() || null;
-    case 'due': return extractYmdFromDue(task.due);
-    case 'updated':
-    case 'completed': {
-      const time = Date.parse(task[field] ?? '');
-      return Number.isFinite(time) ? time : null;
-    }
-    case 'starred': return Number(task.starred);
-    case 'subtaskCount': return subtasks.length;
-    case 'tagCount': return task.tags.length;
-  }
-}
-
-export function compileBoardView(settings: BoardSettings, systemFilters: FilterGroup, now = new Date()) {
+function compileBoardFilter(settings: BoardSettings, systemFilters: FilterGroup, now: Date) {
   // Preserve the two roots, including any nested OR/NOT in the user's draft.
   const children: FilterExpression[] = [systemFilters];
   if (settings.filters.children.length) children.push(settings.filters);
@@ -310,28 +290,32 @@ export function compileBoardView(settings: BoardSettings, systemFilters: FilterG
   }
   const test = compileFilter({ operator: 'and', children }, calendar(now));
 
-  function match(node: TaskTreeNode): SearchMatchResult | null {
+  return (node: TaskTreeNode): SearchMatchResult | null => {
     const result = { node, matchedInSubtask: false };
     return test(result) ? result : null;
-  }
+  };
+}
 
-  // Resolve ties with the next rule. Return zero to keep the original Google order.
-  function compare(a: TaskTreeNode, b: TaskTreeNode): number {
-    for (const { field, direction } of settings.sorting) {
-      const left = sortValue(a, field);
-      const right = sortValue(b, field);
-      if (left === right) continue;
-      if (left === null) return 1;
-      if (right === null) return -1;
-      const diff = typeof left === 'number' && typeof right === 'number'
-        ? left - right
-        : collator.compare(String(left), String(right));
-      if (diff) return direction === 'asc' ? diff : -diff;
-    }
-    return 0;
-  }
-
+export function compileBoardView(settings: BoardSettings, systemFilters: FilterGroup, now = new Date()) {
+  const match = compileBoardFilter(settings, systemFilters, now);
+  const { compare } = compileBoardSort(settings);
   return { match, matches: (node: TaskTreeNode) => match(node) !== null, compare };
+}
+
+/** Keep the source order until each column knows which tag, if any, to exclude. */
+export function filterBoardView(
+  nodes: readonly TaskTreeNode[],
+  settings: BoardSettings,
+  systemFilters: FilterGroup,
+  now = new Date(),
+): SearchMatchResult[] {
+  const match = compileBoardFilter(settings, systemFilters, now);
+  const results: SearchMatchResult[] = [];
+  for (const node of nodes) {
+    const result = match(node);
+    if (result) results.push(result);
+  }
+  return results;
 }
 
 export function applyBoardView(
@@ -340,12 +324,10 @@ export function applyBoardView(
   systemFilters: FilterGroup,
   now = new Date(),
 ): SearchMatchResult[] {
-  const view = compileBoardView(settings, systemFilters, now);
-  const results: SearchMatchResult[] = [];
-  for (const node of nodes) {
-    const result = view.match(node);
-    if (result) results.push(result);
+  const results = filterBoardView(nodes, settings, systemFilters, now);
+  if (settings.sorting.length) {
+    const { compare } = compileBoardSort(settings);
+    results.sort((a, b) => compare(a.node, b.node));
   }
-  if (settings.sorting.length) results.sort((a, b) => view.compare(a.node, b.node));
   return results;
 }

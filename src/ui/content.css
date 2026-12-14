@@ -5,4 +5,5 @@
 @import './editor/fields.css';
 @import './columnActions.css';
 @import './taskActions.css';
+@import './taskSortGroup.css';
 @import '../integration/nativeListActions.css';

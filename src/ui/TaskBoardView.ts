@@ -1,7 +1,8 @@
 import type { TaskService } from '../data/TaskService';
 import type { TaskStore } from '../data/TaskStore';
 import { BOARDS, type BoardGrouping } from '../domain/BoardDefinitions';
-import { applyBoardView, countFilters } from '../domain/BoardView';
+import { countFilters, filterBoardView } from '../domain/BoardView';
+import { sortColumn } from '../domain/BoardSorting';
 import type { TaskCreationContext } from '../domain/TaskCreation';
 import { TaskGroupingService } from '../domain/TaskGroupingService';
 import { t } from '../i18n/i18n';
@@ -47,6 +48,8 @@ export class TaskBoardView {
   private readonly toolbarStatus = document.createElement('span');
   private readonly refreshBtn = document.createElement('button');
   private readonly boardHost = document.createElement('div');
+  // Each view survives tab switches. Collapse choices never enter saved board settings.
+  private readonly collapsedGroups = new Set<string>();
   private controls: BoardToolbar;
   private display: BoardDisplay;
 
@@ -142,7 +145,7 @@ export class TaskBoardView {
     const tree = store.getTaskTree();
     const settings = board.getSettings();
     const query = board.getQuery();
-    const matches = applyBoardView(tree, settings, BOARDS[board.id].systemFilters(query));
+    const matches = filterBoardView(tree, settings, BOARDS[board.id].systemFilters(query));
     const expanded = new Set(matches.filter(m => m.matchedInSubtask).map(m => m.node));
     const filtered = !!query.trim() || countFilters(settings.filters) > 0;
     const nodes = matches.map(m => m.node);
@@ -172,12 +175,15 @@ export class TaskBoardView {
     for (const group of columns) {
       const { key, title, tag, nodes } = group;
       const column = new TaskColumn({
-        columnKey: board.id + ':' + key,
+        columnKey: board.id + ':' + this.display.grouping + ':' + key,
         title, tag,
         target: this.display.showColumnActions ? group.target : undefined,
         onColumnChange: this.props.onColumnChange,
         createButton: this.createTaskButton(group),
-        items: nodes.map(node => ({ node, forceExpandSubtasks: expanded.has(node) })),
+        // In a tag column the sort key contains just the other tags on each task.
+        ...sortColumn(nodes, settings, tag),
+        expandedSubtasks: expanded,
+        collapsedGroups: this.collapsedGroups,
         highlightQuery: query,
         capabilities: { ...V1_TASK_CAPABILITIES, canDelete: this.display.showQuickDelete },
         showListBadge: this.display.showListBadge,

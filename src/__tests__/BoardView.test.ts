@@ -1,7 +1,7 @@
 import { BOARDS } from '../domain/BoardDefinitions';
 import { describe, expect, it } from 'vitest';
 import {
-  applyBoardView, compileBoardView, countFilters, defaultBoardSettings, includesCompleted,
+  applyBoardView, compileBoardView, countFilters, defaultBoardSettings, filterBoardView, includesCompleted,
   isValidCondition, parseBoardSettings, usesTaskDates,
   type BoardSettings, type FilterCondition, type FilterExpression, type SortRule,
 } from '../domain/BoardView';
@@ -212,6 +212,19 @@ describe('calendar filters', () => {
 });
 
 describe('board sorting', () => {
+  it('can filter first in Google order without losing matches in subtasks', () => {
+    const first = node('First', { tags: ['z'] }, [node('Look here').task]);
+    const second = node('Look here', { tags: ['a'] });
+    const tasks = [first, done, node('Other'), second];
+    const prefs = settings();
+    prefs.sorting = [{ field: 'tags', direction: 'asc' }];
+    const filters = BOARDS.tags.systemFilters('look');
+    expect(filterBoardView(tasks, prefs, filters)).toEqual([
+      { node: first, matchedInSubtask: true }, { node: second, matchedInSubtask: false },
+    ]);
+    expect(applyBoardView(tasks, prefs, filters).map(match => match.node)).toEqual([second, first]);
+  });
+
   it('respects precedence, preserves Google order for ties, and never mutates the input', () => {
     const a = node('A', { due: '2025-10-20' });
     const b = node('B', { due: '2025-10-21' });
@@ -244,6 +257,20 @@ describe('board sorting', () => {
 });
 
 describe('stored board preferences', () => {
+  it('remembers grouping without sort rules and rejects invalid or native grouping preferences', () => {
+    const defaults = defaultBoardSettings();
+    expect(defaults.groupBySort).toBe(false);
+    for (const board of ['lists', 'tags', 'starred', 'search'] as const) {
+      expect(parseBoardSettings({ groupBySort: true }, board)).toEqual({ ...defaults, groupBySort: true });
+      expect(parseBoardSettings({ groupBySort: 'true' }, board)).toEqual(defaults);
+    }
+    const sorting = [{ field: 'tags', direction: 'asc' }];
+    const custom = { ...defaults, groupBySort: true, sorting };
+    expect(parseBoardSettings(custom, 'lists')).toEqual(custom);
+    expect(parseBoardSettings(custom, 'native')).toEqual(defaults);
+    expect(parseBoardSettings({ sorting }, 'tags')).toEqual({ ...defaults, sorting });
+  });
+
   it('round-trips nested filters, sorting and empty-column visibility without transient queries', () => {
     const prefs = settings({
       operator: 'or', negated: true,

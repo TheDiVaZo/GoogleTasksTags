@@ -60,7 +60,7 @@ export class BoardStore {
         // A user edit or storage event may have won the race with the initial read.
         if (this.unsubscribe === unsubscribe && this.settings[id] === initial && !this.writes.has(id)) {
           this.replace(id, raw);
-          if (id === 'native' && raw && typeof raw === 'object' && 'sorting' in raw) {
+          if (id === 'native' && raw && typeof raw === 'object' && ('sorting' in raw || 'groupBySort' in raw)) {
             await this.save(id);
           }
         }
@@ -97,7 +97,6 @@ export class BoardStore {
 
   private replace(id: BoardId, raw: unknown): BoardSettings | undefined {
     const next = parseBoardSettings(raw, id);
-    if (id === 'native') next.sorting = [];
     if (JSON.stringify(this.settings[id]) === JSON.stringify(next)) return;
     this.settings[id] = next;
     this.onChange(id);

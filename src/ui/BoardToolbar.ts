@@ -100,7 +100,7 @@ export class BoardToolbar {
       this.refresh = button('gtt-icon-btn', Icons.refresh(), options.onRefresh);
       this.root.append(this.refresh);
     }
-    if (options.allowSorting !== false) this.addPanel('sort');
+    if (options.id !== 'native' && options.allowSorting !== false) this.addPanel('sort');
     this.addPanel('filter');
     this.update();
   }
@@ -230,7 +230,7 @@ export class BoardToolbar {
       // Preserve changes received from another tab while this dialog was open.
       const latest = this.options.getSettings();
       const changes = kind === 'sort'
-        ? { sorting: draft.sorting }
+        ? { sorting: draft.sorting, groupBySort: draft.groupBySort }
         : { filters: draft.filters, hideEmpty: this.options.singleColumn ? latest.hideEmpty : draft.hideEmpty };
       popup.hidePopover();
       this.options.onApply({ ...latest, ...changes });

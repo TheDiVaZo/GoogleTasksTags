@@ -1,0 +1,99 @@
+.gtt-sort-group {
+  border-top: 1px solid var(--tasks-surface-variant, var(--gtt-border));
+}
+
+.gtt-sort-group-heading {
+  margin: 0;
+}
+
+.gtt-sort-group-toggle {
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 40px;
+  gap: 8px;
+  padding: 4px 10px 4px 0;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--tasks-on-surface-variant, var(--gtt-text-muted));
+  font: 500 14px/20px "Google Sans Text", "Google Sans", Roboto, Arial, sans-serif;
+  letter-spacing: .006rem;
+  text-align: start;
+  cursor: pointer;
+}
+
+.gtt-sort-group-toggle:focus-visible {
+  outline: 2px solid var(--gtt-accent);
+  outline-offset: -2px;
+}
+
+.gtt-sort-group-arrow {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  color: var(--collapsible-section-button-color, var(--gtt-text-muted));
+}
+
+.gtt-sort-group-toggle:is(:hover, :focus-visible) .gtt-sort-group-arrow {
+  background: var(--gtt-hover-bg);
+}
+
+.gtt-sort-group-arrow::before {
+  content: "";
+  border-block: 5px solid transparent;
+  border-inline-start: 5px solid currentColor;
+}
+
+.gtt-sort-group-toggle[aria-expanded="true"] .gtt-sort-group-arrow::before {
+  transform: rotate(90deg);
+}
+
+.gtt-sort-group-values,
+.gtt-sort-group-value {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  gap: 4px;
+}
+
+.gtt-sort-group-values {
+  flex: 1;
+  flex-wrap: wrap;
+  column-gap: 8px;
+}
+
+.gtt-sort-group-tags {
+  flex-wrap: wrap;
+}
+
+.gtt-sort-group-value > svg {
+  flex: none;
+}
+
+.gtt-sort-group-starred > svg {
+  color: var(--gtt-star-active);
+}
+
+.gtt-sort-group-text {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.gtt-sort-group-value .gtt-tag-chip {
+  padding-inline: 6px;
+  line-height: 16px;
+}
+
+.gtt-sort-group-count {
+  flex: none;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}

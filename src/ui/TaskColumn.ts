@@ -1,20 +1,20 @@
 import type { TaskService } from '../data/TaskService';
+import type { SortGroup } from '../domain/BoardSorting';
 import type { GoogleTaskList, TaskActionCapabilities, TaskTreeNode } from '../shared/types';
 import { TaskCard, type TaskEditHandler } from './TaskCard';
 import { columnActions } from './ColumnActions';
 import type { ColumnTarget } from './ColumnManager';
 import { bindTagColor } from './tagColors';
-
-export interface TaskColumnItem {
-  node: TaskTreeNode;
-  forceExpandSubtasks?: boolean;
-}
+import { renderSortGroup } from './TaskSortGroup';
 
 export interface TaskColumnProps {
   columnKey: string;
   title: string;
   createButton: HTMLButtonElement;
-  items: TaskColumnItem[];
+  nodes: readonly TaskTreeNode[];
+  groups?: readonly SortGroup[];
+  expandedSubtasks: ReadonlySet<TaskTreeNode>;
+  collapsedGroups: Set<string>;
   capabilities: TaskActionCapabilities;
   highlightQuery?: string;
   showListBadge?: boolean;
@@ -44,7 +44,7 @@ export class TaskColumn {
     const {
       columnKey,
       title,
-      items,
+      nodes, groups, expandedSubtasks, collapsedGroups,
       capabilities,
       highlightQuery = '',
       showListBadge = true,
@@ -79,7 +79,7 @@ export class TaskColumn {
 
     const countBadge = document.createElement('span');
     countBadge.className = 'gtt-column-count';
-    countBadge.textContent = String(items.length);
+    countBadge.textContent = String(nodes.length);
     titleWrap.appendChild(countBadge);
 
     header.appendChild(titleWrap);
@@ -98,21 +98,16 @@ export class TaskColumn {
     const body = document.createElement('div');
     body.className = 'gtt-column-body';
 
-    if (items.length === 0) {
-      const emptyEl = document.createElement('div');
-      emptyEl.className = 'gtt-empty-state';
-      emptyEl.textContent = emptyMessage;
-      body.appendChild(emptyEl);
-    } else {
+    const renderCards = (rows: readonly TaskTreeNode[]): HTMLElement => {
       const list = document.createElement('div');
       list.className = 'gtt-task-list';
-      for (const item of items) {
+      for (const node of rows) {
         const card = new TaskCard({
           columnKey,
-          node: item.node,
+          node,
           capabilities,
           highlightQuery,
-          forceExpandSubtasks: Boolean(item.forceExpandSubtasks),
+          forceExpandSubtasks: expandedSubtasks.has(node),
           showListBadge,
           showListBadgeIcon,
           showTags: this.props.showTags,
@@ -124,7 +119,20 @@ export class TaskColumn {
         });
         list.appendChild(card.render());
       }
-      body.appendChild(list);
+      return list;
+    };
+
+    if (!nodes.length) {
+      const emptyEl = document.createElement('div');
+      emptyEl.className = 'gtt-empty-state';
+      emptyEl.textContent = emptyMessage;
+      body.appendChild(emptyEl);
+    } else if (groups) {
+      for (const group of groups) {
+        body.append(renderSortGroup(group, renderCards(group.nodes), columnKey, tag, collapsedGroups));
+      }
+    } else {
+      body.appendChild(renderCards(nodes));
     }
 
     section.appendChild(body);

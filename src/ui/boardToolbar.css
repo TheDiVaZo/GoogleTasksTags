@@ -122,7 +122,7 @@
 .gtt-board-group-actions,
 .gtt-board-sort-row,
 .gtt-board-condition,
-.gtt-board-hide-empty,
+.gtt-board-option,
 .gtt-board-choices-list label {
   display: flex;
   align-items: center;
@@ -340,10 +340,16 @@
   color: var(--gtt-tag-text);
 }
 
-.gtt-board-hide-empty {
+.gtt-board-option {
   margin: 10px 3px 0;
   padding: 12px 4px 2px;
   border-top: 1px solid var(--gtt-border);
+}
+
+.gtt-board-option:has(input:disabled),
+.gtt-board-option input[type="checkbox"]:disabled {
+  color: var(--gtt-text-muted);
+  cursor: not-allowed;
 }
 
 @media (max-width: 480px) {

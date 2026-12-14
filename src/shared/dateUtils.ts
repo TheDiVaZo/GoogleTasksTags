@@ -9,3 +9,10 @@ export function toLocalYmd(date: Date): string {
   const day = String(date.getDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
 }
+
+/** Completion and update timestamps represent instants, unlike Google Tasks due dates. */
+export function localDay(timestamp?: string): string | null {
+  if (!timestamp) return null;
+  const date = new Date(timestamp);
+  return Number.isFinite(date.getTime()) ? toLocalYmd(date) : null;
+}

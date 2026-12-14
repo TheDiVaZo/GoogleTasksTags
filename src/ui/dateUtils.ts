@@ -16,7 +16,9 @@ export function addDaysYmd(daysOffset: number): string {
   return toLocalYmd(date);
 }
 
-export function formatDueDate(due?: string): FormattedDueDate | null {
+const formatters = new Map<string, Intl.DateTimeFormat>();
+
+export function formatDueDate(due?: string, monthStyle: 'short' | 'long' = 'short'): FormattedDueDate | null {
   const ymd = extractYmdFromDue(due);
   if (!ymd) {
     return null;
@@ -40,11 +42,17 @@ export function formatDueDate(due?: string): FormattedDueDate | null {
   } else if (diffDays === -1) {
     label = t('date.yesterday');
   } else {
-    const options: Intl.DateTimeFormatOptions =
-      year === today.getFullYear()
-        ? { day: 'numeric', month: 'short' }
-        : { day: 'numeric', month: 'short', year: 'numeric' };
-    label = new Intl.DateTimeFormat(i18n.getIntlLocale(), options).format(target);
+    const locale = i18n.getIntlLocale();
+    const includeYear = year !== today.getFullYear();
+    const key = [locale, monthStyle, includeYear].join('/');
+    let formatter = formatters.get(key);
+    if (!formatter) {
+      formatter = new Intl.DateTimeFormat(locale, {
+        day: 'numeric', month: monthStyle, year: includeYear ? 'numeric' : undefined,
+      });
+      formatters.set(key, formatter);
+    }
+    label = formatter.format(target);
   }
 
   return {

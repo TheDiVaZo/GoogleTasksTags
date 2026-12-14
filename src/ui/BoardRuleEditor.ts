@@ -46,7 +46,7 @@ function select<T extends string>(
 }
 
 function directionLabel(field: SortField, direction: SortRule['direction']): string {
-  if (field === 'list' || field === 'title') return t(`popup.sort.${direction}`);
+  if (field === 'tags' || field === 'list' || field === 'title') return t(`board.text.${direction}`);
   if (field === 'starred') return t(`board.starred.${direction}`);
   if (field === 'tagCount' || field === 'subtaskCount') return t(`board.number.${direction}`);
   return t(`board.date.${direction}`);
@@ -79,20 +79,26 @@ export class BoardRuleEditor {
     this.rows.clear();
     if (this.kind === 'sort') {
       this.renderSorting();
+      this.renderOption('groupBySort');
     } else {
       this.root.append(this.renderGroup(this.draft.filters));
-      if (!this.options.singleColumn) {
-        const label = el('label', 'gtt-board-hide-empty');
-        const checkbox = document.createElement('input');
-        checkbox.type = 'checkbox';
-        checkbox.checked = this.draft.hideEmpty;
-        checkbox.addEventListener('change', () => { this.draft.hideEmpty = checkbox.checked; });
-        label.append(checkbox, t('board.hide_empty'));
-        this.root.append(label);
-      }
+      if (!this.options.singleColumn) this.renderOption('hideEmpty');
     }
     this.root.scrollTop = scroll;
     if (focus) this.rows.get(focus)?.querySelector('select')?.focus();
+  }
+
+  private renderOption(key: 'groupBySort' | 'hideEmpty'): void {
+    const group = key === 'groupBySort';
+    const label = el('label', 'gtt-board-option ' + (group ? 'gtt-board-group-by-sort' : 'gtt-board-hide-empty'));
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox';
+    checkbox.checked = this.draft[key];
+    checkbox.disabled = group && this.draft.sorting.length === 0;
+    if (checkbox.disabled) label.title = t('board.group_by_sort_disabled');
+    checkbox.addEventListener('change', () => { this.draft[key] = checkbox.checked; });
+    label.append(checkbox, t(group ? 'board.group_by_sort' : 'board.hide_empty'));
+    this.root.append(label);
   }
 
   validate(): boolean {
