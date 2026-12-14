@@ -24,6 +24,7 @@ export interface GoogleTaskRaw {
 
 export interface TaskItem {
   id: string;
+  etag?: string;
   listId: string;
   listTitle: string;
   title: string;

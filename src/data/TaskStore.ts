@@ -152,7 +152,8 @@ export class TaskStore {
       if (task.parent || !ids.has(JSON.stringify([task.listId, task.id]))) return task;
       previous.push(task);
       const notes = TagParser.replaceTag(task.notes, from, to);
-      return { ...task, notes, ...TagParser.parse(notes) };
+      // Bulk events contain the changed IDs but no new server version.
+      return { ...task, notes, ...TagParser.parse(notes), etag: undefined, updated: undefined };
     });
     if (complete) {
       this.hiddenTags = new Set(changeHiddenTags(this.hiddenTags, from, to, merged));
@@ -350,6 +351,15 @@ export class TaskStore {
     this.updateListLayout();
     this.tasks = tasks;
     this.lastSyncedAt = Date.now();
+    this.emit();
+  }
+
+  /** An insert without a previous sibling puts the new task first in its list. */
+  insertTaskFirst(created: TaskItem): void {
+    const next = this.tasks.filter(item => item.listId !== created.listId || item.id !== created.id);
+    const first = next.findIndex(item => item.listId === created.listId);
+    next.splice(first < 0 ? next.length : first, 0, created);
+    this.tasks = next;
     this.emit();
   }
 

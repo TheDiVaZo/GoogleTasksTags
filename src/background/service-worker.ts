@@ -3,7 +3,7 @@ import { TagParser } from '../domain/TagParser';
 import { SettingsStore } from '../settings/SettingsStore';
 import type { BackgroundRequest, BackgroundResponse } from '../shared/messages';
 import { AuthError, getAuthToken } from './auth';
-import { GoogleTasksApiClient } from './googleTasksApi';
+import { GoogleTasksApiClient, GoogleTasksApiError } from './googleTasksApi';
 import { TagManager } from './TagManager';
 
 const apiClient = new GoogleTasksApiClient();
@@ -51,10 +51,14 @@ async function handleRequest(message: BackgroundRequest): Promise<BackgroundResp
         await getAuthToken(true);
         return { ok: true, data: { authenticated: true } };
       }
+      case 'FETCH_TASK_LISTS':
+        return { ok: true, data: await apiClient.listTaskLists() };
       case 'FETCH_ALL_TASKS': {
         const data = await tagManager.fetchVisibleTasks();
         return { ok: true, data };
       }
+      case 'GET_TASK':
+        return { ok: true, data: await apiClient.getTask(message.listId, message.taskId) };
       case 'GET_TAGS':
         return { ok: true, data: await tagManager.list(message.refresh) };
       case 'SET_TAG_COLOR':
@@ -63,24 +67,28 @@ async function handleRequest(message: BackgroundRequest): Promise<BackgroundResp
       case 'CHANGE_TAG':
         return { ok: true, data: await tagManager.change(message.from, message.to, message.confirmation) };
       case 'PATCH_TASK': {
-        const updated = await apiClient.patchTask(message.listId, message.taskId, message.patch);
+        const updated = await apiClient.patchTask(message.listId, message.taskId, message.patch, message.etag);
         if (message.patch.notes !== undefined && !updated.parent) {
           await tagManager.remember(TagParser.extractTags(updated.notes)).catch(() => {});
         }
         return { ok: true, data: updated };
       }
+      case 'CREATE_TASK': {
+        const created = await apiClient.createTask(message.listId, message.task);
+        await tagManager.remember(TagParser.extractTags(created.notes)).catch(() => {});
+        return { ok: true, data: created };
+      }
       case 'CREATE_SUBTASK': {
-        const created = await apiClient.createSubtask(
+        const created = await apiClient.createTask(
           message.listId,
+          { title: message.title, notes: message.notes || undefined, due: message.due || undefined },
           message.parentTaskId,
-          message.title,
-          message.notes,
-          message.due,
+          message.previousTaskId,
         );
         return { ok: true, data: created };
       }
       case 'DELETE_TASK': {
-        await apiClient.deleteTask(message.listId, message.taskId);
+        await apiClient.deleteTask(message.listId, message.taskId, message.etag);
         return { ok: true, data: { deleted: true } };
       }
       case 'MOVE_TASK': {
@@ -88,6 +96,7 @@ async function handleRequest(message: BackgroundRequest): Promise<BackgroundResp
           message.sourceListId,
           message.taskId,
           message.destinationListId,
+          message.etag,
         );
         return { ok: true, data: moved };
       }
@@ -102,6 +111,13 @@ async function handleRequest(message: BackgroundRequest): Promise<BackgroundResp
   } catch (error) {
     if (error instanceof AuthError) {
       return { ok: false, error: error.message, code: error.code };
+    }
+    if (
+      error instanceof GoogleTasksApiError && [404, 409, 410, 412].includes(error.status) &&
+      (message.type === 'GET_TASK' || message.type === 'CREATE_SUBTASK' ||
+        message.type === 'CREATE_TASK' || ('etag' in message && message.etag))
+    ) {
+      return { ok: false, error: t('editor.conflict'), code: 'CONFLICT' };
     }
     const detail = error instanceof Error ? error.message : String(error);
     return { ok: false, error: detail, code: 'API_ERROR' };

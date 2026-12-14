@@ -1,8 +1,14 @@
-import type { AllTasksPayload } from '../shared/messages';
-import type { GoogleTaskList, GoogleTaskRaw, TaskStatus } from '../shared/types';
+import type { AllTasksPayload, TaskInsert, TaskPatch } from '../shared/messages';
+import type { GoogleTaskList, GoogleTaskRaw } from '../shared/types';
 import { getAuthToken, invalidateAuthToken } from './auth';
 
 const TASKS_API_BASE = 'https://tasks.googleapis.com/tasks/v1';
+
+export class GoogleTasksApiError extends Error {
+  constructor(readonly status: number, detail: string) {
+    super(`Google Tasks API error (${detail})`);
+  }
+}
 
 interface TaskListsResponse {
   items?: GoogleTaskList[];
@@ -54,7 +60,7 @@ export class GoogleTasksApiClient {
       } catch {
         // Ignore non-JSON error payloads
       }
-      throw new Error(`Google Tasks API error (${detail})`);
+      throw new GoogleTasksApiError(response.status, detail);
     }
 
     if (response.status === 204) {
@@ -133,16 +139,17 @@ export class GoogleTasksApiClient {
     return { lists, tasksByList };
   }
 
+  async getTask(listId: string, taskId: string): Promise<GoogleTaskRaw> {
+    return this.request<GoogleTaskRaw>(
+      `/lists/${encodeURIComponent(listId)}/tasks/${encodeURIComponent(taskId)}`,
+      { cache: 'no-store' },
+    );
+  }
+
   async patchTask(
     listId: string,
     taskId: string,
-    patch: {
-      status?: TaskStatus;
-      due?: string | null;
-      completed?: string | null;
-      title?: string;
-      notes?: string;
-    },
+    patch: TaskPatch,
     etag?: string,
   ): Promise<GoogleTaskRaw> {
     return this.request<GoogleTaskRaw>(
@@ -155,35 +162,29 @@ export class GoogleTasksApiClient {
     );
   }
 
-  async createSubtask(
+  async createTask(
     listId: string,
-    parentTaskId: string,
-    title: string,
-    notes?: string,
-    due?: string,
+    task: TaskInsert,
+    parentTaskId?: string,
+    previousTaskId?: string,
   ): Promise<GoogleTaskRaw> {
-    const params = new URLSearchParams({ parent: parentTaskId });
-    const body: Record<string, string> = { title };
-    if (notes) {
-      body.notes = notes;
-    }
-    if (due) {
-      body.due = due;
-    }
-
+    const params = new URLSearchParams();
+    if (parentTaskId) params.set('parent', parentTaskId);
+    if (previousTaskId) params.set('previous', previousTaskId);
+    const query = params.size ? '?' + params : '';
     return this.request<GoogleTaskRaw>(
-      `/lists/${encodeURIComponent(listId)}/tasks?${params.toString()}`,
+      `/lists/${encodeURIComponent(listId)}/tasks${query}`,
       {
         method: 'POST',
-        body: JSON.stringify(body),
+        body: JSON.stringify(task),
       },
     );
   }
 
-  async deleteTask(listId: string, taskId: string): Promise<void> {
+  async deleteTask(listId: string, taskId: string, etag?: string): Promise<void> {
     await this.request<void>(
       `/lists/${encodeURIComponent(listId)}/tasks/${encodeURIComponent(taskId)}`,
-      { method: 'DELETE' },
+      { method: 'DELETE', headers: etag ? { 'If-Match': etag } : undefined },
     );
   }
 
@@ -191,11 +192,12 @@ export class GoogleTasksApiClient {
     sourceListId: string,
     taskId: string,
     destinationListId: string,
+    etag?: string,
   ): Promise<GoogleTaskRaw> {
     const params = new URLSearchParams({ destinationTasklist: destinationListId });
     return this.request<GoogleTaskRaw>(
       `/lists/${encodeURIComponent(sourceListId)}/tasks/${encodeURIComponent(taskId)}/move?${params.toString()}`,
-      { method: 'POST' },
+      { method: 'POST', headers: etag ? { 'If-Match': etag } : undefined },
     );
   }
 

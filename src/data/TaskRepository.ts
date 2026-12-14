@@ -1,14 +1,16 @@
 import { TagParser } from '../domain/TagParser';
 import { t } from '../i18n/i18n';
-import type { AllTasksPayload, BackgroundRequest, BackgroundResponse } from '../shared/messages';
-import type { GoogleTaskList, GoogleTaskRaw, TaskItem, TaskStatus } from '../shared/types';
+import type {
+  AllTasksPayload, BackgroundErrorCode, BackgroundRequest, BackgroundResponse, TaskInsert, TaskPatch,
+} from '../shared/messages';
+import type { GoogleTaskList, GoogleTaskRaw, TaskItem } from '../shared/types';
 import { type DomBridge, matchesTaskInDomIdSet } from '../integration/DomBridge';
 import type { TaskStore } from './TaskStore';
 
 export class RepositoryError extends Error {
   constructor(
     message: string,
-    public readonly code?: 'AUTH_REQUIRED' | 'API_ERROR' | 'CONFIG_ERROR',
+    public readonly code?: BackgroundErrorCode,
   ) {
     super(message);
     this.name = 'RepositoryError';
@@ -45,41 +47,56 @@ export class TaskRepository {
    * Loads all task lists and tasks from Google Tasks API v1 and hydrates starred state from DOM.
    * Deduplicates concurrent calls to minimize API traffic.
    */
-  async refreshAll(): Promise<void> {
-    if (this.inFlightRefresh) {
+  async refreshAll(force = false): Promise<void> {
+    if (!force && this.inFlightRefresh) {
       return this.inFlightRefresh;
     }
 
-    this.inFlightRefresh = this.performRefresh().finally(() => {
-      this.inFlightRefresh = null;
-    });
+    const pending = this.sendMessage<AllTasksPayload>({ type: 'FETCH_ALL_TASKS' })
+      .then(response => {
+        if (this.inFlightRefresh !== pending) return;
+        if (!response.ok) throw new RepositoryError(response.error, response.code);
+        this.applyRefresh(response.data);
+      })
+      .finally(() => {
+        if (this.inFlightRefresh === pending) this.inFlightRefresh = null;
+      });
+    this.inFlightRefresh = pending;
+    return pending;
+  }
 
-    return this.inFlightRefresh;
+  async getTask(task: TaskItem): Promise<TaskItem> {
+    const response = await this.sendMessage<GoogleTaskRaw>({
+      type: 'GET_TASK', listId: task.listId, taskId: task.id,
+    });
+    if (!response.ok) throw new RepositoryError(response.error, response.code);
+    if (response.data.deleted || response.data.hidden) {
+      throw new RepositoryError(t('editor.conflict'), 'CONFLICT');
+    }
+    return this.mapRawTask(response.data, task.listId, task.listTitle, task.starred);
   }
 
   async patchTask(
     listId: string,
     listTitle: string,
     taskId: string,
-    patch: {
-      status?: TaskStatus;
-      due?: string | null;
-      completed?: string | null;
-      title?: string;
-      notes?: string;
-    },
+    patch: TaskPatch,
+    etag?: string,
   ): Promise<TaskItem> {
-    const response = await this.sendMessage<GoogleTaskRaw>({
+    const updated = await this.write<GoogleTaskRaw>({
       type: 'PATCH_TASK',
       listId,
       taskId,
       patch,
+      etag,
     });
-    if (!response.ok) {
-      throw new RepositoryError(response.error, response.code);
-    }
     const existing = this.store.getTaskById(listId, taskId);
-    return this.mapRawTask(response.data, listId, listTitle, existing?.starred ?? false);
+    return this.mapRawTask(updated, listId, listTitle, existing?.starred ?? false);
+  }
+
+  async createTask(list: GoogleTaskList, task: TaskInsert): Promise<TaskItem> {
+    const created = await this.write<GoogleTaskRaw>({ type: 'CREATE_TASK', listId: list.id, task });
+    return this.mapRawTask(created, list.id, list.title, false);
   }
 
   async createSubtask(
@@ -89,49 +106,46 @@ export class TaskRepository {
     title: string,
     notes?: string,
     due?: string,
+    previousTaskId?: string,
   ): Promise<TaskItem> {
-    const response = await this.sendMessage<GoogleTaskRaw>({
+    const created = await this.write<GoogleTaskRaw>({
       type: 'CREATE_SUBTASK',
       listId,
       parentTaskId,
+      previousTaskId,
       title,
       notes,
       due,
     });
-    if (!response.ok) {
-      throw new RepositoryError(response.error, response.code);
-    }
-    return this.mapRawTask(response.data, listId, listTitle, false);
+    return this.mapRawTask(created, listId, listTitle, false);
   }
 
-  async deleteTask(listId: string, taskId: string): Promise<void> {
-    const response = await this.sendMessage<{ deleted: boolean }>({
+  async deleteTask(listId: string, taskId: string, etag?: string): Promise<void> {
+    await this.write({
       type: 'DELETE_TASK',
       listId,
       taskId,
+      etag,
     });
-    if (!response.ok) {
-      throw new RepositoryError(response.error, response.code);
-    }
   }
 
   async moveTask(
     sourceListId: string,
     taskId: string,
     destinationList: GoogleTaskList,
+    etag?: string,
   ): Promise<TaskItem> {
-    const existing = this.store.getTaskById(sourceListId, taskId);
-    const response = await this.sendMessage<GoogleTaskRaw>({
+    const moved = await this.write<GoogleTaskRaw>({
       type: 'MOVE_TASK',
       sourceListId,
       taskId,
       destinationListId: destinationList.id,
+      etag,
     });
-    if (!response.ok) {
-      throw new RepositoryError(response.error, response.code);
-    }
+    // TaskService already moved the local row, while TaskEditor waits for this response.
+    const existing = this.store.getTaskById(sourceListId, taskId) ?? this.store.getTaskById(destinationList.id, taskId);
     return this.mapRawTask(
-      response.data,
+      moved,
       destinationList.id,
       destinationList.title,
       existing?.starred ?? false,
@@ -139,14 +153,10 @@ export class TaskRepository {
   }
 
   async createTaskList(title: string): Promise<GoogleTaskList> {
-    const response = await this.sendMessage<GoogleTaskList>({
+    return this.write<GoogleTaskList>({
       type: 'CREATE_TASK_LIST',
       title,
     });
-    if (!response.ok) {
-      throw new RepositoryError(response.error, response.code);
-    }
-    return response.data;
   }
 
   syncStarredFromDom(): void {
@@ -154,14 +164,17 @@ export class TaskRepository {
     this.store.applyStarredStates(task => matchesTaskInDomIdSet(task.id, task.webViewLink, starredIds));
   }
 
-  private async performRefresh(): Promise<void> {
-    const response = await this.sendMessage<AllTasksPayload>({ type: 'FETCH_ALL_TASKS' });
-    if (!response.ok) {
-      throw new RepositoryError(response.error, response.code);
-    }
+  private async write<T>(request: BackgroundRequest): Promise<T> {
+    const response = await this.sendMessage<T>(request);
+    if (!response.ok) throw new RepositoryError(response.error, response.code);
+    // A snapshot already in flight may predate this write. Ignore its result
+    // and let the next explicit refresh start a new request immediately.
+    this.inFlightRefresh = null;
+    return response.data;
+  }
 
+  private applyRefresh({ lists, tasksByList }: AllTasksPayload): void {
     const starredIds = this.domBridge.collectStarredTaskIds();
-    const { lists, tasksByList } = response.data;
     const allTasks: TaskItem[] = [];
 
     for (const list of lists) {
@@ -192,6 +205,7 @@ export class TaskRepository {
 
     return {
       id: raw.id,
+      etag: raw.etag,
       listId,
       listTitle,
       title: raw.title ?? '',
