@@ -31,7 +31,7 @@ class GoogleTasksTagsApp {
   private readonly store = new TaskStore();
   private readonly settingsStore = new SettingsStore();
   private readonly boards = new BoardStore((id) => {
-    if (id === 'lists') {
+    if (id === 'native') {
       this.nativeTagRenderer.scheduleSync();
       if (this.nativeChangedWhileAway) this.refreshNativeDates();
     } else if (this.navigation.getActiveTab() === id) {
@@ -75,7 +75,7 @@ class GoogleTasksTagsApp {
 
   constructor() {
     this.nativeTagRenderer = new NativeTagRenderer(this.themeAdapter, {
-      board: this.boardOptions('lists'),
+      board: this.boardOptions('native'),
       getSnapshot: () => this.store.getSnapshot(),
       readStarredState: (el) => this.domBridge.readStarredState(el),
       onDomTagsChange: (counts) => {
@@ -159,14 +159,14 @@ class GoogleTasksTagsApp {
       onQueryChange: (value) => this.boards.setQuery(id, value),
       onApply: (settings) => {
         void this.boards.apply(id, settings);
-        if (id === 'lists' && !this.hasLoadedOnce && usesTaskDates(settings)) {
+        if (id === 'native' && !this.hasLoadedOnce && usesTaskDates(settings)) {
           void this.trySilentInitialLoad();
         }
       },
       getTags: () => this.getKnownTags(),
       getLists: () => {
         const lists = this.store.getSnapshot().lists;
-        return lists.length || id !== 'lists' ? lists : this.nativeTagRenderer.getNativeLists();
+        return lists.length || id !== 'native' ? lists : this.nativeTagRenderer.getNativeLists();
       },
     };
   }
@@ -366,7 +366,7 @@ class GoogleTasksTagsApp {
     if (
       !this.hasLoadedOnce ||
       this.navigation.getActiveTab() !== null ||
-      !usesTaskDates(this.boards.getSettings('lists'))
+      !usesTaskDates(this.boards.getSettings('native'))
     ) return;
     this.nativeChangedWhileAway = false;
     void this.repository.refreshAll().catch(() => { this.nativeChangedWhileAway = true; });
@@ -385,7 +385,7 @@ class GoogleTasksTagsApp {
       if (
         this.isRouteMounted &&
         this.navigation.getActiveTab() === null &&
-        usesTaskDates(this.boards.getSettings('lists'))
+        usesTaskDates(this.boards.getSettings('native'))
       ) {
         this.showToast(t('board.dates_unavailable'), 'error');
       }

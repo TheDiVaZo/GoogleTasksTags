@@ -57,11 +57,12 @@ function mockStorage(withSync = true) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('board preferences', () => {
-  it('isolates all three boards and never saves live search text', async () => {
+  it('isolates all four views and never saves live search text', async () => {
     const { sync, local, listeners } = mockStorage();
     const page = new BoardStore(vi.fn());
     const otherPage = new BoardStore(vi.fn());
     await Promise.all([page.start(), otherPage.start()]);
+    page.setQuery('native', 'native search');
     page.setQuery('lists', 'private task title');
     page.setQuery('tags', 'another query');
     expect(sync.set).not.toHaveBeenCalled();
@@ -72,9 +73,11 @@ describe('board preferences', () => {
     const search = defaultBoardSettings();
     search.sorting.push({ field: 'title', direction: 'asc' });
     await page.apply('search', search);
+    expect(page.getQuery('native')).toBe('native search');
     expect(page.getQuery('lists')).toBe('private task title');
     expect(page.getQuery('tags')).toBe('another query');
     expect(otherPage.getQuery('lists')).toBe('');
+    expect(otherPage.getSettings('native')).toEqual(defaultBoardSettings());
     expect(otherPage.getSettings('lists')).toEqual(defaultBoardSettings());
     expect(otherPage.getSettings('tags')).toEqual(tags);
     expect(otherPage.getSettings('search')).toEqual(search);
@@ -83,6 +86,31 @@ describe('board preferences', () => {
     page.stop();
     otherPage.stop();
     expect(listeners.size).toBe(0);
+  });
+
+  it('keeps All Tasks filters, drops its sorting and starts Tasks by List with independent defaults', async () => {
+    const { sync } = mockStorage();
+    const old = defaultBoardSettings();
+    old.sorting.push({ field: 'due', direction: 'desc' });
+    old.filters.children.push({ field: 'status', operator: 'needsAction' });
+    old.hideEmpty = false;
+    sync.data.gtt_board_lists_v1 = old;
+    const page = new BoardStore(vi.fn());
+    await page.start();
+    expect(page.getSettings('native')).toEqual({ ...old, sorting: [] });
+    expect(sync.data.gtt_board_lists_v1).toEqual({ filters: old.filters, hideEmpty: false });
+    expect(page.getSettings('lists')).toEqual(defaultBoardSettings());
+
+    const lists = defaultBoardSettings();
+    lists.sorting.push({ field: 'title', direction: 'asc' });
+    await page.apply('lists', lists);
+    await sync.set({ gtt_board_lists_v1: { ...old, hideEmpty: true } });
+    expect(page.getSettings('native')).toEqual({ ...old, sorting: [], hideEmpty: true });
+    await page.apply('native', old);
+    expect(sync.data.gtt_board_lists_v1).toEqual({ filters: old.filters, hideEmpty: false });
+    expect(page.getSettings('lists')).toEqual(lists);
+    expect(sync.data.gtt_board_by_list_v1).toEqual(lists);
+    page.stop();
   });
 
   it('reopens locally saved filters when sync rejects a write, then resets on all pages', async () => {

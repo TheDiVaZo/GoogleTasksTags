@@ -3,20 +3,6 @@
   display: none !important;
 }
 
-[data-gtt-board-sorted] {
-  display: flex;
-  flex-direction: column;
-}
-
-[data-gtt-board-sorted] > * {
-  order: var(--gtt-rank, 0);
-}
-
-/* A native pagination row stays below the tasks. */
-[data-gtt-board-sorted] > [role="listitem"][data-type="5"] {
-  order: 2147483647;
-}
-
 /* Reveal filtered completed rows without changing Google's saved collapse state. */
 [data-gtt-board-completed] [jsname="qJTHM"] {
   display: block !important;
@@ -25,21 +11,6 @@
 /* The full-height active area normally pushes completed rows below the fold. */
 .bRcSk :has(> [data-gtt-board-completed]:not([data-gtt-board-hidden])) > :has(> [jsname="dITKB"]) {
   height: auto;
-}
-
-[data-gtt-board-combined] {
-  display: flex;
-  flex-direction: column;
-}
-
-[data-gtt-board-combined] [data-gtt-board-sorted],
-[data-gtt-board-combined] :has([data-gtt-board-sorted]) {
-  display: contents !important;
-}
-
-[data-gtt-board-combined] [data-gtt-board-sorted] > * {
-  flex: none;
-  align-self: stretch;
 }
 
 [data-gtt-board-completed] [jsname="tJHJj"] {
@@ -51,10 +22,6 @@
   content: attr(data-gtt-board-completed);
   padding: 12px 16px;
   font: 500 14px/20px "Google Sans", sans-serif;
-}
-
-[data-gtt-board-combined] [data-gtt-board-completed]::before {
-  display: none;
 }
 
 .gtt-native-board-empty {

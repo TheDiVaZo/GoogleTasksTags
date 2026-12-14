@@ -1,25 +1,31 @@
 import { defaultBoardSettings, parseBoardSettings, type BoardSettings } from '../domain/BoardView';
 import { ChromeSyncStorageAdapter, type SettingsStorageAdapter } from './SettingsStore';
 
-const BOARDS = ['lists', 'tags', 'search'] as const;
-export type BoardId = typeof BOARDS[number];
-const storageKey = (id: BoardId) => `gtt_board_${id}_v1`;
+const STORAGE_KEYS = {
+  native: 'gtt_board_lists_v1', // All Tasks owns its existing filters.
+  lists: 'gtt_board_by_list_v1',
+  tags: 'gtt_board_tags_v1',
+  search: 'gtt_board_search_v1',
+} as const;
+export type BoardId = keyof typeof STORAGE_KEYS;
+const BOARDS = Object.keys(STORAGE_KEYS) as BoardId[];
 
 /** A separate storage key per view prevents an edit from overwriting another view's rules. */
 export class BoardStore {
   private readonly settings: Record<BoardId, BoardSettings> = {
+    native: defaultBoardSettings(),
     lists: defaultBoardSettings(),
     tags: defaultBoardSettings(),
     search: defaultBoardSettings(),
   };
   // Search belongs to the page session only. Never pass it to the storage adapter.
-  private readonly queries: Record<BoardId, string> = { lists: '', tags: '', search: '' };
+  private readonly queries: Record<BoardId, string> = { native: '', lists: '', tags: '', search: '' };
   private readonly writes = new Map<BoardId, Promise<void>>();
   private unsubscribe?: () => void;
 
   constructor(
     private readonly onChange: (id: BoardId) => void,
-    private readonly storage: SettingsStorageAdapter = new ChromeSyncStorageAdapter(BOARDS.map(storageKey)),
+    private readonly storage: SettingsStorageAdapter = new ChromeSyncStorageAdapter(Object.values(STORAGE_KEYS)),
   ) {}
 
   getSettings(id: BoardId): BoardSettings {
@@ -40,7 +46,7 @@ export class BoardStore {
     if (this.unsubscribe) return;
     const unsubscribe = this.storage.onChange?.((changes) => {
       for (const id of BOARDS) {
-        const change = changes[storageKey(id)];
+        const change = changes[STORAGE_KEYS[id]];
         if (change && !this.writes.has(id)) this.replace(id, change.newValue);
       }
     }) ?? (() => {});
@@ -48,10 +54,13 @@ export class BoardStore {
     await Promise.all(BOARDS.map(async (id) => {
       const initial = this.settings[id];
       try {
-        const raw = await this.storage.get(storageKey(id));
+        const raw = await this.storage.get(STORAGE_KEYS[id]);
         // A user edit or storage event may have won the race with the initial read.
         if (this.unsubscribe === unsubscribe && this.settings[id] === initial && !this.writes.has(id)) {
           this.replace(id, raw);
+          if (id === 'native' && raw && typeof raw === 'object' && 'sorting' in raw) {
+            await this.save(id);
+          }
         }
       } catch {
         // The current view still works in memory when both storage areas are unavailable.
@@ -66,14 +75,18 @@ export class BoardStore {
 
   async apply(id: BoardId, settings: BoardSettings): Promise<void> {
     const changed = this.replace(id, settings);
-    const key = storageKey(id);
     // Reapplying unchanged local rules also lets the user retry a previously rejected sync.
-    if (!changed && this.storage.areaFor?.(key) === 'sync') return;
-    const next = this.settings[id];
+    if (!changed && this.storage.areaFor?.(STORAGE_KEYS[id]) === 'sync') return;
+    await this.save(id);
+  }
+
+  private async save(id: BoardId): Promise<void> {
+    const { filters, hideEmpty } = this.settings[id];
+    const next = id === 'native' ? { filters, hideEmpty } : this.settings[id];
 
     // Preserve the order of successive Apply clicks even when a sync write falls back to local.
     const write = (this.writes.get(id) ?? Promise.resolve())
-      .then(() => this.storage.set(key, next))
+      .then(() => this.storage.set(STORAGE_KEYS[id], next))
       .catch(() => { /* Keep the applied settings in this tab. */ });
     this.writes.set(id, write);
     await write;
@@ -82,6 +95,7 @@ export class BoardStore {
 
   private replace(id: BoardId, raw: unknown): BoardSettings | undefined {
     const next = parseBoardSettings(raw);
+    if (id === 'native') next.sorting = [];
     if (JSON.stringify(this.settings[id]) === JSON.stringify(next)) return;
     this.settings[id] = next;
     this.onChange(id);

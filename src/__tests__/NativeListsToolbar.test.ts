@@ -3,10 +3,12 @@ import { defaultBoardSettings } from '../domain/BoardView';
 import { t } from '../i18n/i18n';
 import { NativeTagRenderer } from '../integration/NativeTagRenderer';
 import { ThemeAdapter } from '../integration/ThemeAdapter';
+import type { BoardToolbarOptions } from '../ui/BoardToolbar';
 
 vi.mock('../ui/BoardToolbar', () => ({
   BoardToolbar: class {
     readonly root = { parentElement: null, dispose: vi.fn(), update: vi.fn() };
+    constructor(options: BoardToolbarOptions) { Object.assign(this.root, { options }); }
     getElement() { return this.root; }
     isMountedIn(parent: object) { return this.root.parentElement === parent; }
     dispose() { this.root.dispose(); }
@@ -22,7 +24,6 @@ function column(host: object, taskListId: string, visible = true) {
     querySelectorAll: () => [],
     toggleAttribute: vi.fn(),
     removeAttribute: vi.fn(),
-    style: { removeProperty: vi.fn() },
     checkVisibility: () => visible,
   };
 }
@@ -119,6 +120,7 @@ describe('native lists toolbar', () => {
     });
     renderer.start();
     const controls = current.after.mock.calls[0]![0];
+    expect(controls.options.allowSorting).toBe(false);
     const scroller = current;
     current = toolbar(host);
     renderer.refreshLocale();
@@ -128,6 +130,7 @@ describe('native lists toolbar', () => {
     expect(controls.dispose).toHaveBeenCalledOnce();
     expect(current.after).toHaveBeenCalledOnce();
     expect(current.after.mock.calls[0]![0]).not.toBe(controls);
+    expect(current.after.mock.calls[0]![0].options.allowSorting).toBe(false);
     renderer.stop();
   });
 });

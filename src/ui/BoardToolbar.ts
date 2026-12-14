@@ -18,7 +18,7 @@ export interface BoardToolbarOptions {
   getLists: () => readonly GoogleTaskList[];
   onRefresh?: () => void;
   singleColumn?: boolean;
-  nativeLists?: boolean;
+  allowSorting?: boolean;
 }
 
 type Panel = 'sort' | 'filter';
@@ -98,7 +98,7 @@ export class BoardToolbar {
       this.refresh = button('gtt-icon-btn', Icons.refresh(), options.onRefresh);
       this.root.append(this.refresh);
     }
-    this.addPanel('sort');
+    if (options.allowSorting !== false) this.addPanel('sort');
     this.addPanel('filter');
     this.update();
   }

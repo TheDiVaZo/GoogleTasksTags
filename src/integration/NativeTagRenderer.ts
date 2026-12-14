@@ -170,7 +170,6 @@ export class NativeTagRenderer {
       return;
     }
     this.started = true;
-    this.board?.start();
 
     this.unsubscribeTheme = this.themeAdapter.subscribe((isDark) => {
       this.isDarkTheme = isDark;
@@ -233,12 +232,7 @@ export class NativeTagRenderer {
           'data-is-starred',
           'data-task-id',
           'data-task-list-id',
-          'data-sort-order',
-          'data-active-list-sort-order',
-          'data-active-list-sort-direction',
           'data-type',
-          'data-reorderable',
-          'data-enable-task-keyboard-reorder',
           'data-gtt-native-lists-toolbar',
           'data-rendered-value',
           'data-is-empty',
@@ -927,7 +921,7 @@ export class NativeTagRenderer {
       if (!this.controls?.isMountedIn(toolbar)) {
         this.controls?.dispose();
         toolbar.querySelectorAll(':scope > .gtt-board-toolbar').forEach((el) => el.remove());
-        this.controls = new BoardToolbar({ ...this.options.board, nativeLists: true });
+        this.controls = new BoardToolbar({ ...this.options.board, allowSorting: false });
         heading.after(this.controls.getElement());
       } else {
         this.controls.update();

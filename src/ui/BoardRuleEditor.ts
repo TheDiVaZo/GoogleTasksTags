@@ -134,9 +134,6 @@ export class BoardRuleEditor {
     const rules = this.draft.sorting;
     const unused = SORT_FIELDS.filter((field) => !rules.some((rule) => rule.field === field));
     this.root.append(el('div', 'gtt-board-sort-hint', t(rules.length ? 'board.priority' : 'board.default')));
-    if (this.options.nativeLists) {
-      this.root.append(el('div', 'gtt-board-sort-hint', t('board.native_sort_hint')));
-    }
     rules.forEach((rule, index) => {
       const row = el('div', 'gtt-board-sort-row');
       this.rows.set(rule, row);
