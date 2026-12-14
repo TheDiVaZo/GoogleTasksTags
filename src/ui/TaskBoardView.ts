@@ -2,6 +2,7 @@ import type { TaskService } from '../data/TaskService';
 import type { TaskStore } from '../data/TaskStore';
 import { BOARDS, type BoardGrouping } from '../domain/BoardDefinitions';
 import { applyBoardView, countFilters } from '../domain/BoardView';
+import type { TaskCreationContext } from '../domain/TaskCreation';
 import { TaskGroupingService } from '../domain/TaskGroupingService';
 import { t } from '../i18n/i18n';
 import { V1_TASK_CAPABILITIES, type TaskTreeNode } from '../shared/types';
@@ -21,6 +22,7 @@ interface TaskBoardProps {
   board: BoardToolbarOptions;
   store: TaskStore;
   taskService: TaskService;
+  onCreate: (context: TaskCreationContext, trigger: HTMLButtonElement) => void;
   onEdit: TaskEditHandler;
   onRefresh: () => void;
   onNotify: (message: string, tone?: 'info' | 'error') => void;
@@ -59,6 +61,12 @@ export class TaskBoardView {
 
   getElement(): HTMLElement {
     return this.root;
+  }
+
+  isTaskVisible(listId: string, taskId: string): boolean {
+    return !!this.boardHost.querySelector(
+      `[data-gtt-list-id="${CSS.escape(listId)}"][data-gtt-task-id="${CSS.escape(taskId)}"]`,
+    );
   }
 
   focusInput(): void {
@@ -132,14 +140,14 @@ export class TaskBoardView {
       this.toolbarStatus.textContent = t(key, { number: columns.length });
     }
     if (!columns.length) {
-      if (board.id === 'tags' && !filtered && !tree.some(node => node.task.tags.length)) {
-        this.boardHost.replaceChildren(this.renderEmptyGuide());
-      } else {
-        const message = document.createElement('div');
-        message.className = 'gtt-empty-state';
-        message.textContent = emptyMessage;
-        this.boardHost.replaceChildren(message);
+      const showGuide = board.id === 'tags' && !filtered && !tree.some(node => node.task.tags.length);
+      const empty = showGuide ? this.renderEmptyGuide() : document.createElement('div');
+      if (!showGuide) {
+        empty.className = 'gtt-empty-state';
+        empty.textContent = emptyMessage;
       }
+      empty.append(this.createTaskButton());
+      this.boardHost.replaceChildren(empty);
       return;
     }
 
@@ -147,10 +155,12 @@ export class TaskBoardView {
     // The list picker must still offer lists hidden in the sidebar.
     const availableLists = store.getSnapshot().lists;
     const fragment = document.createDocumentFragment();
-    for (const { key, title, tag, nodes } of columns) {
+    for (const group of columns) {
+      const { key, title, tag, nodes } = group;
       const column = new TaskColumn({
         columnKey: board.id + ':' + key,
         title, tag,
+        createButton: this.createTaskButton(group),
         items: nodes.map(node => ({ node, forceExpandSubtasks: expanded.has(node) })),
         highlightQuery: query,
         capabilities: V1_TASK_CAPABILITIES,
@@ -166,6 +176,24 @@ export class TaskBoardView {
       fragment.append(column.render());
     }
     this.boardHost.replaceChildren(fragment);
+  }
+
+  private createTaskButton(column?: Column): HTMLButtonElement {
+    const context: TaskCreationContext = { boardId: this.props.board.id };
+    if (column && this.display.grouping === 'lists') context.listId = column.key;
+    if (column?.tag) context.tag = column.tag;
+
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'gtt-create-task';
+    button.setAttribute('aria-haspopup', 'dialog');
+    if (column) button.setAttribute('aria-description', column.title);
+    button.append(Icons.addTask(), t('editor.createTask'));
+    button.addEventListener('click', event => {
+      event.stopPropagation();
+      this.props.onCreate(context, button);
+    });
+    return button;
   }
 
   private columns(nodes: TaskTreeNode[], tree: TaskTreeNode[], hideEmpty: boolean, filtered: boolean): Column[] {

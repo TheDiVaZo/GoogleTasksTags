@@ -11,6 +11,7 @@ export interface TaskColumnItem {
 export interface TaskColumnProps {
   columnKey: string;
   title: string;
+  createButton: HTMLButtonElement;
   items: TaskColumnItem[];
   capabilities: TaskActionCapabilities;
   highlightQuery?: string;
@@ -82,7 +83,7 @@ export class TaskColumn {
     if (headerExtra) {
       header.appendChild(headerExtra);
     }
-    section.appendChild(header);
+    section.append(header, this.props.createButton);
 
     // Scrollable body
     const body = document.createElement('div');

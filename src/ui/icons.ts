@@ -21,6 +21,14 @@ export const Icons = {
     return createSvg('M20 12a8 8 0 1 1-5.2-7.5l1.55-1.54A10 10 0 1 0 22 12c0-1.18-.2-2.26-.57-3.27l-1.61 1.61c.12.54.18 1.09.18 1.66zM6.4 10.8 5 12.2l5 5L22 5.3l-1.4-1.4L10 14.4z', size);
   },
 
+  addTask(size = 20): SVGSVGElement {
+    return createSvg(
+      'M12 21a9 9 0 1 1 4.4-16.85M7 11.5l3.5 3.5L21 4.5M18.5 13v9M14 17.5h9',
+      size,
+      { fill: 'none', stroke: 'currentColor', 'stroke-width': '2' },
+    );
+  },
+
   dragGrip(size = 18): SVGSVGElement {
     return createSvg('M8 4h3v3H8zM14 4h3v3h-3zM8 10h3v3H8zM14 10h3v3h-3zM8 16h3v3H8zM14 16h3v3h-3z', size);
   },

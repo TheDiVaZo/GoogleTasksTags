@@ -3,6 +3,7 @@ import { TaskService } from '../data/TaskService';
 import { type NativeTaskLookup, TaskStore } from '../data/TaskStore';
 import { usesTaskDates } from '../domain/BoardView';
 import { BOARDS, type BoardId } from '../domain/BoardDefinitions';
+import { createTaskDraft, type TaskCreationContext } from '../domain/TaskCreation';
 import { i18n, t } from '../i18n/i18n';
 import { DomBridge } from '../integration/DomBridge';
 import { NativeTagRenderer } from '../integration/NativeTagRenderer';
@@ -136,6 +137,7 @@ class GoogleTasksTagsApp {
     const onEdit: TaskEditHandler = (task, trigger) => this.editor.open(task, trigger);
     const shared = {
       onEdit,
+      onCreate: (context: TaskCreationContext, trigger: HTMLButtonElement) => this.openCreator(context, trigger),
       store: this.store,
       taskService: this.taskService,
       onRefresh: handleRefresh,
@@ -462,6 +464,22 @@ class GoogleTasksTagsApp {
       tags.add(tag);
     }
     return Array.from(tags).sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+  }
+
+  private openCreator(context: TaskCreationContext, trigger: HTMLButtonElement): void {
+    const tab = this.navigation.getActiveTab();
+    if (!tab || tab !== context.boardId) return;
+    const draft = createTaskDraft(
+      context, this.store.getSnapshot().lists, this.store.getVisibleLists(), this.settingsStore.get().defaultListId,
+    );
+    if (!draft) {
+      this.showToast(t('editor.noLists'), 'error');
+      return;
+    }
+    this.editor.create(draft, trigger, created => {
+      if (this.navigation.getActiveTab() !== tab || this.views[tab].isTaskVisible(created.listId, created.id)) return;
+      this.showToast(t(tab === 'tags' && !created.tags.length ? 'editor.createdUntagged' : 'editor.createdHidden'));
+    });
   }
 
   private async refreshForNativeAction(): Promise<boolean> {

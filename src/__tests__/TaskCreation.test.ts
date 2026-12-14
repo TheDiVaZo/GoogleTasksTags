@@ -1,6 +1,52 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { TaskStore } from '../data/TaskStore';
+import { createTaskDraft } from '../domain/TaskCreation';
+import { copyDraft, editorChanged, newSubtask, taskNotes } from '../domain/TaskEditorDraft';
 import { DomBridge } from '../integration/DomBridge';
 import type { TaskItem } from '../shared/types';
+
+const lists = [{ id: 'work', title: 'Work' }, { id: 'other', title: 'Work' }];
+const visible = [lists[1]!];
+
+describe('creation defaults', () => {
+  it('combines the board star, column tag and configured list, including a hidden list', () => {
+    const task = createTaskDraft({ boardId: 'starred', tag: 'Вуз' }, lists, visible, 'work')!;
+    expect(task).toMatchObject({
+      title: '', description: '', status: 'needsAction', due: '', original: null,
+      listId: 'work', starred: true, tags: ['Вуз'], isSubtask: false,
+    });
+    expect(taskNotes(task)).toBe(':tags:Вуз');
+    const initial = copyDraft(task);
+    expect(editorChanged({ task, subtasks: [] }, initial)).toBe(false);
+    expect(editorChanged({ task, subtasks: [newSubtask('work')] }, initial)).toBe(true);
+    task.starred = false;
+    task.tags.pop();
+    expect(editorChanged({ task, subtasks: [] }, initial)).toBe(true);
+    expect(createTaskDraft({ boardId: 'starred' }, lists, visible, 'work')).toMatchObject({ starred: true, tags: [] });
+  });
+
+  it.each(['lists', 'starred'] as const)('uses exact column IDs in %s, even with duplicate list titles', boardId => {
+    const draft = createTaskDraft({ boardId, listId: 'other' }, lists, visible, 'work');
+    expect(draft).toMatchObject({ listId: 'other', tags: [], starred: boardId === 'starred' });
+  });
+
+  it('uses the first visible list, falling back to any available list and never a stale ID', () => {
+    expect(createTaskDraft({ boardId: 'tags', tag: 'Work' }, lists, visible, 'removed'))
+      .toMatchObject({ listId: 'other', tags: ['Work'], starred: false });
+    expect(createTaskDraft({ boardId: 'search' }, lists, visible, '')?.listId).toBe('other');
+    expect(createTaskDraft({ boardId: 'search' }, lists, [], '')?.listId).toBe('work');
+    expect(createTaskDraft({ boardId: 'search' }, [], [], 'stale')).toBeNull();
+  });
+
+  it('inserts first within the chosen list without duplicating a task that a refresh already loaded', () => {
+    const store = new TaskStore();
+    const other = { ...item, id: 'first', listId: 'other' };
+    const older = { ...item, id: 'older' };
+    store.replaceAll(lists, [other, older, item]);
+    store.insertTaskFirst(item);
+    expect(store.getSnapshot().tasks).toEqual([other, item, older]);
+  });
+});
 
 const item: TaskItem = {
   id: btoa('queued-task').replace(/=+$/, ''), listId: 'work', listTitle: 'Work',
