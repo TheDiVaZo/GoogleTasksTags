@@ -1,9 +1,9 @@
 import type { TaskService } from '../data/TaskService';
 import type { TaskStore } from '../data/TaskStore';
-import { TaskSearchService } from '../domain/TaskSearchService';
+import { applyBoardView, countFilters } from '../domain/BoardView';
 import { t } from '../i18n/i18n';
 import { V1_TASK_CAPABILITIES } from '../shared/types';
-import { Icons } from './icons';
+import { BoardToolbar, type BoardToolbarOptions } from './BoardToolbar';
 import { TaskColumn } from './TaskColumn';
 
 export interface SearchViewSettings {
@@ -12,6 +12,7 @@ export interface SearchViewSettings {
 }
 
 export interface SearchViewProps {
+  board: BoardToolbarOptions;
   store: TaskStore;
   taskService: TaskService;
   onRefresh: () => void;
@@ -25,14 +26,9 @@ export interface SearchViewProps {
  * - Live case-insensitive substring search with yellow highlighting.
  */
 export class SearchView {
-  private readonly searchService = new TaskSearchService();
-  private readonly completedExpandedState = new Map<string, boolean>();
   private readonly root: HTMLElement;
-  private readonly inputEl: HTMLInputElement;
-  private readonly clearBtn: HTMLButtonElement;
-  private readonly refreshBtn: HTMLButtonElement;
+  private readonly toolbar: BoardToolbar;
   private readonly columnHost: HTMLElement;
-  private query = '';
   private settings: SearchViewSettings = {
     showListBadge: true,
     showListBadgeIcon: true,
@@ -45,58 +41,18 @@ export class SearchView {
     const inner = document.createElement('div');
     inner.className = 'gtt-search-container';
 
-    // Search bar directly above the column
-    const searchBar = document.createElement('div');
-    searchBar.className = 'gtt-search-bar';
-
-    const searchIcon = document.createElement('span');
-    searchIcon.className = 'gtt-search-icon';
-    searchIcon.appendChild(Icons.filterSearch(20));
-    searchBar.appendChild(searchIcon);
-
-    this.inputEl = document.createElement('input');
-    this.inputEl.type = 'text';
-    this.inputEl.className = 'gtt-search-input';
-    this.inputEl.addEventListener('input', () => {
-      this.query = this.inputEl.value;
-      this.clearBtn.hidden = this.query.length === 0;
-      this.renderColumn();
+    this.toolbar = new BoardToolbar({
+      ...props.board,
+      singleColumn: true,
+      onRefresh: props.onRefresh,
     });
-    this.inputEl.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape' && this.query.length > 0) {
-        this.clearQuery();
-      }
-    });
-    searchBar.appendChild(this.inputEl);
-
-    this.clearBtn = document.createElement('button');
-    this.clearBtn.type = 'button';
-    this.clearBtn.className = 'gtt-icon-btn gtt-search-clear';
-    this.clearBtn.hidden = true;
-    this.clearBtn.appendChild(Icons.close(18));
-    this.clearBtn.addEventListener('click', () => {
-      this.clearQuery();
-      this.inputEl.focus();
-    });
-    searchBar.appendChild(this.clearBtn);
-
-    this.refreshBtn = document.createElement('button');
-    this.refreshBtn.type = 'button';
-    this.refreshBtn.className = 'gtt-icon-btn';
-    this.refreshBtn.appendChild(Icons.refresh(18));
-    this.refreshBtn.addEventListener('click', () => {
-      this.props.onRefresh();
-    });
-    searchBar.appendChild(this.refreshBtn);
-
-    inner.appendChild(searchBar);
+    inner.appendChild(this.toolbar.getElement());
 
     this.columnHost = document.createElement('div');
     this.columnHost.className = 'gtt-search-column-host';
     inner.appendChild(this.columnHost);
 
     this.root.appendChild(inner);
-    this.applyStaticTexts();
   }
 
   getElement(): HTMLElement {
@@ -104,7 +60,7 @@ export class SearchView {
   }
 
   focusInput(): void {
-    this.inputEl.focus();
+    this.toolbar.focusInput();
   }
 
   setSettings(settings: SearchViewSettings): void {
@@ -121,57 +77,44 @@ export class SearchView {
   }
 
   refreshLocale(): void {
-    this.applyStaticTexts();
+    this.toolbar.update();
     if (this.root.isConnected) {
       this.renderColumn();
     }
   }
 
   update(): void {
-    this.renderColumn();
-  }
-
-  private applyStaticTexts(): void {
-    this.inputEl.placeholder = t('search.placeholder');
-    this.inputEl.setAttribute('aria-label', t('search.input_aria'));
-    this.clearBtn.title = t('search.clear');
-    this.clearBtn.setAttribute('aria-label', t('search.clear'));
-    this.refreshBtn.title = t('search.refresh_title');
-    this.refreshBtn.setAttribute('aria-label', t('search.refresh_aria'));
-  }
-
-  private clearQuery(): void {
-    this.query = '';
-    this.inputEl.value = '';
-    this.clearBtn.hidden = true;
+    this.toolbar.update();
     this.renderColumn();
   }
 
   private renderColumn(): void {
     const tree = this.props.store.getTaskTree();
-    const matches = this.searchService.search(tree, this.query);
+    const query = this.props.board.getQuery();
+    const settings = this.props.board.getSettings();
+    const matches = applyBoardView(tree, settings, query);
     const availableTags = Array.from(this.props.store.getAllTagCounts().keys());
     const availableLists = this.props.store.getSnapshot().lists;
 
-    const trimmed = this.query.trim();
+    const trimmed = query.trim();
+    const filtered = countFilters(settings.filters) > 0;
     const column = new TaskColumn({
       columnKey: 'search-results',
-      title: trimmed ? t('search.title.results') : t('search.title.all'),
+      title: trimmed || filtered ? t('search.title.results') : t('search.title.all'),
       items: matches.map((m) => ({
         node: m.node,
         forceExpandSubtasks: m.matchedInSubtask,
       })),
       capabilities: V1_TASK_CAPABILITIES,
-      highlightQuery: this.query,
+      highlightQuery: query,
       showListBadge: this.settings.showListBadge,
       showListBadgeIcon: this.settings.showListBadgeIcon,
       availableTags,
       availableLists,
       emptyMessage: trimmed
         ? t('search.empty.results', { query: trimmed })
-        : t('search.empty.no_tasks'),
+        : filtered || tree.length ? t('board.empty') : t('search.empty.no_tasks'),
       variant: 'single',
-      completedExpandedState: this.completedExpandedState,
       taskService: this.props.taskService,
       onNotify: this.props.onNotify,
     });

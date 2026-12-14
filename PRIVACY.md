@@ -2,7 +2,7 @@
 
 **Effective Date:** December 14, 2026
 
-**TaskTags Extension** is a Chrome browser extension that adds tag management, tag-based grouping, task counters, and full-text search directly into the Google Tasks web interface (`https://tasks.google.com/` and the full-screen Google Tasks view inside Google Calendar).
+**TaskTags Extension** adds tag management, grouping, counters, search, filtering, and sorting to Google Tasks in Chrome (`https://tasks.google.com/` and the full-screen Google Tasks view inside Google Calendar).
 
 ## 1. Data Accessed
 
@@ -16,10 +16,12 @@ When the interface language is set to **Auto**, the extension inspects the host 
 
 ## 2. Data Storage and Retention
 
-- **Google Tasks data.** The extension reads and updates tasks directly through the Google Tasks API. It has no developer-operated server. The extension processes task records and links between tasks and tags in tab and background worker memory. It does not persist task IDs, titles, full descriptions, due dates, lists, subtasks or OAuth tokens.
+- **Google Tasks data.** The extension reads task information from the Google Tasks page and the Google Tasks API. It processes task records in tab and background worker memory. It has no developer-operated server and does not save a copy of your task records or OAuth tokens in extension storage. Tag names and the filter values described below can contain information from your tasks.
 - **Tag names.** The extension automatically caches discovered tag names and the time of the last scan in `chrome.storage.local` so the settings panel can open quickly. These names come from your descriptions and may contain personal information. Names remain in the catalog even after the last task using them disappears, until you rename or delete the tag in settings or clear the extension’s local data.
 - **Preferences and tag colors.** Chrome’s storage permission lets the extension save interface preferences and tag names with their chosen colors in `chrome.storage.sync`. Chrome may synchronize these values across devices using the same Chrome profile. If sync storage is unavailable, the extension uses `chrome.storage.local` and records pending changes locally. These preferences and the catalog belong to the Chrome profile and may be shared by Google Tasks accounts used in that profile.
 - **Optional hidden-tag filter.** By default, which tags you hide is kept in memory. Enabling **Remember hidden tags** saves this selection in sync storage with the same local fallback. Turning it off clears the saved selection and retries a failed sync deletion on a later load. This setting does not control the separate catalog of tag names.
+- **Search box.** Each view keeps its search text in page memory while you switch views. Reloading or closing the page clears that text. The extension evaluates searches locally and excludes the search box from saved settings.
+- **Filters and sorting.** When you select **Apply**, the extension saves rules separately for All Tasks, Tasks by Tags, and Task Filter in `chrome.storage.sync`, with the same local fallback and Chrome profile sharing as other preferences. Rules include the filter logic, text you enter in conditions, selected tag names and list IDs, dates, numbers, sort fields, directions, order of priority, and the option to hide empty columns. These values may contain personal information. They remain until you change or reset them. Unapplied edits stay in memory. Filtering and sorting only change the display on your device and do not update tasks or their order in Google Tasks.
 
 ## 3. Data Sharing, Selling, and Tracking
 
@@ -35,10 +37,11 @@ TaskTags Extension's use and transfer to any other app of information received f
 
 You can manage these data separately.
 
-1. **Reset** in the popup restores interface preferences and clears the saved visibility filter. Your tag catalog and colors remain available.
-2. Under **Tags**, reset an individual color or select the trash icon to delete a tag. Confirming removes the tag from matching task descriptions and, after successful completion, from this device’s catalog and the saved colors.
-3. Removing the extension in Chrome clears its local storage on this device. Changes already made to Google Tasks remain in your account.
-4. Revoke access in your [Google Account Third-Party Access settings](https://myaccount.google.com/permissions).
+1. To clear saved rules, open the filter or sort menu in each view, choose **Reset**, then **Apply**. If Chrome cannot save to sync storage, the reset applies locally. An older synced value can remain on other devices until you successfully save there or to sync storage.
+2. **Reset** in the extension settings popup restores general preferences and clears the saved hidden-tag selection. Your board rules, tag catalog, and colors remain available.
+3. Under **Tags**, reset an individual color or select the trash icon to delete a tag. Confirming removes the tag from matching task descriptions and, after successful completion, from this device’s catalog and the saved colors.
+4. Removing the extension in Chrome clears its local storage on this device. Changes already made to Google Tasks remain in your account.
+5. Revoke access in your [Google Account Third-Party Access settings](https://myaccount.google.com/permissions).
 
 ## 6. Contact
 

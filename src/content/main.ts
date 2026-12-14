@@ -1,18 +1,21 @@
 import { RepositoryError, TaskRepository } from '../data/TaskRepository';
 import { TaskService } from '../data/TaskService';
 import { type NativeTaskLookup, TaskStore } from '../data/TaskStore';
+import { usesTaskDates } from '../domain/BoardView';
 import { i18n, t } from '../i18n/i18n';
 import { DomBridge } from '../integration/DomBridge';
 import { NativeTagRenderer } from '../integration/NativeTagRenderer';
 import { Navigation } from '../integration/Navigation';
 import { PageObserver } from '../integration/PageObserver';
 import { ThemeAdapter } from '../integration/ThemeAdapter';
+import { BoardStore, type BoardId } from '../settings/BoardStore';
 import type { ExtensionSettings } from '../settings/settingsSchema';
 import { SettingsStore } from '../settings/SettingsStore';
 import type { ExtensionTab, TagFilterItem } from '../shared/types';
 import type { TagChangeEvent } from '../shared/messages';
 import { watchTagColors } from '../ui/tagColors';
 import { createAuthBanner } from '../ui/AuthBanner';
+import type { BoardToolbarOptions } from '../ui/BoardToolbar';
 import { closeAllFloatingPopups, syncAllFloatingPopupThemes } from '../ui/popupManager';
 import { SearchView } from '../ui/SearchView';
 import { TagsView } from '../ui/TagsView';
@@ -27,6 +30,14 @@ type AppState =
 class GoogleTasksTagsApp {
   private readonly store = new TaskStore();
   private readonly settingsStore = new SettingsStore();
+  private readonly boards = new BoardStore((id) => {
+    if (id === 'lists') {
+      this.nativeTagRenderer.scheduleSync();
+      if (this.nativeChangedWhileAway) this.refreshNativeDates();
+    } else if (this.navigation.getActiveTab() === id) {
+      this.renderActiveView();
+    }
+  });
   private readonly domBridge = new DomBridge();
   private readonly themeAdapter = new ThemeAdapter();
   private readonly nativeTagRenderer: NativeTagRenderer;
@@ -52,6 +63,7 @@ class GoogleTasksTagsApp {
   private stopTagColors: (() => void) | null = null;
   private toastEl: HTMLElement | null = null;
   private toastTimer: number | null = null;
+  private midnightTimer: number | null = null;
 
   private appState: AppState = { status: 'ready' };
   private domTagCounts = new Map<string, number>();
@@ -63,6 +75,9 @@ class GoogleTasksTagsApp {
 
   constructor() {
     this.nativeTagRenderer = new NativeTagRenderer(this.themeAdapter, {
+      board: this.boardOptions('lists'),
+      getSnapshot: () => this.store.getSnapshot(),
+      readStarredState: (el) => this.domBridge.readStarredState(el),
       onDomTagsChange: (counts) => {
         this.domTagCounts = counts;
         this.syncSidebarTags();
@@ -79,6 +94,7 @@ class GoogleTasksTagsApp {
       },
       this.themeAdapter,
       (entries) => {
+        this.nativeTagRenderer.setHiddenLists(entries?.filter(e => !e.visible).map(e => e.domListId) ?? []);
         this.store.setSidebarListVisibility(entries);
       },
       () => {
@@ -108,6 +124,7 @@ class GoogleTasksTagsApp {
     };
 
     this.searchView = new SearchView({
+      board: this.boardOptions('search'),
       store: this.store,
       taskService: this.taskService,
       onRefresh: handleRefresh,
@@ -115,6 +132,7 @@ class GoogleTasksTagsApp {
     });
 
     this.tagsView = new TagsView({
+      board: this.boardOptions('tags'),
       store: this.store,
       taskService: this.taskService,
       onRefresh: handleRefresh,
@@ -132,6 +150,36 @@ class GoogleTasksTagsApp {
 
   start(): void {
     this.pageObserver.start();
+  }
+
+  private boardOptions(id: BoardId): BoardToolbarOptions {
+    return {
+      getSettings: () => this.boards.getSettings(id),
+      getQuery: () => this.boards.getQuery(id),
+      onQueryChange: (value) => this.boards.setQuery(id, value),
+      onApply: (settings) => {
+        void this.boards.apply(id, settings);
+        if (id === 'lists' && !this.hasLoadedOnce && usesTaskDates(settings)) {
+          void this.trySilentInitialLoad();
+        }
+      },
+      getTags: () => this.getKnownTags(),
+      getLists: () => {
+        const lists = this.store.getSnapshot().lists;
+        return lists.length || id !== 'lists' ? lists : this.nativeTagRenderer.getNativeLists();
+      },
+    };
+  }
+
+  private scheduleDateRefresh(): void {
+    // Local calendar days can be shorter or longer than 24 hours.
+    const midnight = new Date();
+    midnight.setHours(24, 0, 0, 0);
+    this.midnightTimer = window.setTimeout(() => {
+      this.renderActiveView();
+      this.nativeTagRenderer.scheduleSync();
+      this.scheduleDateRefresh();
+    }, midnight.getTime() - Date.now());
   }
 
   private mountOnTasksPage(): void {
@@ -155,6 +203,8 @@ class GoogleTasksTagsApp {
     this.navigation.start();
     this.nativeTagRenderer.setHiddenTags(this.store.getHiddenTags());
     this.nativeTagRenderer.start();
+    void this.boards.start();
+    this.scheduleDateRefresh();
     this.syncSidebarTags();
 
     this.unsubscribePopupTheme = this.themeAdapter.subscribe((isDark) => {
@@ -170,6 +220,7 @@ class GoogleTasksTagsApp {
     this.stopNativeObserver = this.domBridge.observeNativeChanges(
       () => {
         this.nativeChangedWhileAway = true;
+        this.refreshNativeDates();
       },
       () => this.navigation.getActiveTab() !== null,
     );
@@ -188,6 +239,9 @@ class GoogleTasksTagsApp {
       return;
     }
     this.isRouteMounted = false;
+    this.boards.stop();
+    if (this.midnightTimer !== null) window.clearTimeout(this.midnightTimer);
+    this.midnightTimer = null;
     this.stopTagColors?.();
     this.stopTagColors = null;
     chrome.runtime.onMessage.removeListener(this.handleTagChange);
@@ -307,6 +361,17 @@ class GoogleTasksTagsApp {
     this.syncSidebarTags();
   }
 
+  private refreshNativeDates(): void {
+    // The native page exposes localized labels. Read exact dates from the API after edits.
+    if (
+      !this.hasLoadedOnce ||
+      this.navigation.getActiveTab() !== null ||
+      !usesTaskDates(this.boards.getSettings('lists'))
+    ) return;
+    this.nativeChangedWhileAway = false;
+    void this.repository.refreshAll().catch(() => { this.nativeChangedWhileAway = true; });
+  }
+
   private async trySilentInitialLoad(): Promise<void> {
     try {
       await this.repository.refreshAll();
@@ -317,6 +382,13 @@ class GoogleTasksTagsApp {
     } catch {
       // Non-interactive background preload: silently fall back to DOM-discovered tags
       // until the user opens a custom tab and explicitly signs in.
+      if (
+        this.isRouteMounted &&
+        this.navigation.getActiveTab() === null &&
+        usesTaskDates(this.boards.getSettings('lists'))
+      ) {
+        this.showToast(t('board.dates_unavailable'), 'error');
+      }
     }
   }
 
@@ -439,6 +511,8 @@ class GoogleTasksTagsApp {
   private readonly handleWindowFocus = (): void => {
     if (this.navigation.getActiveTab() !== null && this.hasLoadedOnce) {
       void this.loadTasks(false);
+    } else {
+      this.refreshNativeDates();
     }
   };
 

@@ -26,9 +26,9 @@
         <p class="meta">Effective Date: December 14, 2026</p>
 
         <p>
-          <strong>TaskTags Extension</strong> is a Chrome browser extension that adds tag
-          management, tag-based grouping, task counters, and full-text search directly into the
-          Google Tasks web interface (<code>https://tasks.google.com/</code> and the full-screen
+          <strong>TaskTags Extension</strong> adds tag management, grouping, counters, search,
+          filtering, and sorting to Google Tasks in Chrome
+          (<code>https://tasks.google.com/</code> and the full-screen
           Google Tasks view inside Google Calendar).
         </p>
 
@@ -60,11 +60,11 @@
         <h2>2. Data Storage and Retention</h2>
         <ul>
           <li>
-            <strong>Google Tasks data.</strong> The extension reads and updates tasks directly
-            through the Google Tasks API. It has no developer-operated server. The extension
-            processes task records and links between tasks and tags in tab and background worker
-            memory. It does not persist task IDs, titles, full descriptions, due dates, lists,
-            subtasks or OAuth tokens.
+            <strong>Google Tasks data.</strong> The extension reads task information from the
+            Google Tasks page and the Google Tasks API. It processes task records in tab and
+            background worker memory. It has no developer-operated server and does not save a copy
+            of your task records or OAuth tokens in extension storage. Tag names and the filter
+            values described below can contain information from your tasks.
           </li>
           <li>
             <strong>Tag names.</strong> The extension automatically caches discovered tag names and the time of the last scan in
@@ -88,6 +88,22 @@
             storage with the same local fallback. Turning it off clears the saved selection and
             retries a failed sync deletion on a later load. This setting does not control the
             separate catalog of tag names.
+          </li>
+          <li>
+            <strong>Search box.</strong> Each view keeps its search text in page memory while you
+            switch views. Reloading or closing the page clears that text. The extension evaluates
+            searches locally and excludes the search box from saved settings.
+          </li>
+          <li>
+            <strong>Filters and sorting.</strong> When you select <strong>Apply</strong>, the
+            extension saves rules separately for All Tasks, Tasks by Tags, and Task Filter in
+            <code>chrome.storage.sync</code>, with the same local fallback and Chrome profile
+            sharing as other preferences. Rules include the filter logic, text you enter in
+            conditions, selected tag names and list IDs, dates, numbers, sort fields, directions,
+            order of priority, and the option to hide empty columns. These values may contain
+            personal information. They remain until you change or reset them. Unapplied edits stay
+            in memory. Filtering and sorting only change the display on your device and do not
+            update tasks or their order in Google Tasks.
           </li>
         </ul>
 
@@ -117,8 +133,15 @@
         </p>
         <ol>
           <li>
-            <strong>Reset</strong> in the popup restores interface preferences and clears the saved
-            visibility filter. Your tag catalog and colors remain available.
+            To clear saved rules, open the filter or sort menu in each view, choose
+            <strong>Reset</strong>, then <strong>Apply</strong>. If Chrome cannot save to sync
+            storage, the reset applies locally. An older synced value can remain on other devices
+            until you successfully save there or to sync storage.
+          </li>
+          <li>
+            <strong>Reset</strong> in the extension settings popup restores general preferences
+            and clears the saved hidden-tag selection. Your board rules, tag catalog, and colors
+            remain available.
           </li>
           <li>
             Under <strong>Tags</strong>, reset an individual color or select the trash icon to delete

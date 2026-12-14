@@ -36,6 +36,10 @@ async function readArea(
 export class ChromeSyncStorageAdapter implements SettingsStorageAdapter {
   private readonly areas = new Map<string, StorageAreaName>();
 
+  constructor(
+    private readonly watchedKeys: readonly string[] = [SETTINGS_STORAGE_KEY, HIDDEN_TAGS_STORAGE_KEY],
+  ) {}
+
   areaFor(key: string): StorageAreaName {
     const storage = globalThis.chrome?.storage;
     return this.areas.get(key) ?? (storage?.sync ? 'sync' : storage?.local ? 'local' : 'memory');
@@ -151,7 +155,7 @@ export class ChromeSyncStorageAdapter implements SettingsStorageAdapter {
         return;
       }
       const relevant: Record<string, chrome.storage.StorageChange> = {};
-      for (const key of [SETTINGS_STORAGE_KEY, HIDDEN_TAGS_STORAGE_KEY]) {
+      for (const key of this.watchedKeys) {
         const change = changes[key];
         const marker = changes[pendingKey(key)];
         const usingLocal = this.areaFor(key) === 'local';

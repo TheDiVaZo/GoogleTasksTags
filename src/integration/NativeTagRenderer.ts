@@ -1,7 +1,10 @@
 import type { NativeTaskLookup } from '../data/TaskStore';
 import { TagParser } from '../domain/TagParser';
-import type { TaskItem } from '../shared/types';
+import type { GoogleTaskList, TaskItem, TaskSnapshot } from '../shared/types';
+import { BoardToolbar, type BoardToolbarOptions } from '../ui/BoardToolbar';
 import { collectCandidateDomIds } from './DomBridge';
+import { NativeBoard, NATIVE_COLUMN } from './NativeBoard';
+import type { NativeRow } from './NativeBoardTasks';
 import { i18n, t } from '../i18n/i18n';
 import { Icons } from '../ui/icons';
 import { bindTagColor } from '../ui/tagColors';
@@ -16,9 +19,25 @@ import type { ThemeAdapter } from './ThemeAdapter';
 const TITLE_FIELD_PATTERN = /название|title/i;
 const NOTES_FIELD_PATTERN = /описан|информац|detail|note|desc/i;
 const OPTIMISTIC_OVERRIDE_TTL_MS = 15_000;
-const NATIVE_COLUMN = '.bRcSk[data-task-list-id]';
 const BOARD_PARTS = `.ieAuaf, .Hm4iQb, ${NATIVE_COLUMN}`;
 const VISIBILITY_ATTRIBUTES = ['hidden', 'aria-hidden', 'inert', 'class', 'style'];
+const LISTS_TOOLBAR = '[data-gtt-native-lists-toolbar]';
+const NATIVE_CONTENT = '.Hm4iQb, .NbVwSc, [data-task-list-id], [data-task-id]';
+
+function containsNativeContent(element: HTMLElement): boolean {
+  return element.matches(NATIVE_CONTENT) || !!element.querySelector(NATIVE_CONTENT);
+}
+
+function ownedListsToolbars(): HTMLElement[] {
+  return Array.from(document.querySelectorAll<HTMLElement>(LISTS_TOOLBAR)).filter((element) => {
+    if (!containsNativeContent(element)) return true;
+    // Google's renderer can turn an injected node into its new scroller in place.
+    // Release our marker without removing the scroller or any of its descendants.
+    delete element.dataset.gttNativeListsToolbar;
+    element.classList.remove('gtt-native-lists-toolbar', 'gtt-theme-dark', 'gtt-theme-light');
+    return false;
+  });
+}
 
 function isVisibleBoardPart(element: HTMLElement): boolean {
   return (
@@ -33,12 +52,15 @@ function findListsBoard(columns: readonly HTMLElement[]): { host: HTMLElement; c
   const ids = new Set<string>();
   for (const column of columns) {
     const id = column.dataset.taskListId;
-    if (!id || !isVisibleBoardPart(column)) continue;
+    const filtered = column.dataset.gttBoardHidden !== undefined;
+    // Keep the search controls reachable when the final list is filtered out.
+    const part = filtered ? column.parentElement : column;
+    if (!id || !part || !isVisibleBoardPart(part)) continue;
     const owner =
       column.closest<HTMLElement>('.ieAuaf') ?? column.closest<HTMLElement>('.Hm4iQb')?.parentElement;
     if (!owner) continue;
     host ??= owner;
-    if (owner === host) ids.add(id);
+    if (owner === host && !filtered) ids.add(id);
   }
   if (host) return { host, count: ids.size };
 
@@ -92,6 +114,9 @@ export interface NativeTagRendererSettings {
 }
 
 export interface NativeTagRendererOptions {
+  board?: BoardToolbarOptions;
+  getSnapshot?: () => TaskSnapshot;
+  readStarredState?: (el: HTMLElement) => boolean | undefined;
   onDomTagsChange?: (counts: Map<string, number>) => void;
   getFallbackTagsByTaskId?: (taskId: string) => string[] | null;
   getAvailableTags?: () => string[];
@@ -106,12 +131,15 @@ export interface NativeTagRendererOptions {
  * and reports DOM-discovered tags without altering Google's raw task description DOM directly.
  */
 export class NativeTagRenderer {
+  private readonly board?: NativeBoard;
+  private controls?: BoardToolbar;
   private observer: MutationObserver | null = null;
   private unsubscribeTheme: (() => void) | null = null;
   private rafId: number | null = null;
   private isDarkTheme = false;
   private started = false;
   private hiddenTags = new Set<string>();
+  private hiddenListIds = new Set<string>();
   private settings: NativeTagRendererSettings = {
     showNativeTags: true,
     showNativeColumnCounts: true,
@@ -124,13 +152,25 @@ export class NativeTagRenderer {
   constructor(
     private readonly themeAdapter: ThemeAdapter,
     private readonly options: NativeTagRendererOptions = {},
-  ) {}
+  ) {
+    if (options.board) this.board = new NativeBoard(options.board);
+  }
+
+  getNativeLists(): GoogleTaskList[] {
+    return this.board?.getLists() ?? [];
+  }
+
+  setHiddenLists(domIds: string[]): void {
+    this.hiddenListIds = new Set(domIds);
+    this.scheduleSync();
+  }
 
   start(): void {
     if (this.started) {
       return;
     }
     this.started = true;
+    this.board?.start();
 
     this.unsubscribeTheme = this.themeAdapter.subscribe((isDark) => {
       this.isDarkTheme = isDark;
@@ -146,6 +186,15 @@ export class NativeTagRenderer {
         }
         const target =
           mutation.target instanceof Element ? mutation.target : mutation.target.parentElement;
+        if (
+          (mutation.attributeName === 'role' || mutation.attributeName === 'tabindex') &&
+          !target?.matches('[jsname="rymPhb"]')
+        ) continue;
+        const toolbar = target?.closest<HTMLElement>(LISTS_TOOLBAR);
+        if (toolbar && !containsNativeContent(toolbar)) {
+          // Ignore control updates but reconcile a replaced heading or search bar.
+          if (mutation.type !== 'childList' || (target !== toolbar && target?.parentElement !== toolbar)) continue;
+        }
         // Ignore frequent style changes within tasks. Only board visibility affects the toolbar.
         if (
           target &&
@@ -158,7 +207,7 @@ export class NativeTagRenderer {
         }
         if (
           target?.closest(
-            '.gtt-root, [data-gtt-nav-list], [data-gtt-nav-item], [data-gtt-tags-section], [data-gtt-native-tags], [data-gtt-native-column-count], [data-gtt-native-lists-toolbar], [data-gtt-tag-picker]',
+            '.gtt-root, [data-gtt-nav-list], [data-gtt-nav-item], [data-gtt-tags-section], [data-gtt-native-tags], [data-gtt-native-column-count], [data-gtt-tag-picker]',
           )
         ) {
           continue;
@@ -176,7 +225,21 @@ export class NativeTagRenderer {
         attributes: true,
         attributeFilter: [
           ...VISIBILITY_ATTRIBUTES,
+          'role',
+          'tabindex',
+          'aria-pressed',
+          'aria-checked',
+          'data-starred',
+          'data-is-starred',
+          'data-task-id',
           'data-task-list-id',
+          'data-sort-order',
+          'data-active-list-sort-order',
+          'data-active-list-sort-direction',
+          'data-type',
+          'data-reorderable',
+          'data-enable-task-keyboard-reorder',
+          'data-gtt-native-lists-toolbar',
           'data-rendered-value',
           'data-is-empty',
           'data-is-editing',
@@ -199,6 +262,11 @@ export class NativeTagRenderer {
     document.removeEventListener('input', this.handleNativeInput, true);
     this.observer?.disconnect();
     this.observer = null;
+    this.board?.stop();
+    this.controls?.dispose();
+    this.controls = undefined;
+    ownedListsToolbars().forEach((toolbar) => toolbar.remove());
+    this.hiddenListIds.clear();
     this.unsubscribeTheme?.();
     this.unsubscribeTheme = null;
 
@@ -213,7 +281,7 @@ export class NativeTagRenderer {
     this.lastDomTagsSignature = '';
     document
       .querySelectorAll(
-        '[data-gtt-native-tags], [data-gtt-native-column-count], [data-gtt-native-lists-toolbar], [data-gtt-tag-picker]',
+        '[data-gtt-native-tags], [data-gtt-native-column-count], [data-gtt-tag-picker]',
       )
       .forEach((el) => {
         el.remove();
@@ -308,7 +376,7 @@ export class NativeTagRenderer {
   private syncThemeClasses(): void {
     document
       .querySelectorAll<HTMLElement>(
-        '[data-gtt-native-tags], [data-gtt-native-column-count], [data-gtt-native-lists-toolbar]',
+        '[data-gtt-native-tags], [data-gtt-native-column-count], gtt-lists-toolbar[data-gtt-native-lists-toolbar]',
       )
       .forEach((el) => {
         el.classList.toggle('gtt-theme-dark', this.isDarkTheme);
@@ -318,6 +386,7 @@ export class NativeTagRenderer {
   }
 
   private syncAll(): void {
+    this.board?.tasks.update(this.options.getSnapshot?.());
     const taskNodes = document.querySelectorAll<HTMLElement>('[data-task-id]');
     const parentTasks: HTMLElement[] = [];
     const subtasks: HTMLElement[] = [];
@@ -340,6 +409,7 @@ export class NativeTagRenderer {
 
     const hiddenParentIds = new Set<string>();
     const domTagCounts = new Map<string, number>();
+    const rows = new Map<HTMLElement, NativeRow[]>();
 
     for (const taskEl of parentTasks) {
       const taskId = taskEl.getAttribute('data-task-id')?.trim() ?? '';
@@ -349,10 +419,11 @@ export class NativeTagRenderer {
         closeActiveTagPicker();
       }
 
-      const tags = this.syncParentTaskElement(taskEl, taskId);
+      const { tags, rawNotes } = this.resolveTagsForElement(taskEl, taskId);
+      this.syncParentTaskElement(taskEl, taskId, tags);
+      const isCompleted = this.isCompletedTaskElement(taskEl);
 
       if (tags.length > 0) {
-        const isCompleted = this.isCompletedTaskElement(taskEl);
         const increment = isCompleted ? 0 : 1;
         for (const tag of tags) {
           domTagCounts.set(tag, (domTagCounts.get(tag) ?? 0) + increment);
@@ -365,6 +436,16 @@ export class NativeTagRenderer {
         !isEditing;
 
       this.setTaskHidden(taskEl, shouldHide);
+      if (this.board && taskId) {
+        this.collectBoardRow(rows, taskEl, {
+          id: taskId,
+          notes: rawNotes,
+          tags,
+          completed: isCompleted,
+          editing: isEditing,
+          hidden: shouldHide,
+        });
+      }
       if (shouldHide && taskId) {
         hiddenParentIds.add(taskId);
       }
@@ -373,10 +454,23 @@ export class NativeTagRenderer {
     for (const subtaskEl of subtasks) {
       this.removeTagsContainer(subtaskEl);
       const parentId = subtaskEl.getAttribute('data-parent-task-id')?.trim() ?? '';
-      this.setTaskHidden(subtaskEl, parentId.length > 0 && hiddenParentIds.has(parentId));
+      const hidden = parentId.length > 0 && hiddenParentIds.has(parentId);
+      this.setTaskHidden(subtaskEl, hidden);
+      const id = subtaskEl.dataset.taskId;
+      if (this.board && id && parentId) {
+        this.collectBoardRow(rows, subtaskEl, {
+          id,
+          parentId,
+          notes: this.extractDescriptionText(subtaskEl),
+          tags: [],
+          completed: this.isCompletedTaskElement(subtaskEl),
+          editing: this.isActivelyEditingTask(subtaskEl),
+          hidden,
+        });
+      }
     }
 
-    this.syncNativeColumnCounts();
+    this.syncNativeColumnCounts(rows);
 
     if (this.options.onDomTagsChange) {
       const signature = Array.from(domTagCounts.entries())
@@ -388,6 +482,23 @@ export class NativeTagRenderer {
         this.options.onDomTagsChange(domTagCounts);
       }
     }
+  }
+
+  private collectBoardRow(
+    rows: Map<HTMLElement, NativeRow[]>,
+    element: HTMLElement,
+    fields: Omit<NativeRow, 'element' | 'title'>,
+  ): void {
+    const column = element.closest<HTMLElement>(NATIVE_COLUMN);
+    if (!column) return;
+    const group = rows.get(column) ?? [];
+    group.push({
+      ...fields,
+      element,
+      title: this.extractTitleText(element),
+      starred: fields.parentId ? undefined : this.options.readStarredState?.(element),
+    });
+    rows.set(column, group);
   }
 
   private resolveTagsForElement(taskEl: HTMLElement, taskId: string): {
@@ -409,12 +520,12 @@ export class NativeTagRenderer {
 
     // Google's native DOM may still show the old notes after an API edit.
     if (this.staleNativeTags.get(taskId)?.has(tags.join(',')) && !this.isActivelyEditingTask(taskEl)) {
-      const current = this.options.getFallbackTagsByTaskId?.(taskId);
+      const current = this.fallbackTags(taskId);
       if (current) tags = current;
     }
 
-    if (tags.length === 0 && !rawNotes.trim() && taskId && this.options.getFallbackTagsByTaskId) {
-      const fallback = this.options.getFallbackTagsByTaskId(taskId);
+    if (tags.length === 0 && !rawNotes.trim() && taskId) {
+      const fallback = this.fallbackTags(taskId);
       if (fallback && fallback.length > 0) {
         tags = fallback;
       }
@@ -423,23 +534,27 @@ export class NativeTagRenderer {
     return { tags, rawNotes };
   }
 
-  private syncParentTaskElement(taskEl: HTMLElement, taskId: string): string[] {
-    const { tags } = this.resolveTagsForElement(taskEl, taskId);
+  private fallbackTags(taskId: string): string[] | null | undefined {
+    // During a live search avoid scanning the entire snapshot for every row.
+    return this.board?.tasks.getTags(taskId) ?? this.options.getFallbackTagsByTaskId?.(taskId);
+  }
+
+  private syncParentTaskElement(taskEl: HTMLElement, taskId: string, tags: string[]): void {
     if (!this.settings.showNativeTags) {
       this.removeTagsContainer(taskEl);
-      return tags;
+      return;
     }
 
     const canEditTags = Boolean(taskId && (this.options.onAddTag || this.options.onRemoveTag));
 
     if (tags.length === 0 && !canEditTags) {
       this.removeTagsContainer(taskEl);
-      return [];
+      return;
     }
 
     const mount = this.findMountTarget(taskEl);
     if (!mount) {
-      return tags;
+      return;
     }
 
     const tagsKey = `${i18n.getLocale()}|${tags.join('\0')}|${canEditTags ? '1' : '0'}`;
@@ -449,7 +564,7 @@ export class NativeTagRenderer {
       existing.classList.toggle('gtt-theme-dark', this.isDarkTheme);
       existing.classList.toggle('gtt-theme-light', !this.isDarkTheme);
       existing.classList.toggle('gtt-native-tags-empty', tags.length === 0);
-      return tags;
+      return;
     }
 
     const container = existing ?? document.createElement('div');
@@ -529,8 +644,6 @@ export class NativeTagRenderer {
     } else if (container.parentElement !== mount.parent) {
       mount.parent.appendChild(container);
     }
-
-    return tags;
   }
 
   private openTagPickerForNativeTask(
@@ -710,10 +823,11 @@ export class NativeTagRenderer {
     );
   }
 
-  private syncNativeColumnCounts(): void {
+  private syncNativeColumnCounts(rows: ReadonlyMap<HTMLElement, NativeRow[]>): void {
     const columns = Array.from(document.querySelectorAll<HTMLElement>(NATIVE_COLUMN)).filter(
       (column) => !column.closest('.gtt-root'),
     );
+    this.board?.sync(columns, rows, this.hiddenListIds);
 
     if (!this.settings.showNativeColumnCounts) {
       document.querySelectorAll('[data-gtt-native-column-count]').forEach((el) => {
@@ -727,7 +841,7 @@ export class NativeTagRenderer {
           continue;
         }
 
-        const activeCount = this.countVisibleActiveTasksInColumn(column);
+        const activeCount = this.board?.counts.get(column) ?? this.countVisibleActiveTasksInColumn(column);
         let badge = headerRow.querySelector<HTMLElement>(':scope > [data-gtt-native-column-count]');
         if (!badge) {
           badge = document.createElement('span');
@@ -745,7 +859,7 @@ export class NativeTagRenderer {
         if (badge.textContent !== nextText) {
           badge.textContent = nextText;
         }
-        const nextLabel = t('column.active_tasks_aria', { count: activeCount });
+        const nextLabel = t(this.board ? 'board.task_count' : 'column.active_tasks_aria', { count: activeCount });
         if (badge.getAttribute('aria-label') !== nextLabel) {
           badge.setAttribute('aria-label', nextLabel);
         }
@@ -756,19 +870,27 @@ export class NativeTagRenderer {
   }
 
   private syncNativeListsToolbar(columns: readonly HTMLElement[]): void {
-    const board = this.settings.showNativeListsToolbar ? findListsBoard(columns) : null;
+    const board = this.settings.showNativeListsToolbar || this.board ? findListsBoard(columns) : null;
     let toolbar: HTMLElement | null = null;
-    for (const existing of document.querySelectorAll<HTMLElement>('[data-gtt-native-lists-toolbar]')) {
-      if (board && !toolbar && existing.parentElement === board.host) {
+    for (const existing of ownedListsToolbars()) {
+      if (
+        board && !toolbar && existing.parentElement === board.host &&
+        existing.querySelector(':scope > .gtt-tags-toolbar-left > .gtt-tags-toolbar-status')
+      ) {
         toolbar = existing;
       } else {
         existing.remove();
       }
     }
-    if (!board) return;
+    if (!board) {
+      this.controls?.dispose();
+      this.controls = undefined;
+      return;
+    }
 
     if (!toolbar) {
-      toolbar = document.createElement('div');
+      // Keep Google's first child in place. CSS puts this distinct tag above the scroller.
+      toolbar = document.createElement('gtt-lists-toolbar');
       toolbar.className = this.isDarkTheme
         ? 'gtt-native-lists-toolbar gtt-theme-dark'
         : 'gtt-native-lists-toolbar gtt-theme-light';
@@ -787,7 +909,7 @@ export class NativeTagRenderer {
       headingGroup.appendChild(status);
 
       toolbar.appendChild(headingGroup);
-      board.host.insertBefore(toolbar, board.host.firstChild);
+      board.host.appendChild(toolbar);
     } else {
       toolbar.classList.toggle('gtt-theme-dark', this.isDarkTheme);
       toolbar.classList.toggle('gtt-theme-light', !this.isDarkTheme);
@@ -797,6 +919,29 @@ export class NativeTagRenderer {
     const nextStatusText = t('column.list.count_title', { number: board.count });
     if (statusEl && statusEl.textContent !== nextStatusText) {
       statusEl.textContent = nextStatusText;
+    }
+    if (this.options.board) {
+      const heading = toolbar.querySelector<HTMLElement>(':scope > .gtt-tags-toolbar-left')!;
+      heading.toggleAttribute('hidden', !this.settings.showNativeListsToolbar);
+      // Recreate controls from board state. Never move an old DOM reference into a new host.
+      if (!this.controls?.isMountedIn(toolbar)) {
+        this.controls?.dispose();
+        toolbar.querySelectorAll(':scope > .gtt-board-toolbar').forEach((el) => el.remove());
+        this.controls = new BoardToolbar({ ...this.options.board, nativeLists: true });
+        heading.after(this.controls.getElement());
+      } else {
+        this.controls.update();
+      }
+      let hint = toolbar.querySelector<HTMLElement>('.gtt-native-board-empty');
+      if (!hint) {
+        hint = document.createElement('div');
+        hint.className = 'gtt-native-board-empty';
+        hint.setAttribute('role', 'status');
+        toolbar.appendChild(hint);
+      }
+      hint.toggleAttribute('hidden', board.count > 0 || columns.length === 0);
+      const label = t('board.empty');
+      if (hint.textContent !== label) hint.textContent = label;
     }
   }
 

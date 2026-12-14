@@ -272,8 +272,7 @@ export class DomBridge {
       if (!taskId) {
         continue;
       }
-      const starBtn = this.findStarButton(node);
-      if (starBtn && this.isStarButtonActive(starBtn)) {
+      if (this.readStarredState(node)) {
         for (const variant of collectCandidateDomIds(taskId)) {
           starredIds.add(variant);
         }
@@ -459,7 +458,7 @@ export class DomBridge {
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ['aria-pressed', 'aria-checked'],
+      attributeFilter: ['aria-pressed', 'aria-checked', 'data-rendered-value'],
     });
 
     return () => {
@@ -532,6 +531,11 @@ export class DomBridge {
       }
     }
     return taskEl;
+  }
+
+  readStarredState(taskEl: HTMLElement): boolean | undefined {
+    const button = this.findStarButton(taskEl);
+    return button ? this.isStarButtonActive(button) : undefined;
   }
 
   private findStarButton(taskEl: HTMLElement): HTMLElement | null {

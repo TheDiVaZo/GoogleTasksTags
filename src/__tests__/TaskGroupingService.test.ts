@@ -75,6 +75,18 @@ describe('TaskGroupingService', () => {
     expect(groups[0]?.nodes).toHaveLength(1);
   });
 
+  it('keeps requested empty columns and ranks by matching tasks only', () => {
+    const tree = [
+      makeNode('1', 'Only match', ['work', 'study']),
+      makeNode('2', 'Other', ['alpha']),
+      makeNode('3', 'Other', ['alpha']),
+    ];
+    const groups = service.groupByTags(tree.slice(0, 1), 'count_desc', tree);
+    expect(groups.map(g => [g.tag, g.nodes.length])).toEqual([
+      ['study', 1], ['work', 1], ['alpha', 0],
+    ]);
+  });
+
   it('ignores tags present only on subtasks', () => {
     const subtaskWithTag: TaskItem = {
       id: 'sub-1',

@@ -42,7 +42,6 @@ function copyStaticAssets() {
   }
 
   writeFileSync(resolve(distDir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
-  copyFileSync(resolve(rootDir, 'src/ui/styles.css'), resolve(distDir, 'styles.css'));
   copyFileSync(resolve(rootDir, 'src/popup/popup.html'), resolve(distDir, 'popup.html'));
   copyFileSync(resolve(rootDir, 'src/popup/popup.css'), resolve(distDir, 'popup.css'));
 
@@ -66,6 +65,11 @@ const commonOptions = {
 };
 
 const configs = [
+  {
+    ...commonOptions,
+    entryPoints: [resolve(rootDir, 'src/ui/content.css')],
+    outfile: resolve(distDir, 'styles.css'),
+  },
   {
     ...commonOptions,
     entryPoints: [resolve(rootDir, 'src/background/service-worker.ts')],

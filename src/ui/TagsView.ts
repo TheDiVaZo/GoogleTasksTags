@@ -1,9 +1,11 @@
 import type { TaskService } from '../data/TaskService';
 import type { TaskStore } from '../data/TaskStore';
+import { applyBoardView } from '../domain/BoardView';
 import { TaskGroupingService } from '../domain/TaskGroupingService';
 import { t } from '../i18n/i18n';
 import type { TagsSortOrder } from '../settings/settingsSchema';
 import { V1_TASK_CAPABILITIES } from '../shared/types';
+import { BoardToolbar, type BoardToolbarOptions } from './BoardToolbar';
 import { Icons } from './icons';
 import { TaskColumn } from './TaskColumn';
 
@@ -14,6 +16,7 @@ export interface TagsViewSettings {
 }
 
 export interface TagsViewProps {
+  board: BoardToolbarOptions;
   store: TaskStore;
   taskService: TaskService;
   onRefresh: () => void;
@@ -27,7 +30,7 @@ export interface TagsViewProps {
  */
 export class TagsView {
   private readonly groupingService = new TaskGroupingService();
-  private readonly completedExpandedState = new Map<string, boolean>();
+  private readonly controls: BoardToolbar;
   private readonly root: HTMLElement;
   private readonly toolbarStatus: HTMLElement;
   private readonly refreshBtn: HTMLButtonElement;
@@ -68,6 +71,8 @@ export class TagsView {
     toolbar.appendChild(this.refreshBtn);
 
     this.root.appendChild(toolbar);
+    this.controls = new BoardToolbar(props.board);
+    this.root.appendChild(this.controls.getElement());
 
     this.boardHost = document.createElement('div');
     this.boardHost.className = 'gtt-tags-board';
@@ -101,18 +106,32 @@ export class TagsView {
   }
 
   update(): void {
+    this.controls.update();
     const tree = this.props.store.getTaskTree();
-    const groups = this.groupingService.groupByTags(tree, this.settings.tagsSortOrder);
+    const settings = this.props.board.getSettings();
+    const query = this.props.board.getQuery();
+    // Each tag column is a subsequence of the same sorted list, even for multi-tag cards.
+    const matches = applyBoardView(tree, settings, query);
+    const expanded = new Set(matches.filter(m => m.matchedInSubtask).map(m => m.node));
+    const groups = this.groupingService.groupByTags(
+      matches.map(m => m.node),
+      this.settings.tagsSortOrder,
+      settings.hideEmpty ? [] : tree,
+    );
     const availableTags = Array.from(this.props.store.getAllTagCounts().keys());
     const availableLists = this.props.store.getSnapshot().lists;
 
-    this.toolbarStatus.textContent =
-      groups.length > 0
-        ? t('column.tags.count_title', { number: groups.length })
-        : t('column.tags.empty_title');
+    this.toolbarStatus.textContent = t('column.tags.count_title', { number: groups.length });
 
     if (groups.length === 0) {
-      this.boardHost.replaceChildren(this.renderEmptyGuide());
+      if (tree.some(node => node.task.tags.length) || query.trim() || settings.filters.children.length) {
+        const message = document.createElement('div');
+        message.className = 'gtt-empty-state';
+        message.textContent = t('board.empty');
+        this.boardHost.replaceChildren(message);
+      } else {
+        this.boardHost.replaceChildren(this.renderEmptyGuide());
+      }
       return;
     }
 
@@ -121,15 +140,15 @@ export class TagsView {
       const column = new TaskColumn({
         columnKey: `tag:${group.tag}`,
         title: group.tag,
-        items: group.nodes.map((node) => ({ node })),
+        items: group.nodes.map((node) => ({ node, forceExpandSubtasks: expanded.has(node) })),
+        highlightQuery: query,
         capabilities: V1_TASK_CAPABILITIES,
         showListBadge: this.settings.showListBadge,
         showListBadgeIcon: this.settings.showListBadgeIcon,
         availableTags,
         availableLists,
-        emptyMessage: t('tags_view.empty_column'),
+        emptyMessage: t('board.empty'),
         variant: 'board',
-        completedExpandedState: this.completedExpandedState,
         taskService: this.props.taskService,
         onNotify: this.props.onNotify,
       });

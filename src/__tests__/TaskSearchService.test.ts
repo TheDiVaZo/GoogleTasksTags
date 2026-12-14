@@ -90,4 +90,9 @@ describe('TaskSearchService', () => {
       { start: 10, end: 14 },
     ]);
   });
+
+  it('returns source text offsets when lowercase characters expand', () => {
+    expect(service.findMatchRanges('İtest', 'TEST')).toEqual([{ start: 1, end: 5 }]);
+    expect(service.findMatchRanges('İtest', 'İ')).toEqual([{ start: 0, end: 1 }]);
+  });
 });

@@ -580,6 +580,7 @@
 }
 
 .gtt-native-lists-toolbar {
+  order: -1;
   flex: 0 0 auto;
   display: flex;
   align-items: center;
@@ -603,8 +604,7 @@
   gap: 2px;
 }
 
-.gtt-empty-state,
-.gtt-all-done-note {
+.gtt-empty-state {
   padding: 20px 12px;
   text-align: center;
   color: var(--gtt-text-muted);
@@ -1356,39 +1356,6 @@
 .gtt-subtask-input:focus {
   outline: none;
   border-color: var(--gtt-accent);
-}
-
-/* Completed Collapsible Section */
-.gtt-completed-section {
-  margin-top: 8px;
-  border-top: 1px solid var(--gtt-border);
-  padding-top: 6px;
-}
-
-.gtt-completed-toggle {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  padding: 6px 8px;
-  border: none;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--gtt-text-muted);
-  font-family: inherit;
-  font-size: 13px;
-  font-weight: 500;
-  cursor: pointer;
-  text-align: left;
-}
-
-.gtt-completed-toggle:hover {
-  background-color: var(--gtt-hover-bg);
-}
-
-.gtt-completed-chevron {
-  display: inline-flex;
-  align-items: center;
 }
 
 /* Buttons */

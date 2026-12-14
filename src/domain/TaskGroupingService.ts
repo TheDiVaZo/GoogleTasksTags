@@ -18,8 +18,16 @@ export class TaskGroupingService {
   groupByTags(
     nodes: readonly TaskTreeNode[],
     sortOrder: TagsSortOrder = 'asc',
+    includeEmptyFrom: readonly TaskTreeNode[] = [],
   ): TagColumnGroup[] {
     const columns = new Map<string, { nodes: TaskTreeNode[]; seenTaskKeys: Set<string> }>();
+    // Only the sidebar-visible tree may contribute empty columns. Counts reflect matches.
+    for (const { task } of includeEmptyFrom) {
+      if (task.parent) continue;
+      for (const tag of task.tags) {
+        if (!columns.has(tag)) columns.set(tag, { nodes: [], seenTaskKeys: new Set() });
+      }
+    }
 
     for (const node of nodes) {
       const { task } = node;

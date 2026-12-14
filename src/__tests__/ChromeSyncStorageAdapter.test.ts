@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { defaultBoardSettings } from '../domain/BoardView';
+import { BoardStore } from '../settings/BoardStore';
 import { SettingsStore } from '../settings/SettingsStore';
 import { DEFAULT_SETTINGS, HIDDEN_TAGS_STORAGE_KEY, SETTINGS_STORAGE_KEY } from '../settings/settingsSchema';
 
@@ -53,6 +55,71 @@ function mockStorage(withSync = true) {
 }
 
 afterEach(() => vi.unstubAllGlobals());
+
+describe('board preferences', () => {
+  it('isolates all three boards and never saves live search text', async () => {
+    const { sync, local, listeners } = mockStorage();
+    const page = new BoardStore(vi.fn());
+    const otherPage = new BoardStore(vi.fn());
+    await Promise.all([page.start(), otherPage.start()]);
+    page.setQuery('lists', 'private task title');
+    page.setQuery('tags', 'another query');
+    expect(sync.set).not.toHaveBeenCalled();
+    const tags = defaultBoardSettings();
+    tags.filters.children.push({ field: 'tags', operator: 'any', value: ['work'] });
+    tags.hideEmpty = false;
+    await page.apply('tags', tags);
+    const search = defaultBoardSettings();
+    search.sorting.push({ field: 'title', direction: 'asc' });
+    await page.apply('search', search);
+    expect(page.getQuery('lists')).toBe('private task title');
+    expect(page.getQuery('tags')).toBe('another query');
+    expect(otherPage.getQuery('lists')).toBe('');
+    expect(otherPage.getSettings('lists')).toEqual(defaultBoardSettings());
+    expect(otherPage.getSettings('tags')).toEqual(tags);
+    expect(otherPage.getSettings('search')).toEqual(search);
+    expect(Object.values(sync.data)).toEqual([tags, search]);
+    expect(local.data).toEqual({});
+    page.stop();
+    otherPage.stop();
+    expect(listeners.size).toBe(0);
+  });
+
+  it('reopens locally saved filters when sync rejects a write, then resets on all pages', async () => {
+    const { sync, local } = mockStorage();
+    const page = new BoardStore(vi.fn());
+    await page.start();
+    const lists = defaultBoardSettings();
+    lists.sorting.push({ field: 'due', direction: 'desc' });
+    await page.apply('lists', lists);
+    lists.filters.children.push({ field: 'due', operator: 'tomorrow' });
+    sync.set.mockRejectedValueOnce(new Error('Quota exceeded'));
+    await page.apply('lists', lists);
+    const reopened = new BoardStore(vi.fn());
+    await reopened.start();
+    expect(reopened.getSettings('lists')).toEqual(lists);
+    await reopened.apply('lists', lists);
+    expect(Object.values(sync.data)).toEqual([lists]);
+    expect(local.data).toEqual({});
+    await reopened.apply('lists', defaultBoardSettings());
+    await vi.waitFor(() => expect(page.getSettings('lists')).toEqual(defaultBoardSettings()));
+    expect(local.data).toEqual({});
+    page.stop();
+    reopened.stop();
+  });
+
+  it('does not let an earlier read or delayed write undo a more recent Apply', async () => {
+    const { sync } = mockStorage();
+    const page = new BoardStore(vi.fn());
+    const loading = page.start();
+    const first = page.apply('search', { ...defaultBoardSettings(), hideEmpty: false });
+    const last = page.apply('search', defaultBoardSettings());
+    await Promise.all([loading, first, last]);
+    expect(page.getSettings('search')).toEqual(defaultBoardSettings());
+    expect(Object.values(sync.data)).toEqual([defaultBoardSettings()]);
+    page.stop();
+  });
+});
 
 describe('ChromeSyncStorageAdapter', () => {
   it('prefers sync and ignores unrelated storage events', async () => {
