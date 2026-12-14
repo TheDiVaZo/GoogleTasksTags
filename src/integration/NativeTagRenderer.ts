@@ -5,7 +5,7 @@ import { BoardToolbar, type BoardToolbarOptions } from '../ui/BoardToolbar';
 import { collectCandidateDomIds } from './DomBridge';
 import { NativeBoard, NATIVE_COLUMN, NATIVE_LISTS_SCROLLER } from './NativeBoard';
 import type { NativeRow } from './NativeBoardTasks';
-import { NATIVE_EDIT, NativeTaskEditButtons, type NativeEditHandler } from './NativeTaskEditButton';
+import { NATIVE_DELETE, NATIVE_EDIT, NativeTaskActionButtons, type NativeEditHandler } from './NativeTaskEditButton';
 import { isVisibleBoardPart } from './NativeVisibility';
 import { i18n, t } from '../i18n/i18n';
 import { Icons } from '../ui/icons';
@@ -76,12 +76,16 @@ function isOwnTagNode(node: Node): boolean {
   return (
     node instanceof Element &&
     node.matches(
-      `[data-gtt-native-tags], [data-gtt-tag-picker], [data-gtt-native-column-count], ${NATIVE_EDIT}`,
+      `[data-gtt-native-tags], [data-gtt-tag-picker], [data-gtt-native-column-count], ${NATIVE_EDIT}, ${NATIVE_DELETE}`,
     )
   );
 }
 
-function isOnlyOwnTagMutation(mutation: MutationRecord, editButtons?: NativeTaskEditButtons): boolean {
+function isOnlyOwnTagMutation(
+  mutation: MutationRecord,
+  editButtons?: NativeTaskActionButtons,
+  deleteButtons?: NativeTaskActionButtons,
+): boolean {
   if (mutation.type !== 'childList') {
     return false;
   }
@@ -96,6 +100,9 @@ function isOnlyOwnTagMutation(mutation: MutationRecord, editButtons?: NativeTask
     if (node instanceof HTMLElement && node.matches(NATIVE_EDIT) && !editButtons?.owns(node)) {
       return false;
     }
+    if (node instanceof HTMLElement && node.matches(NATIVE_DELETE) && !deleteButtons?.owns(node)) {
+      return false;
+    }
   }
   for (const node of Array.from(mutation.removedNodes)) {
     if (!isOwnTagNode(node)) {
@@ -108,6 +115,7 @@ function isOnlyOwnTagMutation(mutation: MutationRecord, editButtons?: NativeTask
 export interface NativeTagRendererSettings {
   showNativeTags: boolean;
   showNativeTaskEditor: boolean;
+  showNativeQuickDelete?: boolean;
   showStarredTags: boolean;
   showNativeColumnCounts: boolean;
   showNativeListsToolbar: boolean;
@@ -116,6 +124,8 @@ export interface NativeTagRendererSettings {
 export interface NativeTagRendererOptions {
   board?: BoardToolbarOptions;
   onEdit?: NativeEditHandler;
+  onDelete?: NativeEditHandler;
+  isDeleted?: (domTaskId: string, domListId?: string) => boolean;
   getSnapshot?: () => TaskSnapshot;
   syncNativeStar?: (el: HTMLElement) => boolean | undefined;
   onDomStarsChange?: (changes: ReadonlyMap<string, boolean>) => void;
@@ -134,7 +144,8 @@ export interface NativeTagRendererOptions {
  */
 export class NativeTagRenderer {
   private readonly board?: NativeBoard;
-  private readonly editButtons?: NativeTaskEditButtons;
+  private readonly editButtons?: NativeTaskActionButtons;
+  private readonly deleteButtons?: NativeTaskActionButtons;
   private controls?: BoardToolbar;
   private observer: MutationObserver | null = null;
   private unsubscribeTheme: (() => void) | null = null;
@@ -146,6 +157,7 @@ export class NativeTagRenderer {
   private settings: NativeTagRendererSettings = {
     showNativeTags: true,
     showNativeTaskEditor: true,
+    showNativeQuickDelete: true,
     showStarredTags: true,
     showNativeColumnCounts: true,
     showNativeListsToolbar: true,
@@ -160,7 +172,8 @@ export class NativeTagRenderer {
     private readonly options: NativeTagRendererOptions = {},
   ) {
     if (options.board) this.board = new NativeBoard(options.board);
-    if (options.onEdit) this.editButtons = new NativeTaskEditButtons(options.onEdit);
+    if (options.onEdit) this.editButtons = new NativeTaskActionButtons(NATIVE_EDIT, options.onEdit);
+    if (options.onDelete) this.deleteButtons = new NativeTaskActionButtons(NATIVE_DELETE, options.onDelete);
   }
 
   getNativeLists(): GoogleTaskList[] {
@@ -187,17 +200,18 @@ export class NativeTagRenderer {
 
     this.observer = new MutationObserver((mutations) => {
       for (const mutation of mutations) {
-        // Google can remove our tag row or edit button on focus, star or menu changes.
+        // Google can remove our tag row or buttons on focus, star or menu changes.
         // Repair every removal before paint, even if another record queued a full sync.
         if (mutation.type === 'childList') {
           for (const node of mutation.removedNodes) {
             if (node instanceof HTMLElement && !node.parentNode) {
               this.restoreTagRow(node);
               if (this.settings.showNativeTaskEditor) this.editButtons?.restore(node);
+              if (this.settings.showNativeQuickDelete !== false) this.deleteButtons?.restore(node);
             }
           }
         }
-        if (this.rafId !== null || isOnlyOwnTagMutation(mutation, this.editButtons)) {
+        if (this.rafId !== null || isOnlyOwnTagMutation(mutation, this.editButtons, this.deleteButtons)) {
           continue;
         }
         const target =
@@ -227,7 +241,7 @@ export class NativeTagRenderer {
         }
         if (
           target?.closest(
-            '.gtt-root, .gtt-editor, [data-gtt-nav-list], [data-gtt-nav-item], [data-gtt-tags-section], [data-gtt-native-tags], [data-gtt-native-edit], [data-gtt-native-column-count], [data-gtt-tag-picker]',
+            '.gtt-root, .gtt-editor, [data-gtt-nav-list], [data-gtt-nav-item], [data-gtt-tags-section], [data-gtt-native-tags], [data-gtt-native-edit], [data-gtt-native-delete], [data-gtt-native-column-count], [data-gtt-tag-picker]',
           )
         ) {
           continue;
@@ -280,6 +294,7 @@ export class NativeTagRenderer {
     this.observer = null;
     this.board?.stop();
     this.editButtons?.clear();
+    this.deleteButtons?.clear();
     this.controls?.dispose();
     this.controls = undefined;
     ownedListsToolbars().forEach((toolbar) => toolbar.remove());
@@ -336,6 +351,7 @@ export class NativeTagRenderer {
     const changed =
       this.settings.showNativeTags !== settings.showNativeTags ||
       this.settings.showNativeTaskEditor !== settings.showNativeTaskEditor ||
+      this.settings.showNativeQuickDelete !== settings.showNativeQuickDelete ||
       this.settings.showStarredTags !== settings.showStarredTags ||
       this.settings.showNativeColumnCounts !== settings.showNativeColumnCounts ||
       this.settings.showNativeListsToolbar !== settings.showNativeListsToolbar;
@@ -406,6 +422,7 @@ export class NativeTagRenderer {
   private syncAll(): void {
     this.board?.tasks.update(this.options.getSnapshot?.());
     if (!this.settings.showNativeTaskEditor) this.editButtons?.clear();
+    if (this.settings.showNativeQuickDelete === false) this.deleteButtons?.clear();
     const taskNodes = document.querySelectorAll<HTMLElement>('[data-task-id]');
     const parentTasks: HTMLElement[] = [];
     const subtasks: HTMLElement[] = [];
@@ -421,6 +438,7 @@ export class NativeTagRenderer {
       }
       const isSubtask = this.isSubtaskElement(taskEl);
       if (this.settings.showNativeTaskEditor) this.editButtons?.sync(taskEl, isSubtask);
+      if (this.settings.showNativeQuickDelete !== false) this.deleteButtons?.sync(taskEl, isSubtask);
       if (isSubtask) {
         subtasks.push(taskEl);
       } else {
@@ -434,6 +452,10 @@ export class NativeTagRenderer {
 
     for (const taskEl of parentTasks) {
       const taskId = taskEl.getAttribute('data-task-id')?.trim() ?? '';
+      if (this.options.isDeleted?.(taskId, taskEl.closest<HTMLElement>(NATIVE_COLUMN)?.dataset.taskListId)) {
+        this.setTaskHidden(taskEl, true);
+        continue;
+      }
       const isEditing = this.isActivelyEditingTask(taskEl);
 
       if (isEditing && taskId && getActiveTagPickerKey() === `native:${taskId}`) {
@@ -475,9 +497,14 @@ export class NativeTagRenderer {
     for (const subtaskEl of subtasks) {
       this.removeTagsContainer(subtaskEl);
       const parentId = subtaskEl.getAttribute('data-parent-task-id')?.trim() ?? '';
+      const id = subtaskEl.dataset.taskId;
+      const listId = subtaskEl.closest<HTMLElement>(NATIVE_COLUMN)?.dataset.taskListId;
+      if ((parentId && this.options.isDeleted?.(parentId, listId)) || (id && this.options.isDeleted?.(id, listId))) {
+        this.setTaskHidden(subtaskEl, true);
+        continue;
+      }
       const hidden = parentId.length > 0 && hiddenParentIds.has(parentId);
       this.setTaskHidden(subtaskEl, hidden);
-      const id = subtaskEl.dataset.taskId;
       if (this.board && id && parentId) {
         this.collectBoardRow(rows, subtaskEl, {
           id,

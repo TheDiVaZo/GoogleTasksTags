@@ -3,6 +3,7 @@ import { t } from '../i18n/i18n';
 import type { DomActionResult, DomBridge } from '../integration/DomBridge';
 import type { GoogleTaskList, TaskItem, TaskStatus } from '../shared/types';
 import { TaskMutationService } from './TaskMutationService';
+import { TaskDeletionService } from './TaskDeletionService';
 import type { TaskRepository } from './TaskRepository';
 import type { TaskStore } from './TaskStore';
 
@@ -23,6 +24,7 @@ export class TaskService {
     private readonly onBeforeNativeDomInteraction?: () => void,
     private readonly ensureNativeAllTasksVisible?: () => boolean,
     private readonly mutations = new TaskMutationService(repository, store),
+    private readonly deletions = new TaskDeletionService(store, repository, mutations),
   ) {}
 
   async toggleComplete(task: TaskItem): Promise<TaskActionFeedback> {
@@ -119,6 +121,9 @@ export class TaskService {
     }
     const source = this.store.getTaskById(latest.listId, latest.id);
     if (!source) return { ok: false, message: t('editor.conflict') };
+    if (this.store.hasPendingDeleteInTree(source)) {
+      return { ok: false, message: t('task.delete.movePending') };
+    }
     const hasSubtasks = this.store.getSnapshot().tasks.some(
       (item) => item.listId === latest.listId && item.parent === latest.id,
     );
@@ -177,6 +182,9 @@ export class TaskService {
       .lists.find((list) => list.title.trim().toLowerCase() === normalized);
     if (existingList) {
       return this.moveTaskToList(task, existingList);
+    }
+    if (this.store.hasPendingDeleteInTree(task)) {
+      return { ok: false, message: t('task.delete.movePending') };
     }
 
     try {
@@ -260,20 +268,8 @@ export class TaskService {
     }
   }
 
-  async deleteTask(task: TaskItem): Promise<TaskActionFeedback> {
-    const snapshotBefore = this.store.getSnapshot();
-    this.store.removeTask(task.listId, task.id);
-
-    try {
-      await this.repository.deleteTask(task.listId, task.id);
-      return { ok: true };
-    } catch (error) {
-      this.store.replaceAll(snapshotBefore.lists, snapshotBefore.tasks);
-      return {
-        ok: false,
-        message: error instanceof Error ? error.message : t('service.error.delete_task'),
-      };
-    }
+  deleteTask(task: TaskItem): Promise<TaskActionFeedback> {
+    return this.deletions.deleteTask(task);
   }
 
   private async updateTaskNotes(

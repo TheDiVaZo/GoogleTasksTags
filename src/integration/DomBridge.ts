@@ -8,7 +8,7 @@ const CLEAR_DATE_LABEL_PATTERN = /удал|очист|убрать|сброс|cl
 const QUICK_DATE_PRESET_PATTERN = /^(сегодня|завтра|today|tomorrow)$/i;
 const NON_DATE_BUTTON_JSNAMES = new Set(['vR0ALe', 'uMAeE', 'pzCKEc']);
 const EXTENSION_NODE_SELECTOR =
-  '[data-gtt-native-tags], [data-gtt-native-edit], [data-gtt-native-column-count], [data-gtt-native-lists-toolbar], [data-gtt-tag-picker], [data-gtt-list-picker], [data-gtt-due-picker], [data-gtt-nav-list], [data-gtt-nav-item], [data-gtt-tags-section], .gtt-root';
+  '[data-gtt-native-tags], [data-gtt-native-edit], [data-gtt-native-delete], [data-gtt-native-column-count], [data-gtt-native-lists-toolbar], [data-gtt-tag-picker], [data-gtt-list-picker], [data-gtt-due-picker], [data-gtt-nav-list], [data-gtt-nav-item], [data-gtt-tags-section], .gtt-root';
 
 export function isDateTimeDialogButtonLabel(ariaLabel: string, text: string): boolean {
   const trimmedAria = ariaLabel.trim();
@@ -600,7 +600,7 @@ export class DomBridge {
     let labelFallback: HTMLElement | null = null;
 
     for (const btn of buttons) {
-      if (btn.closest('.gtt-native-tags, [data-gtt-native-edit]')) {
+      if (btn.closest('.gtt-native-tags, [data-gtt-native-edit], [data-gtt-native-delete]')) {
         continue;
       }
       const name = btn.getAttribute('jsname');
@@ -778,7 +778,7 @@ export class DomBridge {
   }
 
   private shouldSkipAsDateTimeDialogButton(btn: HTMLElement): boolean {
-    if (btn.closest('.gtt-native-tags, [data-gtt-native-edit]')) {
+    if (btn.closest('.gtt-native-tags, [data-gtt-native-edit], [data-gtt-native-delete]')) {
       return true;
     }
     const jsname = btn.getAttribute('jsname') ?? '';

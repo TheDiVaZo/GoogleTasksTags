@@ -33,11 +33,15 @@
 
 /* Google positions its 28px actions in 32px slots over the end of the title.
    Completed tasks have a single action. Active tasks also have a star. */
-.I85i7:has(> .ssfd1d):has(> [data-gtt-native-edit]) {
+.I85i7:has(> .ssfd1d):has(> :is([data-gtt-native-edit], [data-gtt-native-delete])) {
   --gtt-edit-offset: 66px;
 }
 
-[data-gtt-native-edit] {
+.I85i7:has(> [data-gtt-native-delete]):has(> [data-gtt-native-edit]) {
+  --gtt-delete-space: 32px;
+}
+
+:is([data-gtt-native-edit], [data-gtt-native-delete]) {
   --gtt-edit-bg: var(--tasks-editing-task-background, var(--gm3-sys-color-surface, Canvas));
   position: absolute;
   z-index: 2;
@@ -59,7 +63,16 @@
   cursor: pointer;
 }
 
-[data-gtt-native-edit]::before {
+[data-gtt-native-edit] {
+  right: calc(var(--gtt-edit-offset, 34px) + var(--gtt-delete-space, 0px));
+  z-index: 3;
+}
+
+[data-gtt-native-delete]:is(:hover, :focus-visible) {
+  color: var(--gm3-sys-color-error, #b3261e);
+}
+
+:is([data-gtt-native-edit], [data-gtt-native-delete])::before {
   content: "";
   position: absolute;
   z-index: -1;
@@ -68,13 +81,13 @@
   pointer-events: none;
 }
 
-.KYeDle:is(:hover, :focus-within, .u3bW4e) [data-gtt-native-edit],
-[data-gtt-native-edit]:is(:focus-visible, [aria-busy]) {
+.KYeDle:is(:hover, :focus-within, .u3bW4e) :is([data-gtt-native-edit], [data-gtt-native-delete]),
+:is([data-gtt-native-edit], [data-gtt-native-delete]):is(:focus-visible, [aria-busy]) {
   opacity: 1;
   pointer-events: auto;
 }
 
-[data-gtt-native-edit]:is(:hover, :focus-visible)::after {
+:is([data-gtt-native-edit], [data-gtt-native-delete]):is(:hover, :focus-visible)::after {
   content: "";
   position: absolute;
   inset: 0;
@@ -83,30 +96,30 @@
   opacity: 0.09;
 }
 
-[data-gtt-native-edit]:focus-visible {
+:is([data-gtt-native-edit], [data-gtt-native-delete]):focus-visible {
   outline: 2px solid var(--tasks-primary, #0b57d0);
 }
 
-[data-gtt-native-edit][aria-busy] {
+:is([data-gtt-native-edit], [data-gtt-native-delete])[aria-busy] {
   cursor: progress;
 }
 
 @media (hover: none) {
-  /* A permanently visible button needs reserved space on touch screens. */
-  .KYeDle:not(.YfT1Ke) .I85i7:has(> [data-gtt-native-edit]) > .lCEjKc {
-    max-width: calc(100% - var(--gtt-edit-offset, 34px) - 34px);
+  /* Permanently visible buttons need reserved space on touch screens. */
+  .KYeDle:not(.YfT1Ke) .I85i7:has(> :is([data-gtt-native-edit], [data-gtt-native-delete])) > .lCEjKc {
+    max-width: calc(100% - var(--gtt-edit-offset, 34px) - 34px - var(--gtt-delete-space, 0px));
   }
 
-  [data-gtt-native-edit] {
+  :is([data-gtt-native-edit], [data-gtt-native-delete]) {
     --gtt-edit-bg: transparent;
     opacity: 1;
     pointer-events: auto;
   }
 }
 
-.KYeDle:is(.YfT1Ke, .Uo8r7, [data-is-editing="true"]) [data-gtt-native-edit],
-.klpo9c [data-gtt-native-edit],
-.KYeDle:has(.LdVcde, [data-is-editing="true"], textarea:focus, input:focus, [contenteditable="true"]:focus) [data-gtt-native-edit] {
+.KYeDle:is(.YfT1Ke, .Uo8r7, [data-is-editing="true"]) :is([data-gtt-native-edit], [data-gtt-native-delete]),
+.klpo9c :is([data-gtt-native-edit], [data-gtt-native-delete]),
+.KYeDle:has(.LdVcde, [data-is-editing="true"], textarea:focus, input:focus, [contenteditable="true"]:focus) :is([data-gtt-native-edit], [data-gtt-native-delete]) {
   display: none;
 }
 

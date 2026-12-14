@@ -4,6 +4,7 @@ import { Icons } from '../ui/icons';
 import { NATIVE_COLUMN } from './NativeBoard';
 
 export const NATIVE_EDIT = '[data-gtt-native-edit]';
+export const NATIVE_DELETE = '[data-gtt-native-delete]';
 export type NativeEditHandler = (lookup: NativeTaskLookup, trigger: HTMLButtonElement) => Promise<void>;
 
 export function nativeEditTarget(trigger: HTMLButtonElement): NativeTaskLookup | undefined {
@@ -25,10 +26,13 @@ function stopActivationKeys(event: KeyboardEvent): void {
 }
 
 /** Mount alongside Google's actions, outside the menu and star controllers. */
-export class NativeTaskEditButtons {
+export class NativeTaskActionButtons {
   private readonly owners = new WeakMap<HTMLElement, HTMLElement>();
 
-  constructor(private readonly onEdit: NativeEditHandler) {}
+  constructor(
+    private readonly selector: typeof NATIVE_EDIT | typeof NATIVE_DELETE,
+    private readonly onAction: NativeEditHandler,
+  ) {}
 
   owns(button: HTMLElement): boolean {
     return this.owners.get(button) === button.closest('[data-task-id]');
@@ -39,7 +43,7 @@ export class NativeTaskEditButtons {
       ? card.querySelector<HTMLElement>('.NANCWd > .I85i7')
       : null;
     let button: HTMLButtonElement | undefined;
-    for (const node of card.querySelectorAll<HTMLButtonElement>(NATIVE_EDIT)) {
+    for (const node of card.querySelectorAll<HTMLButtonElement>(this.selector)) {
       // A cloned card carries our attributes, but not our event listeners.
       if (header && !button && this.owners.get(node) === card && node.parentElement === header) {
         button = node;
@@ -53,9 +57,14 @@ export class NativeTaskEditButtons {
     if (!button) {
       button = document.createElement('button');
       button.type = 'button';
-      button.dataset.gttNativeEdit = 'true';
-      button.setAttribute('aria-haspopup', 'dialog');
-      button.appendChild(Icons.edit(18));
+      if (this.selector === NATIVE_EDIT) {
+        button.dataset.gttNativeEdit = 'true';
+        button.setAttribute('aria-haspopup', 'dialog');
+        button.appendChild(Icons.edit(18));
+      } else {
+        button.dataset.gttNativeDelete = 'true';
+        button.appendChild(Icons.trash(18));
+      }
       button.addEventListener('pointerdown', blockCardAction);
       button.addEventListener('mousedown', blockCardAction);
       button.addEventListener('dragstart', blockCardAction);
@@ -65,7 +74,9 @@ export class NativeTaskEditButtons {
       this.owners.set(button, card);
       header.appendChild(button);
     }
-    const label = t(isSubtask ? 'editor.editSubtask' : 'editor.editTask');
+    const label = this.selector === NATIVE_EDIT
+      ? t(isSubtask ? 'editor.editSubtask' : 'editor.editTask')
+      : t(isSubtask ? 'task.delete.subtask' : 'task.delete.task');
     if (button.title !== label) {
       button.title = label;
       button.setAttribute('aria-label', label);
@@ -76,11 +87,11 @@ export class NativeTaskEditButtons {
     const card = this.owners.get(node);
     if (!card?.isConnected || !card.closest(NATIVE_COLUMN)) return;
     const header = card.querySelector<HTMLElement>('.NANCWd > .I85i7');
-    if (header && !header.querySelector(NATIVE_EDIT)) header.appendChild(node);
+    if (header && !header.querySelector(this.selector)) header.appendChild(node);
   }
 
   clear(): void {
-    for (const button of document.querySelectorAll<HTMLElement>(NATIVE_EDIT)) {
+    for (const button of document.querySelectorAll<HTMLElement>(this.selector)) {
       this.owners.delete(button);
       button.remove();
     }
@@ -94,7 +105,7 @@ export class NativeTaskEditButtons {
 
     button.setAttribute('aria-busy', 'true');
     try {
-      await this.onEdit(lookup, button);
+      await this.onAction(lookup, button);
     } finally {
       button.removeAttribute('aria-busy');
     }

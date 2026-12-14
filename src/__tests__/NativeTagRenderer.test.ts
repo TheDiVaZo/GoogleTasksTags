@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { t } from '../i18n/i18n';
 import { NativeTagRenderer, type NativeTagRendererOptions } from '../integration/NativeTagRenderer';
-import { NATIVE_EDIT, type NativeEditHandler } from '../integration/NativeTaskEditButton';
+import { NATIVE_DELETE, NATIVE_EDIT, type NativeEditHandler } from '../integration/NativeTaskEditButton';
 import { ThemeAdapter } from '../integration/ThemeAdapter';
 import { DEFAULT_SETTINGS } from '../settings/settingsSchema';
 
@@ -35,17 +35,24 @@ function setup(onEdit?: NativeEditHandler, tagOptions: NativeTagRendererOptions 
     get isConnected() { return !!this.parentElement && card.isConnected; }
     checkVisibility() { return true; }
     closest(selector: string) { return selector === '[data-task-id]' ? card : null; }
-    override matches(selector: string) { return selector.includes(NATIVE_EDIT); }
+    override matches(selector: string) {
+      return selector.includes(this.dataset.gttNativeDelete ? NATIVE_DELETE : NATIVE_EDIT);
+    }
     setAttribute(key: string, value: string) { this.attributes.set(key, value); }
     removeAttribute(key: string) { this.attributes.delete(key); }
     hasAttribute(key: string) { return this.attributes.has(key); }
     appendChild() {}
   }
   let pencil!: Pencil;
+  let trash!: Pencil;
   const header = {
-    querySelector: () => pencil?.parentNode ? pencil : null,
+    querySelector: (selector: string) => {
+      const button = selector === NATIVE_DELETE ? trash : pencil;
+      return button?.parentNode ? button : null;
+    },
     appendChild: (node: Pencil) => {
-      pencil = node;
+      if (node.dataset.gttNativeDelete) trash = node;
+      else pencil = node;
       node.parentElement = header;
     },
   };
@@ -64,7 +71,7 @@ function setup(onEdit?: NativeEditHandler, tagOptions: NativeTagRendererOptions 
     parentId: '',
     getAttribute: (key: string) => key === 'data-task-id' ? card.dataset.taskId :
       key === 'data-parent-task-id' ? card.parentId : null,
-    classList: { contains: () => false },
+    classList: { contains: () => false, toggle: vi.fn() },
     closest: (selector: string) => selector.startsWith('.bRcSk') ? parent : null,
     querySelector(selector: string) {
       if (selector === '.NANCWd > .I85i7') return header;
@@ -74,6 +81,7 @@ function setup(onEdit?: NativeEditHandler, tagOptions: NativeTagRendererOptions 
       return null;
     },
     querySelectorAll: (selector: string) => selector === NATIVE_EDIT && pencil?.parentNode ? [pencil] :
+      selector === NATIVE_DELETE && trash?.parentNode ? [trash] :
       selector.includes('[data-gtt-native-tags]') && row?.parentNode ? [row] : [],
   };
   const query = vi.fn((selector: string) => selector === '[data-task-id]' ? [card] : card.querySelectorAll(selector));
@@ -93,7 +101,7 @@ function setup(onEdit?: NativeEditHandler, tagOptions: NativeTagRendererOptions 
   const removed = { type: 'childList', target: parent, removedNodes: [row], addedNodes: [] };
   return {
     card, row, renderer, frame, notify, removed, query, buttons, mount: meta.insertAdjacentElement,
-    header, get pencil() { return pencil; }, Pencil,
+    header, get pencil() { return pencil; }, get trash() { return trash; }, Pencil,
   };
 }
 
@@ -164,6 +172,49 @@ describe('native tag row recovery', () => {
 
 describe('native task editor', () => {
   afterEach(() => vi.unstubAllGlobals());
+
+  it('mounts quick delete independently of editing and recovers the correct action after Google redraws', async () => {
+    const onEdit = vi.fn(async () => {});
+    const onDelete = vi.fn(async () => {});
+    const dom = setup(onEdit, { onDelete });
+    const { trash, pencil, renderer, header, notify, card } = dom;
+    expect(trash.title).toBe(t('task.delete.task'));
+    expect(trash.hasAttribute('aria-haspopup')).toBe(false);
+    expect(trash.parentNode).toBe(pencil.parentNode);
+    trash.remove();
+    notify([{ ...dom.removed, target: header, removedNodes: [trash] }]);
+    expect(trash.parentNode).toBe(header);
+    renderer.setSettings({ ...DEFAULT_SETTINGS, showNativeTaskEditor: false, showNativeQuickDelete: true });
+    expect(pencil.parentNode).toBeNull();
+    card.dataset.taskId = 'b';
+    card.parentId = 'a';
+    renderer.refreshLocale();
+    expect(trash.title).toBe(t('task.delete.subtask'));
+    trash.dispatchEvent(new Event('click'));
+    trash.dispatchEvent(new Event('click'));
+    expect(onDelete).toHaveBeenCalledOnce();
+    expect(onDelete).toHaveBeenCalledWith({ domTaskId: 'b', domListId: 'list' }, trash);
+    expect(onEdit).not.toHaveBeenCalled();
+    await Promise.resolve();
+    renderer.setSettings({ ...DEFAULT_SETTINGS, showNativeTaskEditor: true, showNativeQuickDelete: false });
+    expect(trash.parentNode).toBeNull();
+    expect(dom.pencil.parentNode).toBe(header);
+  });
+
+  it('excludes deleted native cards from tag counts and hides orphaned child rows', () => {
+    const onDomTagsChange = vi.fn();
+    const isDeleted = vi.fn(() => false);
+    const { renderer, card } = setup(undefined, { isDeleted, onDomTagsChange });
+    isDeleted.mockImplementation((id?: string) => id === 'a');
+    renderer.refreshLocale();
+    expect(card.classList.toggle).toHaveBeenLastCalledWith('gtt-native-task-hidden', true);
+    expect(onDomTagsChange).toHaveBeenLastCalledWith(new Map());
+    card.dataset.taskId = 'b';
+    card.parentId = 'a';
+    card.classList.toggle.mockClear();
+    renderer.refreshLocale();
+    expect(card.classList.toggle).toHaveBeenLastCalledWith('gtt-native-task-hidden', true);
+  });
 
   it('opens the current task only once and uses its new ID and label after recycling as a subtask', async () => {
     const edit = vi.fn(async () => {});

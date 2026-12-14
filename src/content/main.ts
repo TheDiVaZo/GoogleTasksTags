@@ -1,5 +1,6 @@
 import { RepositoryError, TaskRepository } from '../data/TaskRepository';
 import { TaskMutationService } from '../data/TaskMutationService';
+import { TaskDeletionService } from '../data/TaskDeletionService';
 import { TaskService } from '../data/TaskService';
 import { type NativeTaskLookup, TaskStore } from '../data/TaskStore';
 import { usesTaskDates } from '../domain/BoardView';
@@ -50,6 +51,7 @@ class GoogleTasksTagsApp {
   private readonly mutations = new TaskMutationService(
     this.repository, this.store, previous => this.nativeTagRenderer.reconcileBulkChange([previous]),
   );
+  private readonly deletions = new TaskDeletionService(this.store, this.repository, this.mutations);
   private readonly editor = new TaskEditor(
     this.store, this.repository, this.domBridge, this.themeAdapter, () => this.getKnownTags(),
     this.mutations,
@@ -105,7 +107,9 @@ class GoogleTasksTagsApp {
       },
       getFallbackTagsByTaskId: (taskId) => this.store.getTaskTagsById(taskId),
       getAvailableTags: () => this.getKnownTags(),
-      onEdit: (lookup, trigger) => this.openNativeEditor(lookup, trigger),
+      onEdit: (lookup, trigger) => this.handleNativeTask(lookup, trigger, 'edit'),
+      onDelete: (lookup, trigger) => this.handleNativeTask(lookup, trigger, 'delete'),
+      isDeleted: (id, listId) => this.deletions.isDeleted(id, listId),
       onAddTag: (lookup, tag) => this.handleNativeTagMutation(lookup, 'add', tag),
       onRemoveTag: (lookup, tag) => this.handleNativeTagMutation(lookup, 'remove', tag),
     });
@@ -133,6 +137,7 @@ class GoogleTasksTagsApp {
       },
       () => this.navigation.activateNativeAllTasksTab(),
       this.mutations,
+      this.deletions,
     );
 
     const handleNotify = (message: string, tone: 'info' | 'error' = 'info') => {
@@ -208,6 +213,7 @@ class GoogleTasksTagsApp {
       return;
     }
     this.isRouteMounted = true;
+    this.deletions.start();
     this.stopTagColors = watchTagColors(() => { this.lastTagSettingsChange = Date.now(); });
     chrome.runtime.onMessage.addListener(this.handleTaskChange);
 
@@ -264,6 +270,7 @@ class GoogleTasksTagsApp {
     this.flushChanges();
     this.pendingNativeEdit = null;
     this.editor.dispose();
+    this.deletions.dispose();
     this.domBridge.clearPendingStars();
     this.boards.stop();
     if (this.midnightTimer !== null) window.clearTimeout(this.midnightTimer);
@@ -319,6 +326,10 @@ class GoogleTasksTagsApp {
   }
 
   private readonly handleTaskChange = (event: BoardChangeEvent): void => {
+    if (event.type === 'TASK_DELETED') {
+      this.deletions.confirmExternal(event.listId, event.taskId);
+      return;
+    }
     if (event.type === 'LIST_RENAMED' || event.type === 'LIST_DELETED') {
       this.repository.applyRemovalOrRename(event);
       return;
@@ -524,7 +535,9 @@ class GoogleTasksTagsApp {
     }
   }
 
-  private async openNativeEditor(lookup: NativeTaskLookup, trigger: HTMLButtonElement): Promise<void> {
+  private async handleNativeTask(
+    lookup: NativeTaskLookup, trigger: HTMLButtonElement, action: 'edit' | 'delete',
+  ): Promise<void> {
     if (this.pendingNativeEdit) return;
     this.pendingNativeEdit = trigger;
     try {
@@ -543,7 +556,12 @@ class GoogleTasksTagsApp {
         this.showToast(t('editor.unavailable'), 'error');
         return;
       }
-      this.editor.open(task, trigger);
+      if (action === 'edit') this.editor.open(task, trigger);
+      else {
+        void this.taskService.deleteTask(task).then(result => {
+          if (!result.ok && this.isRouteMounted) this.showToast(result.message ?? t('service.error.delete_task'), 'error');
+        });
+      }
     } finally {
       if (this.pendingNativeEdit === trigger) this.pendingNativeEdit = null;
     }

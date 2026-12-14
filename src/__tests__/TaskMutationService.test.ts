@@ -198,6 +198,30 @@ describe('per-task mutations', () => {
     expect(patch).toHaveBeenCalledExactlyOnceWith('one', 'Home', 'task', { notes: 'Text\n:tags:a,c' }, 'v1');
   });
 
+  it('flushes edits before DELETE and restores only that family if deletion fails', async () => {
+    const { service, repository, mutations, current, store } = setup();
+    const child = { ...parent, id: 'child', parent: parent.id };
+    const other = { ...parent, id: 'other' };
+    store.upsertTask(child);
+    store.upsertTask(other);
+    let reject!: (error: Error) => void;
+    const remove = vi.spyOn(repository, 'scheduleTaskDelete').mockImplementation(() =>
+      new Promise((_, onError) => { reject = onError; }));
+    const edit = service.removeTag(parent, 'a');
+    const deletion = service.deleteTask(parent);
+    await vi.advanceTimersByTimeAsync(1);
+    expect((await edit).ok).toBe(true);
+    expect(remove).toHaveBeenCalledExactlyOnceWith(parent.listId, parent.id, expect.any(String), 'v2');
+    expect(store.getDisplaySnapshot().tasks).toEqual([other]);
+    const unrelated = service.removeTag(other, 'b');
+    mutations.flushAll();
+    await unrelated;
+    reject(new Error('Offline'));
+    expect((await deletion).ok).toBe(false);
+    expect(current().tags).toEqual(['b', 'c']);
+    expect(store.getTaskById(list.id, child.id)).toEqual(child);
+    expect(store.getTaskById(list.id, other.id)?.tags).toEqual(['a', 'c']);
+  });
 
   it('moves a task only after all pending changes in its family have been saved', async () => {
     const { service, repository, current, store } = setup();
@@ -212,4 +236,22 @@ describe('per-task mutations', () => {
     expect(store.getTaskById(target.id, parent.id)).toBeUndefined();
   });
 
+  it('does not reassign a child ID during the undo window from either the badge or the editor', async () => {
+    const { service, repository, editor, store } = setup();
+    const child = { ...parent, id: 'child', parent: parent.id };
+    const target = { id: 'two', title: 'Travel' };
+    store.addList(target);
+    store.upsertTask(child);
+    store.setPendingDelete(list.id, child.id, true);
+    const move = vi.spyOn(repository, 'moveTask');
+    const create = vi.spyOn(repository, 'createTaskList');
+    const feedback = await service.moveTaskToList(parent, target);
+    expect(feedback.ok).toBe(false);
+    expect((await service.moveTaskToNewList(parent, 'Work')).ok).toBe(false);
+    await expect(editor.save({
+      task: { ...taskDraft(parent), listId: target.id }, subtasks: [],
+    })).rejects.toThrow(feedback.message);
+    expect(move).not.toHaveBeenCalled();
+    expect(create).not.toHaveBeenCalled();
+  });
 });

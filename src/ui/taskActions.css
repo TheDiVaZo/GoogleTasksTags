@@ -1,0 +1,51 @@
+.gtt-delete-stack {
+  position: fixed;
+  z-index: 2147483000;
+  inset-inline-start: 20px;
+  bottom: 20px;
+  display: flex;
+  align-items: flex-start;
+  flex-direction: column;
+  gap: 8px;
+  max-width: min(460px, 100vw - 40px);
+  pointer-events: none;
+}
+
+.gtt-delete-notice {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  box-sizing: border-box;
+  max-width: 100%;
+  padding: 6px 8px 6px 16px;
+  border-radius: 6px;
+  color: var(--gm3-sys-color-inverse-on-surface, #f2f2f2);
+  background: var(--gm3-sys-color-inverse-surface, #303134);
+  font: 400 14px/20px "Google Sans Text", Roboto, sans-serif;
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.25);
+  pointer-events: auto;
+}
+
+.gtt-delete-notice span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gtt-delete-notice button {
+  border: 0;
+  border-radius: 18px;
+  padding: 8px 12px;
+  color: var(--gm3-sys-color-inverse-primary, #a8c7fa);
+  background: transparent;
+  font: 500 14px/20px "Google Sans", Roboto, sans-serif;
+  cursor: pointer;
+}
+
+.gtt-delete-notice button:is(:hover, :focus-visible) {
+  background-color: color-mix(in srgb, currentColor 10%, transparent);
+}
+
+.gtt-delete-notice button:disabled {
+  cursor: progress;
+}

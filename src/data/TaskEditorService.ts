@@ -141,6 +141,7 @@ export class TaskEditorService {
       // concurrent changes between this check and each individual write.
       if (moving) {
         await this.mutations.flushTree(original);
+        if (this.store.hasPendingDeleteInTree(original)) throw new Error(t('task.delete.movePending'));
       }
       const rows = mode === 'inserted' ? [] : [task, ...children.filter(child => child.original)];
       for (let i = 0; i < rows.length; i += 4) {
