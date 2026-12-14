@@ -8,9 +8,9 @@ import {
   areSettingsEqual,
   DEFAULT_SETTINGS,
   type ExtensionSettings,
-  type TagsSortOrder,
 } from '../settings/settingsSchema';
 import { SettingsStore } from '../settings/SettingsStore';
+import { TabSettings } from './TabSettings';
 import { TagSettings } from './TagSettings';
 
 type BooleanSettingKey = {
@@ -19,19 +19,16 @@ type BooleanSettingKey = {
 
 const BOOLEAN_KEYS: readonly BooleanSettingKey[] = [
   'showNativeTags',
+  'showStarredTags',
   'showNativeColumnCounts',
   'showNativeListsToolbar',
   'showSidebarTagsSection',
-  'showSearchTab',
-  'showListsTab',
-  'showTagsTab',
   'showListBadge',
   'showListBadgeIcon',
   'persistHiddenTags',
 ];
 
 const BOOLEAN_KEY_SET = new Set<string>(BOOLEAN_KEYS);
-const VALID_SORT_ORDERS = new Set<TagsSortOrder>(['asc', 'desc', 'count_desc']);
 
 const POPUP_DETECT_OPTIONS = { includePageLocale: false } as const;
 
@@ -39,13 +36,15 @@ class PopupController {
   private readonly tags = new TagSettings();
   private readonly store = new SettingsStore();
   private readonly checkboxes = new Map<BooleanSettingKey, HTMLInputElement>();
-  private readonly sortButtons: HTMLButtonElement[] = [];
+  private readonly tabs = new TabSettings(
+    () => this.store.get(),
+    patch => { void this.updateSetting(patch); },
+  );
   private readonly languageSelect = document.getElementById('languageSelect') as HTMLSelectElement | null;
   private readonly languageOptionAuto = document.getElementById(
     'languageOptionAuto',
   ) as HTMLOptionElement | null;
   private readonly listBadgeIconRow = document.getElementById('listBadgeIconRow');
-  private readonly tagsSortRow = document.getElementById('tagsSortRow');
   private readonly resetBtn = document.getElementById('resetBtn') as HTMLButtonElement | null;
   private readonly openTasksBtn = document.getElementById('openTasksBtn') as HTMLButtonElement | null;
   private readonly syncStatusEl = document.getElementById('syncStatus');
@@ -100,10 +99,6 @@ class PopupController {
         this.checkboxes.set(key as BooleanSettingKey, input);
       }
     });
-
-    document.querySelectorAll<HTMLButtonElement>('button[data-sort-order]').forEach((btn) => {
-      this.sortButtons.push(btn);
-    });
   }
 
   private bindEvents(): void {
@@ -117,16 +112,6 @@ class PopupController {
     for (const [key, input] of this.checkboxes) {
       input.addEventListener('change', () => {
         void this.updateSetting({ [key]: input.checked });
-      });
-    }
-
-    for (const btn of this.sortButtons) {
-      btn.addEventListener('click', () => {
-        const order = btn.dataset.sortOrder as TagsSortOrder | undefined;
-        if (!order || !VALID_SORT_ORDERS.has(order)) {
-          return;
-        }
-        void this.updateSetting({ tagsSortOrder: order });
       });
     }
 
@@ -184,10 +169,7 @@ class PopupController {
       input.checked = settings[key];
     }
 
-    for (const btn of this.sortButtons) {
-      const isSelected = btn.dataset.sortOrder === settings.tagsSortOrder;
-      btn.setAttribute('aria-checked', String(isSelected));
-    }
+    this.tabs.render(settings);
 
     const listBadgeIconInput = this.checkboxes.get('showListBadgeIcon');
     const iconDisabled = !settings.showListBadge;
@@ -195,12 +177,6 @@ class PopupController {
       listBadgeIconInput.disabled = iconDisabled;
     }
     this.listBadgeIconRow?.classList.toggle('is-disabled', iconDisabled);
-
-    const sortDisabled = !settings.showTagsTab;
-    this.tagsSortRow?.classList.toggle('is-disabled', sortDisabled);
-    for (const btn of this.sortButtons) {
-      btn.disabled = sortDisabled;
-    }
 
     if (this.resetBtn) {
       this.resetBtn.disabled = areSettingsEqual(settings, DEFAULT_SETTINGS);

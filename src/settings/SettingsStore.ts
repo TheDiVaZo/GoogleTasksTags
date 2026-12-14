@@ -3,10 +3,12 @@ import {
   DEFAULT_SETTINGS,
   type ExtensionSettings,
   HIDDEN_TAGS_STORAGE_KEY,
+  LAST_TAB_STORAGE_KEY,
   sanitizeHiddenTags,
   sanitizeSettings,
   SETTINGS_STORAGE_KEY,
 } from './settingsSchema';
+import { isTabId, type TabId } from './tabs';
 
 type StorageAreaName = 'sync' | 'local' | 'memory';
 
@@ -49,7 +51,7 @@ export class ChromeSyncStorageAdapter implements SettingsStorageAdapter {
     const storage = globalThis.chrome?.storage;
     const pending = pendingKey(key);
     const pendingTags = pendingKey(HIDDEN_TAGS_STORAGE_KEY);
-    const keys = key === SETTINGS_STORAGE_KEY ? [key, pending, pendingTags] : [key, pending];
+    const keys = key === SETTINGS_STORAGE_KEY ? [key, pending, pendingTags, LAST_TAB_STORAGE_KEY] : [key, pending];
     const [synced, local] = await Promise.all([
       readArea(storage?.sync, key),
       readArea(storage?.local, keys),
@@ -63,16 +65,18 @@ export class ChromeSyncStorageAdapter implements SettingsStorageAdapter {
       }
     }
 
-    if (synced && !local?.[pending]) {
-      this.areas.set(key, 'sync');
-      return synced[key];
+    const source = synced && !local?.[pending] ? synced : local;
+    if (!source) {
+      this.areas.set(key, 'memory');
+      throw new Error('Settings storage unavailable');
     }
-    if (local) {
-      this.areas.set(key, 'local');
-      return local[key];
+    this.areas.set(key, source === synced ? 'sync' : 'local');
+    // The startup choice may have changed on another device while no page was listening.
+    if (key === SETTINGS_STORAGE_KEY && source[key] !== undefined &&
+        local?.[LAST_TAB_STORAGE_KEY] !== undefined && sanitizeSettings(source[key]).startupTab !== 'last') {
+      await storage?.local?.remove(LAST_TAB_STORAGE_KEY).catch(() => {});
     }
-    this.areas.set(key, 'memory');
-    throw new Error('Settings storage unavailable');
+    return source[key];
   }
 
   set(key: string, value: unknown): Promise<void> {
@@ -196,6 +200,8 @@ type HiddenTagsListener = (tags: string[]) => void;
  */
 export class SettingsStore {
   private current: ExtensionSettings = { ...DEFAULT_SETTINGS };
+  private pendingWrite: Promise<void> | null = null;
+  private lastTabWrite: Promise<void> = Promise.resolve();
   private readonly listeners = new Set<SettingsListener>();
   private readonly hiddenTagsListeners = new Set<HiddenTagsListener>();
   private stopExternalListener: (() => void) | null = null;
@@ -203,7 +209,7 @@ export class SettingsStore {
   constructor(private readonly storage: SettingsStorageAdapter = new ChromeSyncStorageAdapter()) {}
 
   get(): ExtensionSettings {
-    return { ...this.current };
+    return { ...this.current, tabs: this.current.tabs.map(tab => ({ ...tab })) };
   }
 
   get storageArea(): StorageAreaName {
@@ -211,10 +217,12 @@ export class SettingsStore {
   }
 
   async load(): Promise<ExtensionSettings> {
+    const initial = this.current;
     try {
       const raw = await this.storage.get(SETTINGS_STORAGE_KEY);
-      const next = sanitizeSettings(raw);
-      this.applyNext(next);
+      if (!this.pendingWrite && this.current === initial) {
+        this.applyNext(sanitizeSettings(raw));
+      }
     } catch {
       // Keep defaults if storage is temporarily unavailable
     }
@@ -223,12 +231,17 @@ export class SettingsStore {
 
   async update(patch: Partial<ExtensionSettings>): Promise<ExtensionSettings> {
     const next = sanitizeSettings({ ...this.current, ...patch });
+    // Rapid drag and toggle operations must reach sync (or its fallback) in order.
+    const write = (this.pendingWrite ?? Promise.resolve())
+      .then(() => this.storage.set(SETTINGS_STORAGE_KEY, next))
+      .catch(() => { /* Keep the current settings in memory. */ });
+    this.pendingWrite = write;
+    const clearingLastTab = patch.startupTab !== undefined && next.startupTab !== 'last'
+      ? this.writeLastTab(null) : undefined;
     this.applyNext(next);
-    try {
-      await this.storage.set(SETTINGS_STORAGE_KEY, next);
-    } catch {
-      // Non-fatal: keep optimistic in-memory settings
-    }
+    await write;
+    if (this.pendingWrite === write) this.pendingWrite = null;
+    await clearingLastTab;
     if (patch.persistHiddenTags === false) {
       await this.clearHiddenTags();
     }
@@ -237,6 +250,30 @@ export class SettingsStore {
 
   async reset(): Promise<ExtensionSettings> {
     return this.update(DEFAULT_SETTINGS);
+  }
+
+  /** The startup preference can sync, but the last selection belongs to this device. */
+  async loadLastTab(): Promise<TabId | null> {
+    if (this.current.startupTab !== 'last') return null;
+    await this.lastTabWrite;
+    const local = await readArea(globalThis.chrome?.storage?.local, LAST_TAB_STORAGE_KEY);
+    const id = local?.[LAST_TAB_STORAGE_KEY];
+    return this.current.startupTab === 'last' && isTabId(id) ? id : null;
+  }
+
+  async saveLastTab(id: TabId): Promise<void> {
+    if (this.current.startupTab !== 'last' ||
+        !this.current.tabs.some(tab => tab.id === id && tab.visible)) return;
+    await this.writeLastTab(id);
+  }
+
+  private writeLastTab(id: TabId | null): Promise<void> {
+    this.lastTabWrite = this.lastTabWrite.then(async () => {
+      const local = globalThis.chrome?.storage?.local;
+      if (id === null) await local?.remove(LAST_TAB_STORAGE_KEY);
+      else await local?.set({ [LAST_TAB_STORAGE_KEY]: id });
+    }).catch(() => { /* Navigation still works without local storage. */ });
+    return this.lastTabWrite;
   }
 
   subscribe(listener: SettingsListener): () => void {
@@ -295,8 +332,11 @@ export class SettingsStore {
     }
     this.stopExternalListener = this.storage.onChange((changes) => {
       const settingsChange = changes[SETTINGS_STORAGE_KEY];
-      if (settingsChange) {
+      if (settingsChange && !this.pendingWrite) {
         const next = sanitizeSettings(settingsChange.newValue);
+        if (this.current.startupTab === 'last' && next.startupTab !== 'last') {
+          void this.writeLastTab(null);
+        }
         this.applyNext(next);
       }
 

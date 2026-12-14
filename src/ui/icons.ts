@@ -17,6 +17,14 @@ function createSvg(pathD: string, size = 20, extraAttrs: Record<string, string> 
 }
 
 export const Icons = {
+  tasks(size = 20): SVGSVGElement {
+    return createSvg('M20 12a8 8 0 1 1-5.2-7.5l1.55-1.54A10 10 0 1 0 22 12c0-1.18-.2-2.26-.57-3.27l-1.61 1.61c.12.54.18 1.09.18 1.66zM6.4 10.8 5 12.2l5 5L22 5.3l-1.4-1.4L10 14.4z', size);
+  },
+
+  dragGrip(size = 18): SVGSVGElement {
+    return createSvg('M8 4h3v3H8zM14 4h3v3h-3zM8 10h3v3H8zM14 10h3v3h-3zM8 16h3v3H8zM14 16h3v3h-3z', size);
+  },
+
   filterSearch(size = 20): SVGSVGElement {
     return createSvg(
       'M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z',

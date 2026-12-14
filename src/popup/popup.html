@@ -33,6 +33,41 @@
       </header>
 
       <main class="popup-content">
+        <section class="settings-card" aria-labelledby="section-display">
+          <h2 class="section-title" id="section-display" data-i18n="popup.section.display">
+            Task display
+          </h2>
+          <label class="setting-row">
+            <span class="setting-text">
+              <span class="setting-label" data-i18n="popup.setting.showListBadge.label">
+                List badge on cards
+              </span>
+              <span class="setting-desc" data-i18n="popup.setting.showListBadge.desc">
+                Display and switch task list quickly
+              </span>
+            </span>
+            <span class="switch">
+              <input type="checkbox" data-setting="showListBadge" />
+              <span class="switch-track"></span>
+            </span>
+          </label>
+
+          <label class="setting-row setting-row-sub" id="listBadgeIconRow">
+            <span class="setting-text">
+              <span class="setting-label" data-i18n="popup.setting.showListBadgeIcon.label">
+                List icon in badge
+              </span>
+              <span class="setting-desc" data-i18n="popup.setting.showListBadgeIcon.desc">
+                Show list icon to the left of the name
+              </span>
+            </span>
+            <span class="switch">
+              <input type="checkbox" data-setting="showListBadgeIcon" />
+              <span class="switch-track"></span>
+            </span>
+          </label>
+        </section>
+
         <section class="settings-card" aria-labelledby="section-general">
           <h2 class="section-title" id="section-general" data-i18n="popup.section.general">
             General
@@ -62,25 +97,71 @@
               <option value="ru" data-i18n="popup.language.name.ru">Русский</option>
             </select>
           </div>
+
+          <label class="setting-row">
+            <span class="setting-text">
+              <span class="setting-label" data-i18n="popup.setting.showSidebarTagsSection.label">
+                "Tags" sidebar section
+              </span>
+              <span class="setting-desc" data-i18n="popup.setting.showSidebarTagsSection.desc">
+                Tag visibility filter in the left panel
+              </span>
+            </span>
+            <span class="switch">
+              <input type="checkbox" data-setting="showSidebarTagsSection" />
+              <span class="switch-track"></span>
+            </span>
+          </label>
+
+          <label class="setting-row">
+            <span class="setting-text">
+              <span class="setting-label" data-i18n="popup.setting.persistHiddenTags.label">
+                Remember hidden tags
+              </span>
+              <span class="setting-desc" data-i18n="popup.setting.persistHiddenTags.desc">
+                Keep unchecked tags across reloads
+              </span>
+            </span>
+            <span class="switch">
+              <input type="checkbox" data-setting="persistHiddenTags" />
+              <span class="switch-track"></span>
+            </span>
+          </label>
         </section>
 
-        <section class="settings-card tag-settings" aria-labelledby="section-tags">
-          <div class="tag-heading">
-            <h2 class="section-title" id="section-tags" data-i18n="popup.section.tags">Tags</h2>
-            <span id="tagCount" class="tag-count"></span>
-            <button type="button" id="refreshTags" class="tag-icon"
-              data-i18n-title="tags.refresh" data-i18n-aria-label="tags.refresh"></button>
+        <section class="settings-card tabs-settings" aria-labelledby="section-tabs">
+          <div class="tabs-heading">
+            <h2 class="section-title" id="section-tabs" data-i18n="popup.section.tabs">Tabs</h2>
+            <button type="button" id="restoreTabOrder" class="reset-btn" data-i18n="popup.tabs.restore_order">
+              Restore order
+            </button>
           </div>
-          <div id="tagNotice" class="tag-notice" role="status" hidden></div>
-          <button type="button" class="tag-action" id="tagSignIn" hidden data-i18n="auth.banner.sign_in"></button>
-          <div id="tagRows" class="tag-rows"></div>
+          <div class="setting-row setting-row-select">
+            <label class="setting-label" for="startupTabSelect" data-i18n="popup.tabs.startup">
+              On startup
+            </label>
+            <select id="startupTabSelect" class="setting-select"></select>
+          </div>
+          <div id="tabRows"></div>
+          <div id="lastTabHint" class="setting-desc" role="status" hidden data-i18n="popup.tabs.last_visible">
+            Keep at least one tab visible.
+          </div>
         </section>
 
-        <section class="settings-card" aria-labelledby="section-native">
-          <h2 class="section-title" id="section-native" data-i18n="popup.section.native">
-            "All tasks" &amp; Sidebar
-          </h2>
+        <template id="tabRowTemplate">
+          <section class="tab-row">
+            <div class="tab-row-heading">
+              <button type="button" data-gtt-tab-grip draggable="true"></button>
+              <h3 class="tab-title"></h3>
+              <label class="switch">
+                <input type="checkbox" />
+                <span class="switch-track"></span>
+              </label>
+            </div>
+          </section>
+        </template>
 
+        <template id="tabOptions-all">
           <label class="setting-row">
             <span class="setting-text">
               <span class="setting-label" data-i18n="popup.setting.showNativeTags.label">
@@ -125,160 +206,34 @@
               <span class="switch-track"></span>
             </span>
           </label>
-
+        </template>
+        <template id="tabOptions-starred">
           <label class="setting-row">
             <span class="setting-text">
-              <span class="setting-label" data-i18n="popup.setting.showSidebarTagsSection.label">
-                "Tags" sidebar section
+              <span class="setting-label" data-i18n="popup.setting.showNativeTags.label">
+                Tags on task cards
               </span>
-              <span class="setting-desc" data-i18n="popup.setting.showSidebarTagsSection.desc">
-                Tag visibility filter in the left panel
+              <span class="setting-desc" data-i18n="popup.setting.showNativeTags.desc">
+                Tag chips and "+" add button
               </span>
             </span>
             <span class="switch">
-              <input type="checkbox" data-setting="showSidebarTagsSection" />
+              <input type="checkbox" data-setting="showStarredTags" />
               <span class="switch-track"></span>
             </span>
           </label>
+        </template>
 
-          <label class="setting-row">
-            <span class="setting-text">
-              <span class="setting-label" data-i18n="popup.setting.persistHiddenTags.label">
-                Remember hidden tags
-              </span>
-              <span class="setting-desc" data-i18n="popup.setting.persistHiddenTags.desc">
-                Keep unchecked tags across reloads
-              </span>
-            </span>
-            <span class="switch">
-              <input type="checkbox" data-setting="persistHiddenTags" />
-              <span class="switch-track"></span>
-            </span>
-          </label>
-        </section>
-
-        <section class="settings-card" aria-labelledby="section-custom">
-          <h2 class="section-title" id="section-custom" data-i18n="popup.section.custom">
-            Custom Tabs
-          </h2>
-
-          <label class="setting-row">
-            <span class="setting-text">
-              <span class="setting-label" data-i18n="popup.setting.showSearchTab.label">
-                "Task Filter" tab
-              </span>
-              <span class="setting-desc" data-i18n="popup.setting.showSearchTab.desc">
-                Search tasks, notes, tags, and subtasks
-              </span>
-            </span>
-            <span class="switch">
-              <input type="checkbox" data-setting="showSearchTab" />
-              <span class="switch-track"></span>
-            </span>
-          </label>
-
-          <label class="setting-row">
-            <span class="setting-text">
-              <span class="setting-label" data-i18n="popup.setting.showListsTab.label">
-                "Tasks by List" tab
-              </span>
-              <span class="setting-desc" data-i18n="popup.setting.showListsTab.desc">
-                Board with a column per list
-              </span>
-            </span>
-            <span class="switch">
-              <input type="checkbox" data-setting="showListsTab" />
-              <span class="switch-track"></span>
-            </span>
-          </label>
-
-          <label class="setting-row">
-            <span class="setting-text">
-              <span class="setting-label" data-i18n="popup.setting.showTagsTab.label">
-                "Tasks by Tags" tab
-              </span>
-              <span class="setting-desc" data-i18n="popup.setting.showTagsTab.desc">
-                Board with a column per tag
-              </span>
-            </span>
-            <span class="switch">
-              <input type="checkbox" data-setting="showTagsTab" />
-              <span class="switch-track"></span>
-            </span>
-          </label>
-
-          <div class="setting-row setting-row-stacked" id="tagsSortRow">
-            <span class="setting-label" data-i18n="popup.setting.tagsSortOrder.label">
-              Tag columns sorting
-            </span>
-            <div
-              class="segmented"
-              role="radiogroup"
-              data-i18n-aria-label="popup.setting.tagsSortOrder.aria"
-              aria-label="Tag columns sorting"
-            >
-              <button
-                type="button"
-                class="segmented-btn"
-                role="radio"
-                aria-checked="false"
-                data-sort-order="asc"
-                data-i18n="popup.sort.asc"
-              >
-                A → Z
-              </button>
-              <button
-                type="button"
-                class="segmented-btn"
-                role="radio"
-                aria-checked="false"
-                data-sort-order="desc"
-                data-i18n="popup.sort.desc"
-              >
-                Z → A
-              </button>
-              <button
-                type="button"
-                class="segmented-btn"
-                role="radio"
-                aria-checked="false"
-                data-sort-order="count_desc"
-                data-i18n="popup.sort.count_desc"
-              >
-                By count
-              </button>
-            </div>
+        <section class="settings-card tag-settings" aria-labelledby="section-tags">
+          <div class="tag-heading">
+            <h2 class="section-title" id="section-tags" data-i18n="popup.section.tags">Tags</h2>
+            <span id="tagCount" class="tag-count"></span>
+            <button type="button" id="refreshTags" class="tag-icon"
+              data-i18n-title="tags.refresh" data-i18n-aria-label="tags.refresh"></button>
           </div>
-
-          <label class="setting-row">
-            <span class="setting-text">
-              <span class="setting-label" data-i18n="popup.setting.showListBadge.label">
-                List badge on cards
-              </span>
-              <span class="setting-desc" data-i18n="popup.setting.showListBadge.desc">
-                Display and switch task list quickly
-              </span>
-            </span>
-            <span class="switch">
-              <input type="checkbox" data-setting="showListBadge" />
-              <span class="switch-track"></span>
-            </span>
-          </label>
-
-          <label class="setting-row setting-row-sub" id="listBadgeIconRow">
-            <span class="setting-text">
-              <span class="setting-label" data-i18n="popup.setting.showListBadgeIcon.label">
-                List icon in badge
-              </span>
-              <span class="setting-desc" data-i18n="popup.setting.showListBadgeIcon.desc">
-                Show list icon to the left of the name
-              </span>
-            </span>
-            <span class="switch">
-              <input type="checkbox" data-setting="showListBadgeIcon" />
-              <span class="switch-track"></span>
-            </span>
-          </label>
+          <div id="tagNotice" class="tag-notice" role="status" hidden></div>
+          <button type="button" class="tag-action" id="tagSignIn" hidden data-i18n="auth.banner.sign_in"></button>
+          <div id="tagRows" class="tag-rows"></div>
         </section>
       </main>
 

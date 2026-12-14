@@ -3,12 +3,22 @@
    ========================================================================== */
 
 /* Hide native Google Tasks board while keeping it mounted in DOM for DomBridge */
-.gtt-workspace-custom-active > :not(.gtt-root) {
+:root:not(.gtt-opening-custom) .gtt-workspace-custom-active > :not(.gtt-root) {
   display: none !important;
 }
 
+/* A second click may interrupt a switch to Starred. Let Google lay out
+   All Tasks underneath the current workspace so readiness can be detected. */
+.gtt-opening-custom .gtt-workspace-custom-active > :not(.gtt-root) {
+  position: absolute !important;
+  inset: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
 /* Avoid flashing the intermediate board while Google is still laying it out. */
-.gtt-opening-custom .ieAuaf > :is(.Hm4iQb, [data-gtt-native-lists-toolbar]) {
+.gtt-opening-custom .ieAuaf > :is(.Hm4iQb, [data-gtt-native-lists-toolbar]),
+.gtt-opening-custom [jsname="sV9x3c"] > [data-task-list-id="~starred"] {
   opacity: 0;
   pointer-events: none;
 }
@@ -23,53 +33,16 @@
   display: none !important;
 }
 
-/* Visually de-emphasize native active primary nav tab ("Все задачи" / "Помеченные") when a custom tab is selected */
-.gtt-sidebar-custom-active [aria-current="true"]:not([data-gtt-nav-item]),
-.gtt-sidebar-custom-active [aria-current="page"]:not([data-gtt-nav-item]),
-.gtt-sidebar-custom-active [aria-selected="true"]:not([data-gtt-nav-item]):not([role="option"]):not([data-gtt-tag]) {
-  background-color: transparent !important;
-  color: var(--tasks-on-surface, var(--gm3-sys-color-on-surface, var(--gtt-text, inherit))) !important;
-  font-weight: 400 !important;
-  --gm3-list-list-item-selected-container-color: transparent !important;
-  --gm3-list-list-item-selected-label-text-color: var(--tasks-on-surface, var(--gm3-sys-color-on-surface, inherit)) !important;
-  --upgradeable-gm3-list-list-item-selected-label-text-color: var(--tasks-on-surface, var(--gm3-sys-color-on-surface, inherit)) !important;
-  --gm3-list-list-item-selected-label-text-weight: 400 !important;
-  --gm3-menu-list-item-selected-label-text-weight: 400 !important;
-  --gm3-list-list-item-selected-leading-icon-color: var(--tasks-on-surface, var(--gm3-sys-color-on-surface, inherit)) !important;
-}
-
-.gtt-sidebar-custom-active [aria-current="true"]:not([data-gtt-nav-item]) span,
-.gtt-sidebar-custom-active [aria-current="page"]:not([data-gtt-nav-item]) span,
-.gtt-sidebar-custom-active [aria-selected="true"]:not([data-gtt-nav-item]):not([role="option"]):not([data-gtt-tag]) span {
-  color: var(--tasks-on-surface, var(--gm3-sys-color-on-surface, inherit)) !important;
-  font-weight: 400 !important;
-}
-
-.gtt-sidebar-custom-active [aria-current="true"]:not([data-gtt-nav-item]) i,
-.gtt-sidebar-custom-active [aria-current="true"]:not([data-gtt-nav-item]) svg,
-.gtt-sidebar-custom-active [aria-current="page"]:not([data-gtt-nav-item]) i,
-.gtt-sidebar-custom-active [aria-current="page"]:not([data-gtt-nav-item]) svg {
-  color: var(--tasks-on-surface, var(--gm3-sys-color-on-surface, inherit)) !important;
-}
-
-/* When "Помеченные" is dimmed, replace its filled "star" ligature with outline "star_border" */
-.gtt-sidebar-custom-active [aria-current="true"]:not([data-gtt-nav-item]) i[data-gtt-dimmed-star="true"] {
-  color: transparent !important;
-}
-
-.gtt-sidebar-custom-active [aria-current="true"]:not([data-gtt-nav-item]) i[data-gtt-dimmed-star="true"]::after {
-  content: "star_border";
-  position: absolute;
-  inset: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--tasks-on-surface, var(--gm3-sys-color-on-surface, inherit));
+/* Google measures the original buttons for its click animation. Keep their
+   dimensions while removing them from layout, hit testing and keyboard focus. */
+[data-gtt-native-nav-hidden] {
+  position: absolute !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
 }
 
 /* Theme tokens (light defaults + dark overrides, enhanced by host CSS vars via ThemeAdapter) */
-.gtt-theme-light,
-.gtt-nav-item.gtt-theme-light {
+.gtt-theme-light {
   --gtt-bg: #f8fafd;
   --gtt-card-bg: #ffffff;
   --gtt-column-border: #f1f3f4;
@@ -93,8 +66,7 @@
   --gtt-shadow-popover: 0 4px 16px rgba(0, 0, 0, 0.16);
 }
 
-.gtt-theme-dark,
-.gtt-nav-item.gtt-theme-dark {
+.gtt-theme-dark {
   --gtt-bg: #1b1b1b;
   --gtt-card-bg: #131314;
   --gtt-column-border: transparent;
@@ -131,34 +103,79 @@
   box-sizing: border-box;
 }
 
-.gtt-nav-list[hidden],
-.gtt-nav-item[hidden] {
+.gtt-nav-row {
+  position: relative;
+  list-style: none;
+}
+
+.gtt-nav-row[hidden] {
   display: none !important;
 }
 
 .gtt-nav-item {
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: var(--gtt-nav-gap, 12px);
   width: 100%;
-  min-height: 32px;
+  height: var(--gtt-nav-height, 32px);
   margin: 0;
-  padding: 0 16px;
-  list-style: none;
+  padding: 0 26px 0 var(--gtt-nav-indent, 16px);
   border: none;
   border-radius: 100px;
   background: transparent;
-  color: var(--gtt-text, #1f1f1f);
-  font-family: "Google Sans Text", "Google Sans", Roboto, Arial, sans-serif;
-  font-size: 14px;
+  color: var(--gtt-text);
+  font: inherit;
   font-weight: 400;
-  line-height: 20px;
+  letter-spacing: inherit;
   text-align: left;
   cursor: pointer;
   box-sizing: border-box;
   user-select: none;
-  transition: background-color 120ms ease, color 120ms ease;
 }
+
+.gtt-nav-grip {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--gtt-text-muted);
+  opacity: 0;
+  cursor: grab;
+}
+
+.gtt-nav-row:hover .gtt-nav-grip,
+.gtt-nav-grip:focus-visible {
+  opacity: 1;
+}
+
+.gtt-nav-grip:hover {
+  background: var(--gtt-hover-bg);
+}
+
+.gtt-nav-row[data-gtt-dragging] {
+  opacity: 0.45;
+}
+
+.gtt-nav-row[data-gtt-drop]::after {
+  content: "";
+  position: absolute;
+  inset-inline: 12px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--gtt-accent);
+  pointer-events: none;
+}
+
+.gtt-nav-row[data-gtt-drop="before"]::after { top: -1px; }
+.gtt-nav-row[data-gtt-drop="after"]::after { bottom: -1px; }
 
 .gtt-nav-item:hover {
   background-color: var(--gtt-hover-bg, rgba(31, 31, 31, 0.06));

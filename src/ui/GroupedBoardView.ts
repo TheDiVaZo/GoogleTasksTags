@@ -4,14 +4,12 @@ import type { TaskStore } from '../data/TaskStore';
 import { applyBoardView } from '../domain/BoardView';
 import { TaskGroupingService } from '../domain/TaskGroupingService';
 import { t } from '../i18n/i18n';
-import type { TagsSortOrder } from '../settings/settingsSchema';
 import { V1_TASK_CAPABILITIES } from '../shared/types';
 import { BoardToolbar, type BoardToolbarOptions } from './BoardToolbar';
 import { Icons } from './icons';
 import { TaskColumn } from './TaskColumn';
 
 export interface GroupedBoardViewSettings {
-  tagsSortOrder: TagsSortOrder;
   showListBadge: boolean;
   showListBadgeIcon: boolean;
 }
@@ -34,7 +32,6 @@ export class GroupedBoardView {
   private readonly refreshBtn: HTMLButtonElement;
   private readonly boardHost: HTMLElement;
   private settings: GroupedBoardViewSettings = {
-    tagsSortOrder: 'asc',
     showListBadge: true,
     showListBadgeIcon: true,
   };
@@ -84,7 +81,6 @@ export class GroupedBoardView {
 
   setSettings(settings: GroupedBoardViewSettings): void {
     const changed =
-      (this.props.grouping === 'tags' && this.settings.tagsSortOrder !== settings.tagsSortOrder) ||
       this.settings.showListBadge !== settings.showListBadge ||
       this.settings.showListBadgeIcon !== settings.showListBadgeIcon;
     if (!changed) {
@@ -114,7 +110,7 @@ export class GroupedBoardView {
     const nodes = matches.map(m => m.node);
     const byTags = this.props.grouping === 'tags';
     const groups = byTags
-      ? this.groupingService.groupByTags(nodes, this.settings.tagsSortOrder, settings.hideEmpty ? [] : tree)
+      ? this.groupingService.groupByTags(nodes, settings.hideEmpty ? [] : tree)
       : this.groupingService.groupByLists(nodes, this.props.store.getVisibleLists(), settings.hideEmpty);
 
     this.toolbarStatus.textContent = t(byTags ? 'column.tags.count_title' : 'column.list.count_title', {

@@ -2,7 +2,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { defaultBoardSettings } from '../domain/BoardView';
 import { BoardStore } from '../settings/BoardStore';
 import { SettingsStore } from '../settings/SettingsStore';
-import { DEFAULT_SETTINGS, HIDDEN_TAGS_STORAGE_KEY, SETTINGS_STORAGE_KEY } from '../settings/settingsSchema';
+import {
+  DEFAULT_SETTINGS, HIDDEN_TAGS_STORAGE_KEY, LAST_TAB_STORAGE_KEY, SETTINGS_STORAGE_KEY,
+} from '../settings/settingsSchema';
+import { DEFAULT_TABS, reorderTabs } from '../settings/tabs';
 
 type Changes = Record<string, chrome.storage.StorageChange>;
 type Listener = (changes: Changes, area: string) => void;
@@ -159,6 +162,69 @@ describe('board preferences', () => {
 });
 
 describe('ChromeSyncStorageAdapter', () => {
+  it('syncs tab settings but only stores the last visible tab locally when requested', async () => {
+    const { sync, local } = mockStorage();
+    const page = new SettingsStore();
+    await page.saveLastTab('lists');
+    expect(local.set).not.toHaveBeenCalled();
+    const tabs = DEFAULT_TABS.map(({ id }) => ({ id, visible: id !== 'all' }));
+    await page.update({ tabs, startupTab: 'last' });
+    await page.saveLastTab('tags');
+    await page.saveLastTab('all');
+    expect(local.data).toEqual({ [LAST_TAB_STORAGE_KEY]: 'tags' });
+    expect(sync.data).toEqual({ [SETTINGS_STORAGE_KEY]: { ...DEFAULT_SETTINGS, tabs, startupTab: 'last' } });
+    const reopened = new SettingsStore();
+    await reopened.load();
+    expect(await reopened.loadLastTab()).toBe('tags');
+    await reopened.update({ startupTab: 'search' });
+    expect(local.data).not.toHaveProperty(LAST_TAB_STORAGE_KEY);
+    await reopened.update({ startupTab: 'last' });
+    await Promise.all([reopened.saveLastTab('search'), reopened.saveLastTab('lists'), reopened.reset()]);
+    expect(local.data).not.toHaveProperty(LAST_TAB_STORAGE_KEY);
+  });
+
+  it('clears the local selection on external opt-out and ignores malformed values', async () => {
+    const { sync, local } = mockStorage();
+    const page = new SettingsStore();
+    page.startSyncListener();
+    await page.update({ startupTab: 'last' });
+    local.data[LAST_TAB_STORAGE_KEY] = 'unknown';
+    expect(await page.loadLastTab()).toBeNull();
+    await page.saveLastTab('starred');
+    await sync.set({ [SETTINGS_STORAGE_KEY]: DEFAULT_SETTINGS });
+    await vi.waitFor(() => expect(local.data).not.toHaveProperty(LAST_TAB_STORAGE_KEY));
+    page.stopSyncListener();
+  });
+
+  it('removes stale selections when sync changed the startup mode while the browser was closed', async () => {
+    const { sync, local } = mockStorage();
+    local.data[LAST_TAB_STORAGE_KEY] = 'tags';
+    sync.data[SETTINGS_STORAGE_KEY] = { startupTab: 'all' };
+    const page = new SettingsStore();
+    expect((await page.load()).startupTab).toBe('all');
+    expect(local.data).not.toHaveProperty(LAST_TAB_STORAGE_KEY);
+  });
+
+  it('keeps rapid sidebar and popup edits ordered across fallback and sync recovery', async () => {
+    const { sync, local } = mockStorage();
+    const page = new SettingsStore();
+    page.startSyncListener();
+    const tabs = reorderTabs(DEFAULT_TABS, 'tags', 'all');
+    sync.set.mockRejectedValueOnce(new Error('Quota exceeded'));
+    const listener = vi.fn();
+    page.subscribe(listener);
+    await Promise.all([
+      page.update({ tabs }),
+      page.update({ startupTab: 'tags' }),
+      page.update({ showNativeTags: false }),
+    ]);
+    expect(listener).toHaveBeenCalledTimes(3);
+    expect(page.get()).toEqual({ ...DEFAULT_SETTINGS, tabs, startupTab: 'tags', showNativeTags: false });
+    expect(sync.data[SETTINGS_STORAGE_KEY]).toEqual(page.get());
+    expect(local.data).toEqual({});
+    page.stopSyncListener();
+  });
+
   it('prefers sync and ignores unrelated storage events', async () => {
     const { local, sync, emit } = mockStorage();
     sync.data[SETTINGS_STORAGE_KEY] = { language: 'en' };
@@ -252,7 +318,7 @@ describe('ChromeSyncStorageAdapter', () => {
     expect(tab.storageArea).toBe('local');
     const popup = new SettingsStore();
     expect((await popup.load()).language).toBe('ru');
-    await popup.update({ showSearchTab: false });
+    await popup.update({ tabs: reorderTabs(DEFAULT_TABS, 'search', 'starred') });
     await vi.waitFor(() => expect(tab.get()).toEqual(popup.get()));
     expect(tab.storageArea).toBe('sync');
     expect(local.data).not.toHaveProperty(SETTINGS_STORAGE_KEY);

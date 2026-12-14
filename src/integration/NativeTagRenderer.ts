@@ -109,6 +109,7 @@ function isOnlyOwnTagMutation(mutation: MutationRecord): boolean {
 
 export interface NativeTagRendererSettings {
   showNativeTags: boolean;
+  showStarredTags: boolean;
   showNativeColumnCounts: boolean;
   showNativeListsToolbar: boolean;
 }
@@ -143,6 +144,7 @@ export class NativeTagRenderer {
   private hiddenListIds = new Set<string>();
   private settings: NativeTagRendererSettings = {
     showNativeTags: true,
+    showStarredTags: true,
     showNativeColumnCounts: true,
     showNativeListsToolbar: true,
   };
@@ -311,15 +313,13 @@ export class NativeTagRenderer {
   setSettings(settings: NativeTagRendererSettings): void {
     const changed =
       this.settings.showNativeTags !== settings.showNativeTags ||
+      this.settings.showStarredTags !== settings.showStarredTags ||
       this.settings.showNativeColumnCounts !== settings.showNativeColumnCounts ||
       this.settings.showNativeListsToolbar !== settings.showNativeListsToolbar;
     if (!changed) {
       return;
     }
     this.settings = { ...settings };
-    if (!this.settings.showNativeTags && getActiveTagPickerKey()?.startsWith('native:')) {
-      closeActiveTagPicker();
-    }
     if (this.started) {
       this.syncAll();
     }
@@ -540,7 +540,9 @@ export class NativeTagRenderer {
   }
 
   private syncParentTaskElement(taskEl: HTMLElement, taskId: string, tags: string[]): void {
-    if (!this.settings.showNativeTags) {
+    const showTags = taskEl.closest(NATIVE_COLUMN) ? this.settings.showNativeTags : this.settings.showStarredTags;
+    if (!showTags) {
+      if (getActiveTagPickerKey() === `native:${taskId}`) closeActiveTagPicker();
       this.removeTagsContainer(taskEl);
       return;
     }

@@ -1,315 +1,189 @@
 import { t } from '../i18n/i18n';
 import type { ExtensionTab, SidebarListVisibilityEntry, TagFilterItem } from '../shared/types';
-import { simulateUserClick } from './DomBridge';
-import { isAllTasksBoardReady, NATIVE_LISTS_SCROLLER } from './NativeBoard';
-import type { ThemeAdapter } from './ThemeAdapter';
+import { DEFAULT_SETTINGS, type ExtensionSettings } from '../settings/settingsSchema';
+import { reorderTabs, type TabId, type TabPreference } from '../settings/tabs';
 import { Icons } from '../ui/icons';
+import { NavigationView } from '../ui/NavigationView';
 import { bindTagColor } from '../ui/tagColors';
+import { isAllTasksBoardReady, NATIVE_LISTS_SCROLLER } from './NativeBoard';
+import { NativeNavigationBridge } from './NativeNavigationBridge';
+import { TabController } from './TabController';
+import type { ThemeAdapter } from './ThemeAdapter';
 
-const STARRED_LABELS = new Set(['помеченные', 'starred', 'избранные']);
-const ALL_TASKS_LABELS = new Set(['все задачи', 'all tasks']);
-const CURRENT_TAB = '[aria-current="true"], [aria-current="page"], [aria-selected="true"]';
-const ALL_TASKS_TIMEOUT_MS = 5000;
-const CUSTOM_TABS = [
-  { id: 'search', setting: 'showSearchTab', icon: Icons.filterSearch },
-  { id: 'lists', setting: 'showListsTab', icon: Icons.list },
-  { id: 'tags', setting: 'showTagsTab', icon: Icons.labelTag },
-] as const;
-
-export interface NavigationVisibilitySettings {
-  showSearchTab: boolean;
-  showListsTab: boolean;
-  showTagsTab: boolean;
-  showSidebarTagsSection: boolean;
+interface NavigationOptions {
+  onTabChange(tab: ExtensionTab): void;
+  onListVisibilityChange(entries: SidebarListVisibilityEntry[] | null): void;
+  onWorkspaceCheck(): void;
+  onTagToggle(tag: string): void;
+  onError(message: string): void;
+  onReorder(tabs: readonly TabPreference[]): void;
+  onRemember(id: TabId): void;
 }
 
-interface NavAnchor {
-  anchorRow: HTMLElement;
-  anchorButton: HTMLElement;
-  anchorLabel: HTMLElement;
-  sidebarContainer: HTMLElement;
-}
-
-/**
- * Integrates custom tabs and the collapsible "Теги" filter section
- * directly into Google Tasks' left navigation sidebar, mirroring native styles, hover states,
- * and active styling while remaining resilient to SPA re-renders.
- */
+/** Own only the primary tab buttons and the tag filter. Google retains its list controls. */
 export class Navigation {
-  private activeTab: ExtensionTab = null;
+  private readonly native = new NativeNavigationBridge();
+  private readonly controller: TabController;
+  private view: NavigationView | null = null;
+  private settings: ExtensionSettings = DEFAULT_SETTINGS;
   private observer: MutationObserver | null = null;
-  private sidebarClickAbort: AbortController | null = null;
   private attachedSidebar: HTMLElement | null = null;
-  private navListEl: HTMLElement | null = null;
-  private readonly navButtons = new Map<NonNullable<ExtensionTab>, HTMLElement>();
+  private failedAnchor: HTMLElement | null = null;
+  private missingMenuTimer?: number;
   private tagsSectionEl: HTMLElement | null = null;
   private tagsListEl: HTMLElement | null = null;
   private tagsSectionExpanded = true;
   private tagFilterItems: TagFilterItem[] = [];
-  private visibilitySettings: NavigationVisibilitySettings = {
-    showSearchTab: true,
-    showListsTab: true,
-    showTagsTab: true,
-    showSidebarTagsSection: true,
-  };
-  private detachTagsSectionTheme: (() => void) | null = null;
-  private themeDetachers: Array<() => void> = [];
-  private remountRafId: number | null = null;
-  private listVisibilityRafId: number | null = null;
+  private detachTagsSectionTheme?: () => void;
+  private syncFrame: number | null = null;
   private lastListVisibilitySignature = '';
-  private pendingNativeSwitch: {
-    target: HTMLElement;
-    previous: HTMLElement;
-    timerId: number;
-  } | null = null;
-  private pendingCustomSwitch: {
-    tab: NonNullable<ExtensionTab>;
-    notify: boolean;
-    observer: MutationObserver;
-    timerId: number;
-  } | null = null;
-  private started = false;
+  private lastListVisibility: SidebarListVisibilityEntry[] | null = null;
+  private startup: { last: TabId | null } | null = null;
 
-  constructor(
-    private readonly onTabChange: (tab: ExtensionTab) => void,
-    private readonly themeAdapter?: ThemeAdapter,
-    private readonly onListVisibilityChange?: (entries: SidebarListVisibilityEntry[] | null) => void,
-    private readonly onWorkspaceCheck?: () => void,
-    private readonly onTagToggle?: (tag: string) => void,
-    private readonly onSwitchError?: () => void,
-  ) {}
-
-  start(): void {
-    if (this.started) {
-      return;
-    }
-    this.started = true;
-    this.ensureMounted();
-    this.ensureTagsSectionMounted();
-    this.syncListVisibility();
-
-    this.observer = new MutationObserver(() => {
-      this.checkPendingNativeSwitch();
-      if (!this.isNavMounted()) {
-        this.ensureMounted();
-      } else if (this.activeTab !== null) {
-        this.setNativeActiveDimmed(true);
-        this.onWorkspaceCheck?.();
-      }
-      this.ensureTagsSectionMounted();
-      this.scheduleListVisibilitySync();
+  constructor(private readonly themeAdapter: ThemeAdapter, private readonly options: NavigationOptions) {
+    this.controller = new TabController({
+      current: () => this.native.current(),
+      activate: id => this.native.activate(id),
+      ready: () => isAllTasksBoardReady(this.getSidebarListVisibility()?.filter(e => e.visible).length),
+      highlight: (selected, loading) => {
+        document.documentElement.classList.toggle('gtt-opening-custom', loading);
+        this.view?.render(this.settings.tabs, selected);
+      },
+      show: options.onTabChange,
+      remember: options.onRemember,
+      failed: id => options.onError(t(id === 'all' ? 'nav.all_tasks_unavailable' : 'nav.switch_failed')),
     });
+  }
+
+  start(last: TabId | null): void {
+    if (this.observer) return;
+    this.startup = { last };
+    this.observer = new MutationObserver(this.scheduleSync);
     this.observer.observe(document.body, {
-      childList: true,
-      subtree: true,
-      attributes: true,
+      childList: true, subtree: true, attributes: true,
       attributeFilter: [
-        'style',
-        'hidden',
-        'aria-hidden',
-        'aria-current',
-        'aria-selected',
-        'data-is-selected',
+        'style', 'hidden', 'aria-hidden', 'inert', 'aria-current', 'aria-selected',
+        'data-is-selected', 'data-task-list-id', 'role', 'jsname', 'tabindex', 'data-gtt-native-nav-hidden',
       ],
     });
+    document.addEventListener('change', this.scheduleSync, true);
+    window.addEventListener('resize', this.scheduleSync);
+    this.sync();
   }
 
   stop(): void {
-    if (!this.started) {
-      return;
-    }
-    this.started = false;
     this.observer?.disconnect();
     this.observer = null;
-    if (this.remountRafId !== null) {
-      window.cancelAnimationFrame(this.remountRafId);
-      this.remountRafId = null;
-    }
-    if (this.listVisibilityRafId !== null) {
-      window.cancelAnimationFrame(this.listVisibilityRafId);
-      this.listVisibilityRafId = null;
-    }
+    this.startup = null;
+    document.removeEventListener('change', this.scheduleSync, true);
+    window.removeEventListener('resize', this.scheduleSync);
+    if (this.syncFrame !== null) window.cancelAnimationFrame(this.syncFrame);
+    this.syncFrame = null;
     this.lastListVisibilitySignature = '';
-    this.cancelCustomSwitch();
-    this.clearPendingNativeSwitch();
-    this.sidebarClickAbort?.abort();
-    this.sidebarClickAbort = null;
-    this.setNativeActiveDimmed(false);
-    this.attachedSidebar = null;
-
-    this.detachNavThemes();
+    this.lastListVisibility = null;
+    this.failedAnchor = null;
+    window.clearTimeout(this.missingMenuTimer);
+    this.missingMenuTimer = undefined;
+    this.controller.stop();
+    this.detachNavigation();
     this.detachTagsSectionTheme?.();
-    this.detachTagsSectionTheme = null;
-    this.navListEl?.remove();
-    this.navListEl = null;
+    this.detachTagsSectionTheme = undefined;
     this.tagsSectionEl?.remove();
-    this.tagsSectionEl = null;
-    this.tagsListEl = null;
-    document
-      .querySelectorAll('[data-gtt-nav-list], [data-gtt-nav-item], [data-gtt-tags-section]')
-      .forEach((el) => el.remove());
-    this.navButtons.clear();
+    this.tagsSectionEl = this.tagsListEl = null;
+    document.querySelectorAll('[data-gtt-tags-section]').forEach(el => el.remove());
   }
 
   getActiveTab(): ExtensionTab {
-    return this.activeTab;
+    return this.controller.customTab;
   }
 
-  setActiveTab(tab: ExtensionTab, notify = true, deferUndim = false): void {
-    if (tab !== null && this.started) {
-      if (this.pendingCustomSwitch) {
-        // A second selection replaces the destination without another click on Google.
-        this.pendingCustomSwitch.tab = tab;
-        this.pendingCustomSwitch.notify = notify;
-        return;
-      }
-      const target = this.findAllTasksButton();
-      if (!target && !this.activeTab && !this.isAllTasksReady()) {
-        this.onSwitchError?.();
-        return;
-      }
-      if (this.activateNativeAllTasksTab(target)) {
-        this.waitForAllTasks(tab, notify);
-        return;
-      }
-    }
-    this.commitTab(tab, notify, deferUndim);
+  showNativeWorkspace(): void {
+    this.controller.showNativeWorkspace();
   }
 
-  private commitTab(tab: ExtensionTab, notify: boolean, deferUndim = false): void {
-    this.cancelCustomSwitch();
-    if (this.activeTab === tab) {
-      return;
-    }
-    if (tab !== null) {
-      this.clearPendingNativeSwitch();
-    }
-    this.activeTab = tab;
-    this.updateButtonStates();
-    if (tab !== null) {
-      this.setNativeActiveDimmed(true);
-    } else if (!deferUndim) {
-      this.clearPendingNativeSwitch();
-      this.setNativeActiveDimmed(false);
-    }
-    if (notify) {
-      this.onTabChange(tab);
-    }
+  activateNativeAllTasksTab(): boolean {
+    return this.native.activate('all');
   }
 
-  setVisibilitySettings(settings: NavigationVisibilitySettings): void {
-    const changed =
-      CUSTOM_TABS.some(({ setting }) => this.visibilitySettings[setting] !== settings[setting]) ||
-      this.visibilitySettings.showSidebarTagsSection !== settings.showSidebarTagsSection;
-    if (!changed) {
-      return;
-    }
-
-    this.visibilitySettings = { ...settings };
-
-    if (CUSTOM_TABS.some(({ id, setting }) => this.pendingCustomSwitch?.tab === id && !settings[setting])) {
-      this.cancelCustomSwitch();
-    }
-
-    if (CUSTOM_TABS.some(({ id, setting }) => this.activeTab === id && !settings[setting])) {
-      this.setActiveTab(null, true);
-    }
-
-    this.applyNavVisibility();
-
-    if (this.started) {
-      if (!this.isNavMounted()) {
-        this.ensureMounted();
-      }
-      this.ensureTagsSectionMounted();
-    }
+  applySettings(settings: ExtensionSettings): void {
+    this.settings = settings;
+    this.controller.configure(settings.tabs, settings.startupTab);
+    this.view?.render(settings.tabs, this.controller.selected);
+    if (this.observer) this.ensureTagsSectionMounted();
   }
 
   refreshLocale(): void {
-    for (const [tab, button] of this.navButtons) {
-      const label = t(`nav.tab.${tab}`);
-      button.title = label;
-      button.setAttribute('aria-label', label);
-      const labelEl = button.querySelector<HTMLElement>('.gtt-nav-label');
-      if (labelEl) labelEl.textContent = label;
-    }
-
+    this.view?.refreshLocale();
     if (this.tagsSectionEl) {
-      const sectionTitle = t('nav.tags_section.title');
-      this.tagsSectionEl.setAttribute('aria-label', sectionTitle);
-      const titleEl = this.tagsSectionEl.querySelector<HTMLElement>('.gtt-tags-section-title');
-      if (titleEl) {
-        titleEl.textContent = sectionTitle;
-      }
-      const toggleBtn = this.tagsSectionEl.querySelector<HTMLElement>('.gtt-tags-section-toggle');
-      if (toggleBtn) {
-        toggleBtn.setAttribute('aria-label', t('nav.tags_section.toggle_aria'));
-      }
+      this.tagsSectionEl.setAttribute('aria-label', t('nav.tags_section.title'));
+      this.tagsSectionEl.querySelector('.gtt-tags-section-title')!.textContent = t('nav.tags_section.title');
+      this.tagsSectionEl.querySelector('.gtt-tags-section-toggle')?.setAttribute('aria-label', t('nav.tags_section.toggle_aria'));
     }
-
-    if (this.tagsListEl) {
-      this.tagsListEl.setAttribute('aria-label', t('nav.tags_section.list_aria'));
-    }
-
+    this.tagsListEl?.setAttribute('aria-label', t('nav.tags_section.list_aria'));
     this.renderTagFilterItems();
   }
 
-  private findAllTasksButton(): HTMLElement | null {
-    return this.getActiveSidebar()?.querySelector<HTMLElement>('[role="menuitem"][jsname="zTETae"]')
-      ?? this.findSidebarItemByLabels(ALL_TASKS_LABELS)?.anchorButton ?? null;
-  }
-
-  /** Also used by the native date/time picker when its task is missing. */
-  activateNativeAllTasksTab(target = this.findAllTasksButton()): boolean {
-    if (!target || target.matches(CURRENT_TAB)) return false;
-    simulateUserClick(target);
-    return true;
-  }
-
-  private isAllTasksReady(): boolean {
-    const selected = this.getSidebarListVisibility()?.filter(entry => entry.visible).length;
-    return isAllTasksBoardReady(selected);
-  }
-
-  private waitForAllTasks(tab: NonNullable<ExtensionTab>, notify: boolean): void {
-    // Keep the native board in layout until Google finishes rendering its rows.
-    // Register the pending selection after our own synchronous click so a real
-    // click on either native tab can cancel the wait.
-    document.documentElement.classList.add('gtt-opening-custom');
-    const check = () => {
-      const pending = this.pendingCustomSwitch;
-      if (pending && this.findAllTasksButton()?.matches(CURRENT_TAB) && this.isAllTasksReady()) {
-        this.commitTab(pending.tab, pending.notify);
-      }
-    };
-    const observer = new MutationObserver(check);
-    this.pendingCustomSwitch = {
-      tab,
-      notify,
-      observer,
-      timerId: window.setTimeout(() => {
-        this.cancelCustomSwitch();
-        this.onSwitchError?.();
-      }, ALL_TASKS_TIMEOUT_MS),
-    };
-    observer.observe(document.body, {
-      subtree: true,
-      childList: true,
-      attributes: true,
-      attributeFilter: [
-        'aria-current', 'aria-selected', 'data-is-selected', 'data-task-list-id',
-        'role', 'tabindex', 'hidden', 'aria-hidden', 'inert', 'style', 'class',
-      ],
+  private readonly scheduleSync = (): void => {
+    if (this.syncFrame !== null || !this.observer) return;
+    this.syncFrame = window.requestAnimationFrame(() => {
+      this.syncFrame = null;
+      this.sync();
     });
-    check();
+  };
+
+  private sync(): void {
+    if (!this.view?.isIntact() || !this.native.isMounted()) this.mountNavigation();
+    if (this.view) {
+      window.clearTimeout(this.missingMenuTimer);
+      this.missingMenuTimer = undefined;
+      if (this.startup) {
+        const { last } = this.startup;
+        this.startup = null;
+        this.controller.start(last);
+      } else {
+        this.controller.sync();
+      }
+    } else if (this.controller.customTab && this.missingMenuTimer === undefined) {
+      // A detached drawer is usually transient. If the host stopped providing
+      // the two buttons entirely, don't leave an overlay with no exit.
+      this.missingMenuTimer = window.setTimeout(() => {
+        this.missingMenuTimer = undefined;
+        if (!this.view && this.controller.customTab) this.showNativeWorkspace();
+      }, 5000);
+    }
+    this.ensureTagsSectionMounted();
+    this.syncListVisibility();
+    if (this.controller.customTab) this.options.onWorkspaceCheck();
   }
 
-  private cancelCustomSwitch(): void {
-    if (!this.pendingCustomSwitch) return;
-    this.pendingCustomSwitch.observer.disconnect();
-    window.clearTimeout(this.pendingCustomSwitch.timerId);
-    this.pendingCustomSwitch = null;
-    document.documentElement.classList.remove('gtt-opening-custom');
+  private detachNavigation(): void {
+    this.native.restore();
+    this.view?.dispose();
+    this.view = null;
+    this.attachedSidebar = null;
+    document.querySelectorAll('[data-gtt-nav-list]').forEach(el => el.remove());
+  }
+
+  private mountNavigation(): void {
+    this.detachNavigation();
+    const anchor = this.native.locate();
+    if (!anchor || anchor.anchorButton === this.failedAnchor) return;
+    this.failedAnchor = null;
+    this.attachedSidebar = anchor.sidebar;
+    try {
+      const view = new NavigationView(anchor, this.themeAdapter,
+        id => this.controller.select(id),
+        (from, to) => this.options.onReorder(reorderTabs(this.settings.tabs, from, to)));
+      this.view = view;
+      view.render(this.settings.tabs, this.controller.selected);
+      anchor.menu.insertAdjacentElement('afterend', view.element);
+      if (!view.isIntact() || !this.native.hide()) throw new Error('Sidebar mount failed');
+    } catch {
+      this.failedAnchor = anchor.anchorButton;
+      this.detachNavigation();
+      this.showNativeWorkspace();
+      this.options.onError(t('nav.switch_failed'));
+    }
   }
 
   /**
@@ -375,148 +249,20 @@ export class Navigation {
     return style.display !== 'none' && style.visibility !== 'hidden';
   }
 
-  private isNavMounted(): boolean {
-    if (
-      !this.navListEl?.isConnected ||
-      CUSTOM_TABS.some(({ id }) => !this.navButtons.get(id)?.isConnected)
-    ) {
-      return false;
-    }
-
-    const anyCustomTabVisible = CUSTOM_TABS.some(({ setting }) => this.visibilitySettings[setting]);
-    if (anyCustomTabVisible && !this.isElementVisible(this.navListEl)) {
-      return false;
-    }
-
-    // Detect Google Wiz (c-wiz) view swaps where a newer visible navigation drawer
-    // has been mounted while the previous one is still transitioning out.
-    const visibleNavs = Array.from(
-      document.querySelectorAll<HTMLElement>('nav, [role="navigation"]'),
-    ).filter((nav) => !nav.closest('.gtt-root') && this.isElementVisible(nav));
-
-    const latestVisibleNav = visibleNavs.at(-1);
-    if (latestVisibleNav && !latestVisibleNav.contains(this.navListEl)) {
-      return false;
-    }
-
-    return true;
-  }
-
-  private applyNavVisibility(): void {
-    for (const { id, setting } of CUSTOM_TABS) {
-      const button = this.navButtons.get(id);
-      if (button) button.hidden = !this.visibilitySettings[setting];
-    }
-    if (this.navListEl) {
-      this.navListEl.hidden = !CUSTOM_TABS.some(({ setting }) => this.visibilitySettings[setting]);
-    }
-  }
-
-  private ensureMounted(retryCount = 0): void {
-    if (this.isNavMounted()) {
-      return;
-    }
-
-    const anchor = this.findNavAnchor();
-    if (!anchor) {
-      if (retryCount < 6 && this.remountRafId === null) {
-        this.remountRafId = window.requestAnimationFrame(() => {
-          this.remountRafId = null;
-          this.ensureMounted(retryCount + 1);
-        });
-      }
-      return;
-    }
-
-    if (this.remountRafId !== null) {
-      window.cancelAnimationFrame(this.remountRafId);
-      this.remountRafId = null;
-    }
-
-    // Remove any stale duplicates before inserting cleanly
-    this.detachNavThemes();
-    this.navButtons.clear();
-    this.navListEl?.remove();
-    document.querySelectorAll('[data-gtt-nav-list], [data-gtt-nav-item]').forEach((el) => el.remove());
-
-    const nativeList = anchor.anchorRow.parentElement;
-    if (!nativeList) {
-      return;
-    }
-
-    const useListItem = nativeList.tagName === 'UL' || nativeList.getAttribute('role') === 'menu';
-    const navList = document.createElement(useListItem ? 'ul' : 'div');
-    navList.className = 'gtt-nav-list';
-    navList.dataset.gttNavList = 'true';
-    if (useListItem) {
-      navList.setAttribute('role', 'menu');
-    }
-
-    for (const { id, icon } of CUSTOM_TABS) {
-      const button = this.createNavItem(id, t(`nav.tab.${id}`), icon(20), anchor, useListItem);
-      navList.appendChild(button);
-      this.navButtons.set(id, button);
-    }
-
-    // Mount OUTSIDE Google's Wiz/Incremental-DOM managed <ul role="menu"> wrapper so
-    // switching between "Все задачи" and "Помеченные" never deletes our custom tabs.
-    if (useListItem) {
-      const nativeListStyle = window.getComputedStyle(nativeList);
-      const bottomPad = Math.round(parseFloat(nativeListStyle.paddingBottom) || 0);
-      if (bottomPad > 0) {
-        navList.style.marginTop = `-${bottomPad}px`;
-        navList.style.paddingBottom = `${bottomPad}px`;
-      }
-      if (nativeListStyle.paddingLeft && nativeListStyle.paddingLeft !== '0px') {
-        navList.style.paddingLeft = nativeListStyle.paddingLeft;
-      }
-      if (nativeListStyle.paddingRight && nativeListStyle.paddingRight !== '0px') {
-        navList.style.paddingRight = nativeListStyle.paddingRight;
-      }
-
-      const nativeWrapper = nativeList.parentElement;
-      const insertionAnchor =
-        nativeWrapper &&
-        nativeWrapper !== anchor.sidebarContainer &&
-        nativeWrapper.childElementCount === 1
-          ? nativeWrapper
-          : nativeList;
-      insertionAnchor.insertAdjacentElement('afterend', navList);
-    } else {
-      anchor.anchorRow.insertAdjacentElement('afterend', navList);
-    }
-
-    if (this.themeAdapter) {
-      for (const button of this.navButtons.values()) {
-        this.themeDetachers.push(this.themeAdapter.attach(button));
-      }
-    }
-
-    this.navListEl = navList;
-    this.applyNavVisibility();
-    this.bindSidebarNativeClicks(anchor.sidebarContainer);
-    this.updateButtonStates();
-    this.setNativeActiveDimmed(this.activeTab !== null || this.pendingNativeSwitch !== null);
-    this.ensureTagsSectionMounted();
-    this.syncListVisibility();
-    if (this.activeTab !== null) {
-      this.onWorkspaceCheck?.();
-    }
-  }
-
   /**
    * Updates the list of tags rendered in the sidebar "Теги" visibility section.
    */
   setTagFilterItems(items: TagFilterItem[]): void {
     this.tagFilterItems = items;
+    if (!this.observer) return;
     this.ensureTagsSectionMounted();
     this.renderTagFilterItems();
   }
 
   private ensureTagsSectionMounted(): void {
-    if (!this.visibilitySettings.showSidebarTagsSection) {
+    if (!this.settings.showSidebarTagsSection) {
       this.detachTagsSectionTheme?.();
-      this.detachTagsSectionTheme = null;
+      this.detachTagsSectionTheme = undefined;
       this.tagsSectionEl?.remove();
       this.tagsSectionEl = null;
       this.tagsListEl = null;
@@ -544,7 +290,7 @@ export class Navigation {
 
     // Remove stale duplicate sections if sidebar re-rendered
     this.detachTagsSectionTheme?.();
-    this.detachTagsSectionTheme = null;
+    this.detachTagsSectionTheme = undefined;
     this.tagsSectionEl?.remove();
     document.querySelectorAll('[data-gtt-tags-section]').forEach((el) => el.remove());
 
@@ -698,7 +444,7 @@ export class Navigation {
       }
     }
 
-    return this.navListEl;
+    return sidebar.querySelector<HTMLElement>('[role="listbox"]:has([data-task-list-id])') ?? this.view?.element ?? null;
   }
 
   private renderTagFilterItems(): void {
@@ -767,7 +513,7 @@ export class Navigation {
       const handleToggle = (event: Event) => {
         event.preventDefault();
         event.stopPropagation();
-        this.onTagToggle?.(item.tag);
+        this.options.onTagToggle(item.tag);
       };
 
       li.addEventListener('click', handleToggle);
@@ -783,131 +529,19 @@ export class Navigation {
     this.tagsListEl.replaceChildren(fragment);
   }
 
-  private detachNavThemes(): void {
-    for (const detach of this.themeDetachers) {
-      detach();
-    }
-    this.themeDetachers = [];
-  }
-
-  private createNavItem(
-    tab: NonNullable<ExtensionTab>,
-    label: string,
-    icon: SVGSVGElement,
-    anchor: NavAnchor,
-    useListItem: boolean,
-  ): HTMLElement {
-    const el: HTMLElement = useListItem
-      ? document.createElement('li')
-      : document.createElement('button');
-    if (!useListItem) {
-      (el as HTMLButtonElement).type = 'button';
-    } else {
-      el.setAttribute('role', 'menuitem');
-      el.tabIndex = 0;
-    }
-    el.className = 'gtt-nav-item';
-    el.dataset.gttNavItem = tab;
-    el.title = label;
-    el.setAttribute('aria-label', label);
-
-    const rowStyle = window.getComputedStyle(anchor.anchorButton);
-    const labelStyle = window.getComputedStyle(anchor.anchorLabel);
-    const rowRect = anchor.anchorButton.getBoundingClientRect();
-    const labelRect = anchor.anchorLabel.getBoundingClientRect();
-    const nativeIcon = anchor.anchorButton.querySelector<HTMLElement>('i, svg');
-    const iconRect = nativeIcon?.getBoundingClientRect();
-
-    // Match exact height and pill shape of native sibling
-    if (rowRect.height >= 24) {
-      el.style.height = `${Math.round(rowRect.height)}px`;
-      el.style.minHeight = `${Math.round(rowRect.height)}px`;
-    }
-    if (rowStyle.borderRadius && rowStyle.borderRadius !== '0px') {
-      el.style.borderRadius = rowStyle.borderRadius;
-    }
-
-    // Match exact horizontal icon alignment and icon-to-label gap
-    if (iconRect && iconRect.width > 0 && rowRect.width > 0) {
-      const leadingOffset = Math.max(0, Math.round(iconRect.left - rowRect.left));
-      el.style.paddingLeft = `${leadingOffset}px`;
-      const iconGap = Math.round(labelRect.left - iconRect.right);
-      if (iconGap >= 4 && iconGap <= 36) {
-        el.style.gap = `${iconGap}px`;
-      }
-    } else if (rowStyle.paddingLeft) {
-      el.style.paddingLeft = rowStyle.paddingLeft;
-    }
-    if (rowStyle.paddingRight) {
-      el.style.paddingRight = rowStyle.paddingRight;
-    }
-
-    // Match exact typography from the native label text element (not outer <li>).
-    // Do NOT copy inline fontWeight: if the anchor ("Помеченные") is currently active,
-    // its computed font-weight is 500; CSS controls 400 (idle) vs 500 (active).
-    if (labelStyle.fontFamily) {
-      el.style.fontFamily = labelStyle.fontFamily;
-    }
-    if (labelStyle.fontSize) {
-      el.style.fontSize = labelStyle.fontSize;
-    }
-    if (labelStyle.lineHeight) {
-      el.style.lineHeight = labelStyle.lineHeight;
-    }
-    if (labelStyle.letterSpacing) {
-      el.style.letterSpacing = labelStyle.letterSpacing;
-    }
-
-    const iconSlot = document.createElement('span');
-    iconSlot.className = 'gtt-nav-icon';
-    iconSlot.appendChild(icon);
-
-    const labelSlot = document.createElement('span');
-    labelSlot.className = 'gtt-nav-label';
-    labelSlot.textContent = label;
-
-    el.appendChild(iconSlot);
-    el.appendChild(labelSlot);
-
-    const activate = (event: Event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      this.setActiveTab(tab);
-    };
-
-    el.addEventListener('click', activate);
-    if (useListItem) {
-      el.addEventListener('keydown', (event: KeyboardEvent) => {
-        if (event.key === 'Enter' || event.key === ' ') {
-          activate(event);
-        }
-      });
-    }
-
-    return el;
-  }
-
-  private updateButtonStates(): void {
-    for (const [id, button] of this.navButtons) {
-      const active = this.activeTab === id;
-      button.classList.toggle('gtt-nav-item-active', active);
-      button.setAttribute('aria-current', active ? 'true' : 'false');
-    }
-  }
-
   /**
    * Reads the checked/visible state of all task lists in Google Tasks' left sidebar ("Списки").
-   * Returns `null` if the sidebar list checkboxes are not currently present in the DOM.
+   * Keep the latest selection across brief drawer replacements.
    */
   getSidebarListVisibility(): SidebarListVisibilityEntry[] | null {
     const sidebar = this.getActiveSidebar();
     if (!sidebar) {
-      return null;
+      return this.lastListVisibility;
     }
 
     const options = sidebar.querySelectorAll<HTMLElement>('[role="option"][data-task-list-id]');
     if (options.length === 0) {
-      return null;
+      return this.lastListVisibility;
     }
 
     const entries: SidebarListVisibilityEntry[] = [];
@@ -933,33 +567,18 @@ export class Navigation {
       entries.push({ domListId, title, visible });
     }
 
-    return entries.length > 0 ? entries : null;
+    return entries.length > 0 ? entries : this.lastListVisibility;
   }
 
   private getActiveSidebar(): HTMLElement | null {
-    if (this.attachedSidebar?.isConnected && this.isElementVisible(this.attachedSidebar)) {
-      return this.attachedSidebar;
-    }
+    if (this.attachedSidebar?.isConnected) return this.attachedSidebar;
     const visibleNavs = Array.from(
       document.querySelectorAll<HTMLElement>('nav, [role="navigation"]'),
     ).filter((nav) => !nav.closest('.gtt-root') && this.isElementVisible(nav));
-    return visibleNavs.at(-1) ?? this.attachedSidebar ?? null;
-  }
-
-  private scheduleListVisibilitySync(): void {
-    if (!this.started || !this.onListVisibilityChange || this.listVisibilityRafId !== null) {
-      return;
-    }
-    this.listVisibilityRafId = window.requestAnimationFrame(() => {
-      this.listVisibilityRafId = null;
-      this.syncListVisibility();
-    });
+    return visibleNavs.at(-1) ?? null;
   }
 
   private syncListVisibility(): void {
-    if (!this.onListVisibilityChange) {
-      return;
-    }
     const entries = this.getSidebarListVisibility();
     const signature = entries
       ? entries.map((e) => `${e.domListId}:${e.title}:${e.visible ? 1 : 0}`).join('|')
@@ -968,296 +587,7 @@ export class Navigation {
       return;
     }
     this.lastListVisibilitySignature = signature;
-    this.onListVisibilityChange(entries);
-  }
-
-  private setNativeActiveDimmed(dimmed: boolean): void {
-    document.querySelectorAll<HTMLElement>('[data-gtt-dimmed-star]').forEach((icon) => {
-      delete icon.dataset.gttDimmedStar;
-    });
-
-    if (!dimmed) {
-      document.querySelectorAll('.gtt-sidebar-custom-active').forEach((el) => {
-        el.classList.remove('gtt-sidebar-custom-active');
-      });
-      return;
-    }
-
-    this.attachedSidebar?.classList.add('gtt-sidebar-custom-active');
-    if (this.attachedSidebar) {
-      const icons = this.attachedSidebar.querySelectorAll<HTMLElement>(
-        '[aria-current="true"]:not([data-gtt-nav-item]) i.google-material-icons',
-      );
-      for (const icon of icons) {
-        if ((icon.textContent ?? '').trim() === 'star') {
-          icon.dataset.gttDimmedStar = 'true';
-        }
-      }
-    }
-  }
-
-  private clearPendingNativeSwitch(): void {
-    if (!this.pendingNativeSwitch) {
-      return;
-    }
-    window.clearTimeout(this.pendingNativeSwitch.timerId);
-    this.pendingNativeSwitch = null;
-  }
-
-  private checkPendingNativeSwitch(): void {
-    if (!this.pendingNativeSwitch) {
-      return;
-    }
-    const { target, previous } = this.pendingNativeSwitch;
-    const switched =
-      !target.isConnected ||
-      !previous.isConnected ||
-      target.getAttribute('aria-current') === 'true' ||
-      previous.getAttribute('aria-current') !== 'true';
-    if (switched) {
-      this.clearPendingNativeSwitch();
-      if (this.activeTab === null) {
-        this.setNativeActiveDimmed(false);
-      }
-    }
-  }
-
-  private isPrimaryNativeTabItem(el: HTMLElement): boolean {
-    if (el.closest('[data-gtt-nav-item], [data-gtt-nav-list], [data-gtt-tags-section]')) {
-      return false;
-    }
-    if (
-      el.closest(
-        '[role="listbox"], [data-list-type="MULTI_SELECT"], [role="option"], [data-is-fab="true"]',
-      ) ||
-      el.hasAttribute('aria-expanded')
-    ) {
-      return false;
-    }
-    if (
-      el.hasAttribute('aria-current') ||
-      el.getAttribute('role') === 'menuitem' ||
-      el.getAttribute('role') === 'tab' ||
-      el.closest('[role="menu"], [data-list-type="MENU"]') !== null
-    ) {
-      return true;
-    }
-    const text = (el.textContent ?? '').trim().toLowerCase();
-    return ALL_TASKS_LABELS.has(text) || STARRED_LABELS.has(text);
-  }
-
-  private bindSidebarNativeClicks(sidebar: HTMLElement): void {
-    if (this.attachedSidebar === sidebar && this.sidebarClickAbort) {
-      return;
-    }
-
-    this.sidebarClickAbort?.abort();
-    this.sidebarClickAbort = new AbortController();
-    this.attachedSidebar = sidebar;
-
-    sidebar.addEventListener(
-      'change',
-      () => {
-        this.scheduleListVisibilitySync();
-      },
-      { capture: true, signal: this.sidebarClickAbort.signal },
-    );
-
-    sidebar.addEventListener(
-      'click',
-      (event) => {
-        const target = event.target as Element | null;
-        if (
-          !target ||
-          target.closest('[data-gtt-nav-item]') ||
-          target.closest('[data-gtt-nav-list]') ||
-          target.closest('[data-gtt-tags-section]')
-        ) {
-          return;
-        }
-
-        // Toggling a task list visibility checkbox in "Списки" must NOT exit the active
-        // custom tab; instead sync list visibility and keep our custom workspace mounted
-        // even if Google Tasks switches its underlying native view in the background.
-        // Note: do NOT match bare `[data-task-list-id]` because Google Tasks puts
-        // `data-task-list-id=""` on the outer `.N6pmG` ancestor of the entire page.
-        const listToggleMatch = target.closest(
-          '[role="listbox"], [data-list-type="MULTI_SELECT"], [role="option"], input[type="checkbox"]',
-        );
-        if (listToggleMatch && sidebar.contains(listToggleMatch)) {
-          this.scheduleListVisibilitySync();
-          window.setTimeout(() => {
-            this.syncListVisibility();
-            if (this.activeTab !== null) {
-              this.setNativeActiveDimmed(true);
-              this.onWorkspaceCheck?.();
-            }
-          }, 80);
-          return;
-        }
-
-        // Only return to the native view when clicking primary native tabs ("Все задачи" / "Помеченные")
-        const clickedNavItem = target.closest<HTMLElement>(
-          '[role="menuitem"], [role="tab"], [aria-current], a, button',
-        );
-        if (clickedNavItem && this.isPrimaryNativeTabItem(clickedNavItem)) {
-          this.cancelCustomSwitch();
-          if (this.activeTab === null) return;
-          const previousCurrent = sidebar.querySelector<HTMLElement>(
-            '[aria-current="true"]:not([data-gtt-nav-item])',
-          );
-          const switchingToDifferentNativeTab =
-            clickedNavItem.getAttribute('aria-current') === 'false' &&
-            previousCurrent !== null &&
-            previousCurrent !== clickedNavItem;
-
-          if (switchingToDifferentNativeTab) {
-            // Keep the previously active native item dimmed until Google moves aria-current="true"
-            // onto the newly clicked item so the stale tab never flashes blue.
-            this.clearPendingNativeSwitch();
-            const timerId = window.setTimeout(() => {
-              this.clearPendingNativeSwitch();
-              if (this.activeTab === null) {
-                this.setNativeActiveDimmed(false);
-              }
-            }, 350);
-            this.pendingNativeSwitch = {
-              target: clickedNavItem,
-              previous: previousCurrent,
-              timerId,
-            };
-            this.setActiveTab(null, true, true);
-          } else {
-            this.setActiveTab(null, true, false);
-          }
-        }
-      },
-      { capture: true, signal: this.sidebarClickAbort.signal },
-    );
-  }
-
-  private findNavAnchor(): NavAnchor | null {
-    const starredMatch = this.findSidebarItemByLabels(STARRED_LABELS);
-    if (starredMatch) {
-      return starredMatch;
-    }
-    return this.findSidebarItemByLabels(ALL_TASKS_LABELS);
-  }
-
-  private findSidebarItemByLabels(labels: ReadonlySet<string>): NavAnchor | null {
-    const visibleNavs = Array.from(
-      document.querySelectorAll<HTMLElement>('nav, [role="navigation"]'),
-    ).filter((nav) => !nav.closest('.gtt-root') && this.isElementVisible(nav));
-    const searchRoot: HTMLElement | null = visibleNavs.at(-1) ?? document.body;
-
-    if (!searchRoot) {
-      return null;
-    }
-
-    const matchedLeaves: HTMLElement[] = [];
-
-    // 1. Match exact text nodes (works even when the parent button contains icon ligatures or count badges)
-    const walker = document.createTreeWalker(searchRoot, NodeFilter.SHOW_TEXT);
-    let node = walker.nextNode();
-    while (node) {
-      const text = (node.nodeValue ?? '').trim().toLowerCase();
-      if (labels.has(text)) {
-        const parentEl = node.parentElement;
-        if (
-          parentEl &&
-          !parentEl.closest('.gtt-root, [role="listbox"], [data-task-list-id][role="option"]') &&
-          !parentEl.closest('[data-gtt-nav-item]') &&
-          !parentEl.closest('[data-gtt-nav-list]') &&
-          !parentEl.closest('[data-gtt-tags-section]')
-        ) {
-          matchedLeaves.push(parentEl);
-        }
-      }
-      node = walker.nextNode();
-    }
-
-    // 2. Also match elements with matching aria-label
-    const ariaCandidates = searchRoot.querySelectorAll<HTMLElement>('[aria-label]');
-    for (const el of ariaCandidates) {
-      if (
-        el.closest('.gtt-root, [role="listbox"], [data-task-list-id][role="option"]') ||
-        el.closest('[data-gtt-nav-item]') ||
-        el.closest('[data-gtt-nav-list]') ||
-        el.closest('[data-gtt-tags-section]')
-      ) {
-        continue;
-      }
-      const label = (el.getAttribute('aria-label') ?? '').trim().toLowerCase();
-      if (labels.has(label)) {
-        matchedLeaves.push(el);
-      }
-    }
-
-    let bestMatch: HTMLElement | null = null;
-    let bestArea = Number.POSITIVE_INFINITY;
-
-    for (const el of matchedLeaves) {
-      if (!this.isElementVisible(el)) {
-        continue;
-      }
-      const rect = el.getBoundingClientRect();
-      if (
-        rect.width < 20 ||
-        rect.width > 380 ||
-        rect.height < 12 ||
-        rect.height > 72 ||
-        rect.left > 360 ||
-        rect.top < 0
-      ) {
-        continue;
-      }
-
-      const area = rect.width * rect.height;
-      if (area < bestArea) {
-        bestArea = area;
-        bestMatch = el;
-      }
-    }
-
-    if (!bestMatch) {
-      return null;
-    }
-
-    // Climb to the interactive row button/listitem that represents the full clickable nav pill
-    const anchorButton =
-      bestMatch.closest<HTMLElement>(
-        '[role="button"], [role="tab"], [role="menuitem"], [role="treeitem"], [role="option"], button, a',
-      ) ?? bestMatch;
-
-    let anchorRow = anchorButton;
-    const parentEl = anchorButton.parentElement;
-    if (
-      parentEl &&
-      (parentEl.tagName === 'LI' ||
-        parentEl.getAttribute('role') === 'listitem' ||
-        parentEl.getAttribute('role') === 'treeitem' ||
-        parentEl.childElementCount === 1)
-    ) {
-      const parentRect = parentEl.getBoundingClientRect();
-      if (parentRect.height > 0 && parentRect.height <= 72 && parentRect.width <= 380) {
-        anchorRow = parentEl;
-      }
-    }
-
-    const sidebarContainer =
-      anchorRow.closest<HTMLElement>('nav, [role="navigation"], aside, [role="complementary"]') ??
-      anchorRow.parentElement?.parentElement ??
-      anchorRow.parentElement;
-
-    if (!sidebarContainer) {
-      return null;
-    }
-
-    return {
-      anchorRow,
-      anchorButton,
-      anchorLabel: bestMatch,
-      sidebarContainer,
-    };
+    this.lastListVisibility = entries;
+    this.options.onListVisibilityChange(entries);
   }
 }

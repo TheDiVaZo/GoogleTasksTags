@@ -95,23 +95,18 @@ class GoogleTasksTagsApp {
       onRemoveTag: (lookup, tag) => this.handleNativeTagMutation(lookup, 'remove', tag),
     });
 
-    this.navigation = new Navigation(
-      (tab) => {
-        this.handleTabChange(tab);
-      },
-      this.themeAdapter,
-      (entries) => {
+    this.navigation = new Navigation(this.themeAdapter, {
+      onTabChange: tab => this.handleTabChange(tab),
+      onListVisibilityChange: entries => {
         this.nativeTagRenderer.setHiddenLists(entries?.filter(e => !e.visible).map(e => e.domListId) ?? []);
         this.store.setSidebarListVisibility(entries);
       },
-      () => {
-        this.ensureCustomWorkspaceActive();
-      },
-      (tag) => {
-        this.handleTagToggle(tag);
-      },
-      () => this.showToast(t('nav.all_tasks_unavailable'), 'error'),
-    );
+      onWorkspaceCheck: () => this.ensureCustomWorkspaceActive(),
+      onTagToggle: tag => this.handleTagToggle(tag),
+      onError: message => this.showToast(message, 'error'),
+      onReorder: tabs => { void this.settingsStore.update({ tabs }); },
+      onRemember: id => { void this.settingsStore.saveLastTab(id); },
+    });
 
     this.taskService = new TaskService(
       this.repository,
@@ -119,7 +114,7 @@ class GoogleTasksTagsApp {
       this.domBridge,
       () => {
         // Return to native view before delegating to Google Tasks' native date/time dialog
-        this.navigation.setActiveTab(null, true);
+        this.navigation.showNativeWorkspace();
       },
       () => this.navigation.activateNativeAllTasksTab(),
     );
@@ -207,7 +202,6 @@ class GoogleTasksTagsApp {
       this.applyExternalHiddenTags(tags);
     });
 
-    this.navigation.start();
     this.nativeTagRenderer.setHiddenTags(this.store.getHiddenTags());
     this.nativeTagRenderer.start();
     void this.boards.start();
@@ -273,7 +267,6 @@ class GoogleTasksTagsApp {
     this.settingsStore.stopSyncListener();
 
     this.nativeTagRenderer.stop();
-    this.navigation.setActiveTab(null, false);
     this.navigation.stop();
     this.teardownOverlay();
   }
@@ -285,6 +278,9 @@ class GoogleTasksTagsApp {
     }
     this.settingsLoaded = true;
     this.applySettings(settings, false);
+    const lastTab = await this.settingsStore.loadLastTab();
+    if (!this.isRouteMounted) return;
+    this.navigation.start(lastTab);
 
     if (settings.persistHiddenTags) {
       const savedHiddenTags = await this.settingsStore.loadHiddenTags();
@@ -307,15 +303,11 @@ class GoogleTasksTagsApp {
   private applySettings(settings: ExtensionSettings, handlePersistTransition: boolean): void {
     const localeChanged = i18n.setLanguageSetting(settings.language, { includePageLocale: true });
 
-    this.navigation.setVisibilitySettings({
-      showSearchTab: settings.showSearchTab,
-      showListsTab: settings.showListsTab,
-      showTagsTab: settings.showTagsTab,
-      showSidebarTagsSection: settings.showSidebarTagsSection,
-    });
+    this.navigation.applySettings(settings);
 
     this.nativeTagRenderer.setSettings({
       showNativeTags: settings.showNativeTags,
+      showStarredTags: settings.showStarredTags,
       showNativeColumnCounts: settings.showNativeColumnCounts,
       showNativeListsToolbar: settings.showNativeListsToolbar,
     });
@@ -324,10 +316,9 @@ class GoogleTasksTagsApp {
       showListBadge: settings.showListBadge,
       showListBadgeIcon: settings.showListBadgeIcon,
     };
-    const boardSettings = { ...badgeSettings, tagsSortOrder: settings.tagsSortOrder };
     this.views.search.setSettings(badgeSettings);
-    this.views.lists.setSettings(boardSettings);
-    this.views.tags.setSettings(boardSettings);
+    this.views.lists.setSettings(badgeSettings);
+    this.views.tags.setSettings(badgeSettings);
 
     if (localeChanged) {
       closeAllFloatingPopups();

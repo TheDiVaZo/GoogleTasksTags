@@ -1,141 +1,182 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { simulateUserClick } from '../integration/DomBridge';
-import { Navigation } from '../integration/Navigation';
-import { DEFAULT_SETTINGS } from '../settings/settingsSchema';
+import { isAllTasksBoardReady } from '../integration/NativeBoard';
+import { TabController } from '../integration/TabController';
+import { DEFAULT_TABS, type NativeTabId, type StartupTab, type TabId, type TabPreference } from '../settings/tabs';
 
-vi.mock('../integration/DomBridge', () => ({ simulateUserClick: vi.fn() }));
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
-describe('custom tab visibility', () => {
-  afterEach(() => vi.unstubAllGlobals());
+function except(...hidden: TabId[]) {
+  return DEFAULT_TABS.map(({ id }) => ({ id, visible: !hidden.includes(id) }));
+}
 
-  it('keeps the lists board open when other tabs are hidden and exits it when disabled', () => {
-    vi.stubGlobal('document', { querySelectorAll: () => [] });
-    const onChange = vi.fn();
-    const nav = new Navigation(onChange);
-    nav.setActiveTab('lists');
-    const listsOnly = { ...DEFAULT_SETTINGS, showSearchTab: false, showTagsTab: false };
-    nav.setVisibilitySettings(listsOnly);
-    expect(nav.getActiveTab()).toBe('lists');
-    nav.setVisibilitySettings({ ...listsOnly, showListsTab: false });
-    expect(nav.getActiveTab()).toBeNull();
-    expect(onChange.mock.calls).toEqual([['lists'], [null]]);
+function setup(
+  native: NativeTabId | null,
+  startup: StartupTab = 'google',
+  last: TabId | null = null,
+  tabs: readonly TabPreference[] = DEFAULT_TABS,
+) {
+  vi.useFakeTimers();
+  vi.stubGlobal('window', { setTimeout, clearTimeout });
+  const state = { native, ready: false };
+  const host = {
+    current: () => state.native,
+    activate: vi.fn(() => true),
+    ready: () => state.ready,
+    highlight: vi.fn(), show: vi.fn(), remember: vi.fn(), failed: vi.fn(),
+  };
+  const nav = new TabController(host);
+  nav.configure(tabs, startup);
+  nav.start(last);
+  return { host, state, nav };
+}
+
+describe('sidebar tab selection', () => {
+  it('preserves the initial Google tab and never highlights the intermediate All Tasks tab', () => {
+    const { nav, host, state } = setup('starred');
+    expect(host.activate).not.toHaveBeenCalled();
+    expect(nav.selected).toBe('starred');
+    nav.select('search');
+    expect(host.highlight).toHaveBeenLastCalledWith('search', true);
+    nav.sync();
+    state.native = 'all';
+    nav.sync();
+    nav.select('lists');
+    expect(host.show).not.toHaveBeenCalled();
+    state.ready = true;
+    nav.sync();
+    expect(host.activate.mock.calls).toEqual([['all']]);
+    expect(host.show.mock.calls).toEqual([['lists']]);
+    expect(host.highlight.mock.calls).toEqual([
+      ['starred', false], ['search', true], ['lists', true], ['lists', false],
+    ]);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(host.remember).not.toHaveBeenCalled();
+  });
+
+  it('opens directly on All Tasks and keeps the workspace until Google confirms Starred', () => {
+    const { nav, host, state } = setup('all');
+    nav.select('lists');
+    nav.select('tags');
+    expect(nav.customTab).toBe('tags');
+    expect(host.activate).not.toHaveBeenCalled();
+    nav.select('starred');
+    expect(nav.selected).toBe('starred');
+    expect(nav.customTab).toBe('tags');
+    state.native = 'starred';
+    nav.sync();
+    expect(host.show.mock.calls).toEqual([['lists'], ['tags'], [null]]);
+    expect(host.activate.mock.calls).toEqual([['starred']]);
+  });
+
+  it('serializes opposite Google clicks when the user changes their mind mid-transition', () => {
+    const { nav, host, state } = setup('starred');
+    nav.select('search');
+    nav.select('starred');
+    expect(host.activate.mock.calls).toEqual([['all']]);
+    state.native = 'all';
+    nav.sync();
+    expect(host.activate.mock.calls).toEqual([['all'], ['starred']]);
+    state.native = 'starred';
+    nav.sync();
+    expect(nav.selected).toBe('starred');
+    expect(host.show).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('waits for fresh rows when a custom tab interrupts a pending switch to Starred', () => {
+    const { nav, host, state } = setup('all');
+    nav.select('lists');
+    nav.select('starred');
+    nav.select('tags');
+    state.native = 'starred';
+    nav.sync();
+    state.native = 'all';
+    nav.sync();
+    expect(host.activate.mock.calls).toEqual([['starred'], ['all']]);
+    expect(nav.customTab).toBe('lists');
+    expect(host.highlight).toHaveBeenLastCalledWith('tags', true);
+    state.ready = true;
+    nav.sync();
+    expect(host.show.mock.calls).toEqual([['lists'], ['tags']]);
+  });
+
+  it('restores the last workspace only when the lists have loaded', () => {
+    const { nav, host, state } = setup('all', 'last', 'tags');
+    expect(nav.selected).toBe('tags');
+    expect(host.remember).not.toHaveBeenCalled();
+    state.ready = true;
+    nav.sync();
+    expect(nav.customTab).toBe('tags');
+    expect(host.remember.mock.calls).toEqual([['tags']]);
+    state.native = 'starred';
+    nav.sync();
+    expect(nav.customTab).toBeNull();
+    expect(nav.selected).toBe('starred');
+    expect(host.remember).toHaveBeenLastCalledWith('starred');
+  });
+
+  it('keeps other tabs active and picks the first visible tab when hiding the selected one', () => {
+    const { nav, host } = setup('all');
+    nav.select('lists');
+    nav.configure(except('all', 'starred'), 'last');
+    expect(nav.customTab).toBe('lists');
+    nav.configure(except('all', 'starred', 'lists'), 'last');
+    nav.select('lists');
+    expect(nav.customTab).toBe('search');
+    nav.showNativeWorkspace();
+    nav.sync();
+    expect(nav.customTab).toBeNull();
+    expect(host.remember.mock.calls).toEqual([['lists'], ['search']]);
+    expect(host.activate).not.toHaveBeenCalled();
+  });
+
+  it('cancels a pending custom tab when it is hidden', () => {
+    const { nav, host, state } = setup('starred', 'tags');
+    nav.configure(except('tags'), 'all');
+    state.native = 'all';
+    nav.sync();
+    expect(nav.selected).toBe('all');
+    expect(host.show).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each(['stop', 'timeout'])('cleans up pending transitions on %s', reason => {
+    const { nav, host } = setup('starred');
+    nav.select('search');
+    if (reason === 'stop') nav.stop();
+    vi.advanceTimersByTime(6000);
+    expect(host.highlight).toHaveBeenLastCalledWith(reason === 'stop' ? null : 'starred', false);
+    expect(host.failed).toHaveBeenCalledTimes(reason === 'timeout' ? 1 : 0);
+    expect(host.show).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
   });
 });
 
-describe('custom tab entry through All Tasks', () => {
-  afterEach(() => {
-    vi.useRealTimers();
-    vi.unstubAllGlobals();
-    vi.clearAllMocks();
+describe('All Tasks readiness', () => {
+  it('accepts zero selected lists only after a visible scroller has mounted', () => {
+    const board = { closest: () => null, checkVisibility: () => true, querySelectorAll: () => [] };
+    const boards = [{ ...board, checkVisibility: () => false }];
+    vi.stubGlobal('document', { querySelectorAll: () => boards });
+    expect(isAllTasksBoardReady(0)).toBe(false);
+    boards.push(board);
+    expect(isAllTasksBoardReady(0)).toBe(true);
+    expect(isAllTasksBoardReady(undefined)).toBe(false);
   });
 
-  function setup() {
-    vi.useFakeTimers();
-    const observers = new Set<() => void>();
-    vi.stubGlobal('MutationObserver', class {
-      constructor(private readonly check: () => void) {}
-      observe() { observers.add(this.check); }
-      disconnect() { observers.delete(this.check); }
-    });
-    const state = { current: false, selected: true, mounted: false, loading: true };
-    const button = { matches: () => state.current };
-    const sidebar = {
-      isConnected: true,
-      closest: () => null,
-      getBoundingClientRect: () => ({ width: 200, height: 500 }),
-      querySelector: (selector: string) => selector.includes('zTETae') ? button : null,
-      querySelectorAll: () => [],
-    };
-    const board = {
-      closest: () => null,
-      checkVisibility: () => true,
-      querySelectorAll: () => state.selected ? [{
-        querySelector: (selector: string) => selector.includes('rymPhb') && !state.loading ? null : {},
-      }] : [],
-    };
-    const classList = { add: vi.fn(), remove: vi.fn() };
-    const doc = {
-      documentElement: { classList },
-      createTreeWalker: () => ({ nextNode: () => null }),
-      querySelectorAll: vi.fn((_selector: string): unknown[] => []),
-    };
-    vi.stubGlobal('document', doc);
-    vi.stubGlobal('NodeFilter', { SHOW_TEXT: 4 });
-    vi.stubGlobal('window', {
-      getComputedStyle: () => ({}), setTimeout, clearTimeout,
-      requestAnimationFrame: () => 1, cancelAnimationFrame: vi.fn(),
-    });
-    const changed = vi.fn();
-    const failed = vi.fn();
-    const nav = new Navigation(changed, undefined, undefined, undefined, undefined, failed);
-    vi.spyOn(nav, 'getSidebarListVisibility').mockImplementation(() => [
-      { domListId: 'work', title: 'Office', visible: state.selected },
-    ]);
-    nav.start();
-    // Model the native sidebar appearing after startup. Advance only the transition observer.
-    const initial = new Set(observers);
-    doc.querySelectorAll.mockImplementation(selector => {
-      if (selector.startsWith('nav,')) return [sidebar];
-      if (selector.includes('.Hm4iQb') && state.mounted) return [board];
-      return [];
-    });
-    const update = () => { for (const check of observers) if (!initial.has(check)) check(); };
-    return { nav, state, changed, failed, classList, update };
-  }
-
-  it('leaves Starred alone at startup and opens the latest request only after the rows arrive', () => {
-    const { nav, state, changed, update, classList } = setup();
-    expect(simulateUserClick).not.toHaveBeenCalled();
-    nav.setActiveTab('search');
-    state.current = true;
-    update();
-    nav.setActiveTab('lists');
-    state.mounted = true;
-    update();
-    expect(simulateUserClick).toHaveBeenCalledTimes(1);
-    expect(changed).not.toHaveBeenCalled();
-    state.loading = false;
-    update();
-    expect(changed.mock.calls).toEqual([['lists']]);
-    expect(classList.remove).toHaveBeenCalledWith('gtt-opening-custom');
-    expect(vi.getTimerCount()).toBe(0);
-    nav.setActiveTab('tags');
-    expect(nav.getActiveTab()).toBe('tags');
-    expect(simulateUserClick).toHaveBeenCalledTimes(1);
-  });
-
-  it('opens directly from All Tasks without clicking or waiting for a new DOM mutation', () => {
-    const { nav, state } = setup();
-    state.current = true;
-    nav.setActiveTab('search');
-    expect(nav.getActiveTab()).toBe('search');
-    expect(simulateUserClick).not.toHaveBeenCalled();
-  });
-
-  it('accepts an empty board when all lists are unchecked, after Google confirms the switch', () => {
-    const { nav, state, update } = setup();
-    state.selected = false;
-    state.mounted = true;
-    nav.setActiveTab('tags');
-    update();
-    expect(nav.getActiveTab()).toBeNull();
-    state.current = true;
-    update();
-    expect(nav.getActiveTab()).toBe('tags');
-  });
-
-  it.each(['native', 'disabled', 'stop', 'timeout'])('cleans up a pending switch on %s', reason => {
-    const { nav, state, changed, failed, classList, update } = setup();
-    nav.setActiveTab('lists');
-    if (reason === 'native') nav.setActiveTab(null);
-    if (reason === 'disabled') nav.setVisibilitySettings({ ...DEFAULT_SETTINGS, showListsTab: false });
-    if (reason === 'stop') nav.stop();
-    vi.advanceTimersByTime(6000);
-    state.current = state.mounted = true;
-    state.loading = false;
-    update();
-    expect(classList.remove).toHaveBeenCalledWith('gtt-opening-custom');
-    expect(changed).not.toHaveBeenCalled();
-    expect(failed).toHaveBeenCalledTimes(reason === 'timeout' ? 1 : 0);
+  it('waits for every selected column, its task container and the end of loading', () => {
+    const loaded = { querySelector: (selector: string) => selector.includes('rymPhb') ? null : {} };
+    const columns = [loaded];
+    const board = { closest: () => null, checkVisibility: () => true, querySelectorAll: () => columns };
+    vi.stubGlobal('document', { querySelectorAll: () => [board] });
+    expect(isAllTasksBoardReady(2)).toBe(false);
+    columns.push({ querySelector: () => null });
+    expect(isAllTasksBoardReady(2)).toBe(false);
+    columns[1] = { querySelector: () => ({}) };
+    expect(isAllTasksBoardReady(2)).toBe(false);
+    columns[1] = loaded;
+    expect(isAllTasksBoardReady(2)).toBe(true);
   });
 });

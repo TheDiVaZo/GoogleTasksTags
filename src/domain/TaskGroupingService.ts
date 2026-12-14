@@ -1,4 +1,3 @@
-import type { TagsSortOrder } from '../settings/settingsSchema';
 import type { GoogleTaskList, TagColumnGroup, TaskTreeNode } from '../shared/types';
 
 interface ListColumnGroup {
@@ -29,7 +28,7 @@ export class TaskGroupingService {
 
   /**
    * Groups parent tasks by their unique tags.
-   * - One unique tag = one column, sorted according to `sortOrder`.
+   * - One unique tag = one column, ordered alphabetically.
    * - Tasks with multiple tags appear in each matching column.
    * - A task never appears more than once in the same column.
    * - Tasks without tags are omitted.
@@ -37,7 +36,6 @@ export class TaskGroupingService {
    */
   groupByTags(
     nodes: readonly TaskTreeNode[],
-    sortOrder: TagsSortOrder = 'asc',
     includeEmptyFrom: readonly TaskTreeNode[] = [],
   ): TagColumnGroup[] {
     const columns = new Map<string, { nodes: TaskTreeNode[]; seenTaskKeys: Set<string> }>();
@@ -71,16 +69,7 @@ export class TaskGroupingService {
     }
 
     return Array.from(columns.entries())
-      .sort(([tagA, bucketA], [tagB, bucketB]) => {
-        if (sortOrder === 'desc') {
-          return compareTagNames(tagB, tagA);
-        }
-        if (sortOrder === 'count_desc') {
-          const countDiff = bucketB.nodes.length - bucketA.nodes.length;
-          return countDiff !== 0 ? countDiff : compareTagNames(tagA, tagB);
-        }
-        return compareTagNames(tagA, tagB);
-      })
+      .sort(([a], [b]) => compareTagNames(a, b))
       .map(([tag, bucket]) => ({
         tag,
         nodes: bucket.nodes,

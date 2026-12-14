@@ -7,6 +7,7 @@ import {
   SETTINGS_STORAGE_KEY,
 } from '../settings/settingsSchema';
 import { SettingsStore, type SettingsStorageAdapter } from '../settings/SettingsStore';
+import { DEFAULT_TABS, reorderTabs, resolveStartupTab, sanitizeTabs, TAB_IDS } from '../settings/tabs';
 
 function createMemoryAdapter(): SettingsStorageAdapter & {
   data: Map<string, unknown>;
@@ -49,7 +50,7 @@ describe('settingsSchema', () => {
     const merged = sanitizeSettings({
       language: 'ru',
       showNativeTags: false,
-      tagsSortOrder: 'count_desc',
+      startupTab: 'lists',
       showListBadge: 'invalid-bool',
       unknownKey: 123,
     });
@@ -58,12 +59,12 @@ describe('settingsSchema', () => {
       ...DEFAULT_SETTINGS,
       language: 'ru',
       showNativeTags: false,
-      tagsSortOrder: 'count_desc',
+      startupTab: 'lists',
       showListBadge: true,
     });
 
     expect(sanitizeSettings({ language: 'de' }).language).toBe('auto');
-    expect(sanitizeSettings({ tagsSortOrder: 'bad' }).tagsSortOrder).toBe('asc');
+    expect(sanitizeSettings({ startupTab: 'bad' }).startupTab).toBe('google');
     expect(sanitizeSettings(null)).toEqual(DEFAULT_SETTINGS);
   });
 
@@ -73,18 +74,62 @@ describe('settingsSchema', () => {
   });
 });
 
+describe('navigation settings', () => {
+  it('ignores old visibility and column order keys while preserving unrelated choices', () => {
+    expect(sanitizeSettings({
+      showTagsTab: false, showSearchTab: false, showListsTab: false, tagsSortOrder: 'count_desc',
+      showListBadge: false, language: 'ru', persistHiddenTags: true,
+    })).toEqual({ ...DEFAULT_SETTINGS, showListBadge: false, language: 'ru', persistHiddenTags: true });
+  });
+
+  it('deduplicates known tabs, appends missing entries and always keeps one tab visible', () => {
+    const tabs = sanitizeTabs([
+      null, 'bad', { id: 'unknown' }, { id: 'lists', visible: false },
+      { id: 'lists', visible: true }, { id: 'starred', visible: 'bad' },
+    ]);
+    expect(tabs).toEqual([
+      { id: 'lists', visible: false }, { id: 'starred', visible: true },
+      { id: 'all', visible: true }, { id: 'search', visible: true }, { id: 'tags', visible: true },
+    ]);
+    const hidden = sanitizeTabs(tabs.map(tab => ({ ...tab, visible: false })));
+    expect(hidden.filter(tab => tab.visible)).toEqual([{ id: 'lists', visible: true }]);
+  });
+
+  it('moves native and custom tabs together without changing visibility or mutating the source', () => {
+    const original = DEFAULT_TABS.map(({ id }) => ({ id, visible: id !== 'starred' }));
+    const moved = reorderTabs(original, 'all', 'lists');
+    expect(moved.map(tab => tab.id)).toEqual(['starred', 'search', 'lists', 'all', 'tags']);
+    expect(moved[0]?.visible).toBe(false);
+    expect(reorderTabs(moved, 'all', 'starred')).toEqual(original);
+    expect(original.map(tab => tab.id)).toEqual(TAB_IDS);
+  });
+
+  it('resolves the requested startup mode and falls back to the first visible tab in user order', () => {
+    const tabs = reorderTabs(DEFAULT_TABS, 'lists', 'all').map(({ id }) => ({
+      id, visible: id !== 'starred' && id !== 'all',
+    }));
+    expect(resolveStartupTab(DEFAULT_TABS, 'google', 'starred', null)).toBe('starred');
+    expect(resolveStartupTab(tabs, 'google', 'starred', 'search')).toBe('lists');
+    expect(resolveStartupTab(tabs, 'last', 'all', 'search')).toBe('search');
+    expect(resolveStartupTab(tabs, 'last', 'all', 'starred')).toBe('lists');
+    expect(resolveStartupTab(tabs, 'last', 'all', null)).toBe('lists');
+    expect(resolveStartupTab(tabs, 'tags', 'all', 'search')).toBe('tags');
+    expect(sanitizeSettings({ tabs, startupTab: 'starred' }).startupTab).toBe('lists');
+  });
+});
+
 describe('SettingsStore', () => {
-  it('shows the list board by default and saves its visibility independently of other tabs', async () => {
+  it('saves independent tab order, visibility and native tag preferences until reset', async () => {
     const adapter = createMemoryAdapter();
-    adapter.data.set(SETTINGS_STORAGE_KEY, { showTagsTab: false });
     const store = new SettingsStore(adapter);
-    expect((await store.load()).showListsTab).toBe(true);
-    await store.update({ showListsTab: false });
+    const tabs = reorderTabs(DEFAULT_TABS, 'search', 'all')
+      .map(({ id }) => ({ id, visible: id === 'search' || id === 'lists' }));
+    await store.update({ tabs });
+    await store.update({ showStarredTags: false });
+    expect(store.get()).toMatchObject({ showNativeTags: true, showStarredTags: false, tabs });
     const reopened = new SettingsStore(adapter);
-    expect(await reopened.load()).toMatchObject({
-      showSearchTab: true, showListsTab: false, showTagsTab: false,
-    });
-    expect((await reopened.reset()).showListsTab).toBe(true);
+    expect(await reopened.load()).toEqual(store.get());
+    expect(await reopened.reset()).toEqual(DEFAULT_SETTINGS);
   });
 
   it('loads, updates, resets, and persists settings via adapter', async () => {
@@ -103,11 +148,11 @@ describe('SettingsStore', () => {
 
     const updated = await store.update({
       language: 'en',
-      tagsSortOrder: 'desc',
+      startupTab: 'tags',
       showListBadgeIcon: false,
     });
     expect(updated.language).toBe('en');
-    expect(updated.tagsSortOrder).toBe('desc');
+    expect(updated.startupTab).toBe('tags');
     expect(updated.showListBadgeIcon).toBe(false);
     expect(adapter.data.get(SETTINGS_STORAGE_KEY)).toEqual(updated);
 
@@ -127,11 +172,11 @@ describe('SettingsStore', () => {
     store.startSyncListener();
 
     adapter.triggerChange({
-      [SETTINGS_STORAGE_KEY]: { newValue: { showSearchTab: false, persistHiddenTags: true } },
+      [SETTINGS_STORAGE_KEY]: { newValue: { startupTab: 'search', persistHiddenTags: true } },
       [HIDDEN_TAGS_STORAGE_KEY]: { newValue: ['urgent', 'work'] },
     });
 
-    expect(store.get().showSearchTab).toBe(false);
+    expect(store.get().startupTab).toBe('search');
     expect(settingsListener).toHaveBeenCalledTimes(1);
     expect(hiddenTagsListener).toHaveBeenCalledWith(['urgent', 'work']);
 
