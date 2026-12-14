@@ -6,6 +6,7 @@ import type { BoardToolbarOptions } from '../ui/BoardToolbar';
 import { NativeBoardTasks, type NativeRow } from './NativeBoardTasks';
 
 export const NATIVE_COLUMN = '.bRcSk[data-task-list-id]';
+export const NATIVE_LISTS_SCROLLER = '.ieAuaf > .Hm4iQb';
 const GROUP_HEADER = '[role="listitem"][data-type="1"]';
 const HIGHLIGHT = 'gtt-native-board-match';
 const search = new TaskSearchService();
@@ -17,6 +18,21 @@ const PENDING_LIST = '[jsname="rymPhb"][role="list"]:not([tabindex]):not(:has([d
 function isLoading(column: HTMLElement, includeCompleted: boolean): boolean {
   return !!column.querySelector(`[jsname="dITKB"] ${PENDING_LIST}`) ||
     (includeCompleted && !!column.querySelector(`[jsname="kjS44"] ${PENDING_LIST}`));
+}
+
+/** Google switches the menu selection before it has mounted the selected lists. */
+export function isAllTasksBoardReady(selectedLists: number | undefined): boolean {
+  const boards = document.querySelectorAll<HTMLElement>(NATIVE_LISTS_SCROLLER);
+  for (const board of Array.from(boards).reverse()) {
+    if (board.closest('.gtt-root, [hidden], [aria-hidden="true"], [inert]') ||
+        !board.checkVisibility({ checkVisibilityCSS: true })) continue;
+    // Filters can hide every column. Only the scroller itself needs to be visible.
+    const columns = board.querySelectorAll<HTMLElement>(NATIVE_COLUMN);
+    if (columns.length < (selectedLists ?? 1)) return false;
+    return Array.from(columns).every(column =>
+      !!column.querySelector('[jsname="dITKB"]') && !isLoading(column, false));
+  }
+  return false;
 }
 
 function rowHost(el: HTMLElement): HTMLElement {

@@ -1,12 +1,15 @@
 import { t } from '../i18n/i18n';
 import type { ExtensionTab, SidebarListVisibilityEntry, TagFilterItem } from '../shared/types';
 import { simulateUserClick } from './DomBridge';
+import { isAllTasksBoardReady, NATIVE_LISTS_SCROLLER } from './NativeBoard';
 import type { ThemeAdapter } from './ThemeAdapter';
 import { Icons } from '../ui/icons';
 import { bindTagColor } from '../ui/tagColors';
 
 const STARRED_LABELS = new Set(['помеченные', 'starred', 'избранные']);
 const ALL_TASKS_LABELS = new Set(['все задачи', 'all tasks']);
+const CURRENT_TAB = '[aria-current="true"], [aria-current="page"], [aria-selected="true"]';
+const ALL_TASKS_TIMEOUT_MS = 5000;
 const CUSTOM_TABS = [
   { id: 'search', setting: 'showSearchTab', icon: Icons.filterSearch },
   { id: 'lists', setting: 'showListsTab', icon: Icons.list },
@@ -59,6 +62,12 @@ export class Navigation {
     previous: HTMLElement;
     timerId: number;
   } | null = null;
+  private pendingCustomSwitch: {
+    tab: NonNullable<ExtensionTab>;
+    notify: boolean;
+    observer: MutationObserver;
+    timerId: number;
+  } | null = null;
   private started = false;
 
   constructor(
@@ -67,6 +76,7 @@ export class Navigation {
     private readonly onListVisibilityChange?: (entries: SidebarListVisibilityEntry[] | null) => void,
     private readonly onWorkspaceCheck?: () => void,
     private readonly onTagToggle?: (tag: string) => void,
+    private readonly onSwitchError?: () => void,
   ) {}
 
   start(): void {
@@ -120,6 +130,7 @@ export class Navigation {
       this.listVisibilityRafId = null;
     }
     this.lastListVisibilitySignature = '';
+    this.cancelCustomSwitch();
     this.clearPendingNativeSwitch();
     this.sidebarClickAbort?.abort();
     this.sidebarClickAbort = null;
@@ -145,6 +156,28 @@ export class Navigation {
   }
 
   setActiveTab(tab: ExtensionTab, notify = true, deferUndim = false): void {
+    if (tab !== null && this.started) {
+      if (this.pendingCustomSwitch) {
+        // A second selection replaces the destination without another click on Google.
+        this.pendingCustomSwitch.tab = tab;
+        this.pendingCustomSwitch.notify = notify;
+        return;
+      }
+      const target = this.findAllTasksButton();
+      if (!target && !this.activeTab && !this.isAllTasksReady()) {
+        this.onSwitchError?.();
+        return;
+      }
+      if (this.activateNativeAllTasksTab(target)) {
+        this.waitForAllTasks(tab, notify);
+        return;
+      }
+    }
+    this.commitTab(tab, notify, deferUndim);
+  }
+
+  private commitTab(tab: ExtensionTab, notify: boolean, deferUndim = false): void {
+    this.cancelCustomSwitch();
     if (this.activeTab === tab) {
       return;
     }
@@ -173,6 +206,10 @@ export class Navigation {
     }
 
     this.visibilitySettings = { ...settings };
+
+    if (CUSTOM_TABS.some(({ id, setting }) => this.pendingCustomSwitch?.tab === id && !settings[setting])) {
+      this.cancelCustomSwitch();
+    }
 
     if (CUSTOM_TABS.some(({ id, setting }) => this.activeTab === id && !settings[setting])) {
       this.setActiveTab(null, true);
@@ -217,21 +254,62 @@ export class Navigation {
     this.renderTagFilterItems();
   }
 
-  /**
-   * Switches Google Tasks' native sidebar to "Все задачи" ("All tasks") if it is not already active.
-   * Returns true when a tab switch click was dispatched.
-   */
-  activateNativeAllTasksTab(): boolean {
-    const allTasks = this.findSidebarItemByLabels(ALL_TASKS_LABELS);
-    if (!allTasks) {
-      return false;
-    }
-    const target = allTasks.anchorButton;
-    if (target.getAttribute('aria-current') === 'true') {
-      return false;
-    }
+  private findAllTasksButton(): HTMLElement | null {
+    return this.getActiveSidebar()?.querySelector<HTMLElement>('[role="menuitem"][jsname="zTETae"]')
+      ?? this.findSidebarItemByLabels(ALL_TASKS_LABELS)?.anchorButton ?? null;
+  }
+
+  /** Also used by the native date/time picker when its task is missing. */
+  activateNativeAllTasksTab(target = this.findAllTasksButton()): boolean {
+    if (!target || target.matches(CURRENT_TAB)) return false;
     simulateUserClick(target);
     return true;
+  }
+
+  private isAllTasksReady(): boolean {
+    const selected = this.getSidebarListVisibility()?.filter(entry => entry.visible).length;
+    return isAllTasksBoardReady(selected);
+  }
+
+  private waitForAllTasks(tab: NonNullable<ExtensionTab>, notify: boolean): void {
+    // Keep the native board in layout until Google finishes rendering its rows.
+    // Register the pending selection after our own synchronous click so a real
+    // click on either native tab can cancel the wait.
+    document.documentElement.classList.add('gtt-opening-custom');
+    const check = () => {
+      const pending = this.pendingCustomSwitch;
+      if (pending && this.findAllTasksButton()?.matches(CURRENT_TAB) && this.isAllTasksReady()) {
+        this.commitTab(pending.tab, pending.notify);
+      }
+    };
+    const observer = new MutationObserver(check);
+    this.pendingCustomSwitch = {
+      tab,
+      notify,
+      observer,
+      timerId: window.setTimeout(() => {
+        this.cancelCustomSwitch();
+        this.onSwitchError?.();
+      }, ALL_TASKS_TIMEOUT_MS),
+    };
+    observer.observe(document.body, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: [
+        'aria-current', 'aria-selected', 'data-is-selected', 'data-task-list-id',
+        'role', 'tabindex', 'hidden', 'aria-hidden', 'inert', 'style', 'class',
+      ],
+    });
+    check();
+  }
+
+  private cancelCustomSwitch(): void {
+    if (!this.pendingCustomSwitch) return;
+    this.pendingCustomSwitch.observer.disconnect();
+    window.clearTimeout(this.pendingCustomSwitch.timerId);
+    this.pendingCustomSwitch = null;
+    document.documentElement.classList.remove('gtt-opening-custom');
   }
 
   /**
@@ -259,11 +337,15 @@ export class Navigation {
     // Fallback: locate sibling next to sidebar container
     if (this.attachedSidebar) {
       let current: HTMLElement | null = this.attachedSidebar;
-      while (current && current.parentElement && current.parentElement !== document.body) {
+      while (current?.parentElement) {
         const parent: HTMLElement = current.parentElement;
         const siblings = Array.from(parent.children) as HTMLElement[];
         for (const sibling of siblings) {
           if (sibling === current || sibling.contains(this.attachedSidebar)) {
+            continue;
+          }
+          // At body level, only the actual Google board can be a workspace.
+          if (parent === document.body && !sibling.querySelector(NATIVE_LISTS_SCROLLER)) {
             continue;
           }
           if (!this.isElementVisible(sibling)) {
@@ -790,7 +872,7 @@ export class Navigation {
     const activate = (event: Event) => {
       event.preventDefault();
       event.stopPropagation();
-      this.setActiveTab(tab, true);
+      this.setActiveTab(tab);
     };
 
     el.addEventListener('click', activate);
@@ -1018,11 +1100,9 @@ export class Navigation {
         const clickedNavItem = target.closest<HTMLElement>(
           '[role="menuitem"], [role="tab"], [aria-current], a, button',
         );
-        if (
-          clickedNavItem &&
-          this.isPrimaryNativeTabItem(clickedNavItem) &&
-          this.activeTab !== null
-        ) {
+        if (clickedNavItem && this.isPrimaryNativeTabItem(clickedNavItem)) {
+          this.cancelCustomSwitch();
+          if (this.activeTab === null) return;
           const previousCurrent = sidebar.querySelector<HTMLElement>(
             '[aria-current="true"]:not([data-gtt-nav-item])',
           );
@@ -1085,7 +1165,7 @@ export class Navigation {
         const parentEl = node.parentElement;
         if (
           parentEl &&
-          !parentEl.closest('.gtt-root') &&
+          !parentEl.closest('.gtt-root, [role="listbox"], [data-task-list-id][role="option"]') &&
           !parentEl.closest('[data-gtt-nav-item]') &&
           !parentEl.closest('[data-gtt-nav-list]') &&
           !parentEl.closest('[data-gtt-tags-section]')
@@ -1100,7 +1180,7 @@ export class Navigation {
     const ariaCandidates = searchRoot.querySelectorAll<HTMLElement>('[aria-label]');
     for (const el of ariaCandidates) {
       if (
-        el.closest('.gtt-root') ||
+        el.closest('.gtt-root, [role="listbox"], [data-task-list-id][role="option"]') ||
         el.closest('[data-gtt-nav-item]') ||
         el.closest('[data-gtt-nav-list]') ||
         el.closest('[data-gtt-tags-section]')

@@ -106,6 +106,7 @@ class GoogleTasksTagsApp {
       (tag) => {
         this.handleTagToggle(tag);
       },
+      () => this.showToast(t('nav.all_tasks_unavailable'), 'error'),
     );
 
     this.taskService = new TaskService(

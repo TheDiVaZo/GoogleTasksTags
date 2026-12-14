@@ -3,7 +3,7 @@ import { TagParser } from '../domain/TagParser';
 import type { GoogleTaskList, TaskItem, TaskSnapshot } from '../shared/types';
 import { BoardToolbar, type BoardToolbarOptions } from '../ui/BoardToolbar';
 import { collectCandidateDomIds } from './DomBridge';
-import { NativeBoard, NATIVE_COLUMN } from './NativeBoard';
+import { NativeBoard, NATIVE_COLUMN, NATIVE_LISTS_SCROLLER } from './NativeBoard';
 import type { NativeRow } from './NativeBoardTasks';
 import { i18n, t } from '../i18n/i18n';
 import { Icons } from '../ui/icons';
@@ -65,7 +65,7 @@ function findListsBoard(columns: readonly HTMLElement[]): { host: HTMLElement; c
   if (host) return { host, count: ids.size };
 
   // All lists can be unchecked while the native board is still open.
-  const empty = Array.from(document.querySelectorAll<HTMLElement>('.ieAuaf > .Hm4iQb'))
+  const empty = Array.from(document.querySelectorAll<HTMLElement>(NATIVE_LISTS_SCROLLER))
     .find(isVisibleBoardPart);
   return empty?.parentElement ? { host: empty.parentElement, count: 0 } : null;
 }

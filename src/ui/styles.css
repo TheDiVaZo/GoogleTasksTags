@@ -7,6 +7,17 @@
   display: none !important;
 }
 
+/* Avoid flashing the intermediate board while Google is still laying it out. */
+.gtt-opening-custom .ieAuaf > :is(.Hm4iQb, [data-gtt-native-lists-toolbar]) {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.gtt-opening-custom .ieAuaf::before {
+  content: "";
+  --gtt-accent: var(--gm3-sys-color-primary, #0b57d0);
+}
+
 .gtt-root[hidden],
 .gtt-root [hidden] {
   display: none !important;
@@ -1474,7 +1485,8 @@
   font-size: 13px;
 }
 
-.gtt-loading-bar {
+.gtt-loading-bar,
+.gtt-opening-custom .ieAuaf::before {
   position: absolute;
   top: 0;
   left: 0;
