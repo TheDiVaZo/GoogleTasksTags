@@ -67,6 +67,12 @@
             values described below can contain information from your tasks.
           </li>
           <li>
+            <strong>Tasks by List.</strong> The extension groups tasks by their list IDs and reads
+            the order and visibility of lists from the Google Tasks sidebar. It processes this
+            layout in memory. Choosing a different list from a task’s list badge moves the task
+            through the Google Tasks API.
+          </li>
+          <li>
             <strong>Tag names.</strong> The extension automatically caches discovered tag names and the time of the last scan in
             <code>chrome.storage.local</code> so the settings panel can open quickly. These names
             come from your descriptions and may contain personal information. Names remain in the
@@ -75,7 +81,8 @@
           </li>
           <li>
             <strong>Preferences and tag colors.</strong> Chrome’s storage permission lets the
-            extension save interface preferences and tag names with their chosen colors in
+            extension save interface preferences (including which tabs are visible) and tag names
+            with their chosen colors in
             <code>chrome.storage.sync</code>. Chrome may synchronize these values across devices
             using the same Chrome profile. If sync storage is unavailable, the extension uses
             <code>chrome.storage.local</code> and records pending changes locally. These preferences
@@ -96,9 +103,11 @@
           </li>
           <li>
             <strong>Filters and sorting.</strong> When you select <strong>Apply</strong>, the
-            extension saves rules separately for All Tasks, Tasks by Tags, and Task Filter in
-            <code>chrome.storage.sync</code>, with the same local fallback and Chrome profile
-            sharing as other preferences. Rules include the filter logic, text you enter in
+            extension saves filters separately for All Tasks, Tasks by List, Tasks by Tags, and Task
+            Filter. The last three views also save sorting rules. Google Tasks controls task order
+            in All Tasks. The extension stores rules in <code>chrome.storage.sync</code>, with the
+            same local fallback and Chrome profile sharing as other preferences.
+            Rules include the filter logic, text you enter in
             conditions, selected tag names and list IDs, dates, numbers, sort fields, directions,
             order of priority, and the option to hide empty columns. These values may contain
             personal information. They remain until you change or reset them. Unapplied edits stay
@@ -133,8 +142,9 @@
         </p>
         <ol>
           <li>
-            To clear saved rules, open the filter or sort menu in each view, choose
-            <strong>Reset</strong>, then <strong>Apply</strong>. If Chrome cannot save to sync
+            To clear saved rules, choose <strong>Reset</strong> and then <strong>Apply</strong> in
+            each view’s filter menu. Repeat this in each available sort menu.
+            If Chrome cannot save to sync
             storage, the reset applies locally. An older synced value can remain on other devices
             until you successfully save there or to sync storage.
           </li>
