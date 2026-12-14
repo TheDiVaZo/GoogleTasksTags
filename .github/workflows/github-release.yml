@@ -18,6 +18,8 @@ concurrency:
 jobs:
   release:
     runs-on: ubuntu-latest
+    outputs:
+      published_version: ${{ steps.publish.outputs.version }}
     steps:
       - uses: actions/checkout@v4
 
@@ -80,6 +82,7 @@ jobs:
           npm run package:github
 
       - name: Publish GitHub Release
+        id: publish
         if: steps.check.outputs.should_release == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -116,6 +119,7 @@ jobs:
             --target "${{ github.sha }}" \
             --title "TaskTags Extension ${TAG}" \
             --notes-file "$BODY_FILE"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
           rm -f "$BODY_FILE"
 
       - name: Upload release archive artifact
@@ -124,3 +128,15 @@ jobs:
         with:
           name: ${{ steps.check.outputs.asset_name }}
           path: release/${{ steps.check.outputs.asset_name }}
+
+  publish-cws:
+    needs: release
+    if: github.ref == 'refs/heads/master' && needs.release.outputs.published_version != ''
+    permissions:
+      contents: read
+    uses: ./.github/workflows/publish-cws.yml
+    with:
+      version: ${{ needs.release.outputs.published_version }}
+    secrets:
+      GTT_OAUTH_CLIENT_ID: ${{ secrets.GTT_OAUTH_CLIENT_ID }}
+      CWS_SERVICE_ACCOUNT_JSON: ${{ secrets.CWS_SERVICE_ACCOUNT_JSON }}

@@ -149,15 +149,20 @@ npm test
 
 ## Автодеплой в Chrome Web Store (GitHub Actions + API v2)
 
-В репозитории настроены два workflow:
-- `.github/workflows/ci.yml` — проверка типов, тестов и сборки ZIP на каждый push/PR.
-- `.github/workflows/publish-cws.yml` — сборка production ZIP и автоматическая загрузка/публикация через **Chrome Web Store API v2** по тегу `v*` (например, `v1.0.1`) или кнопке **Run workflow** в GitHub Actions.
+- `ci.yml` проверяет типы, тесты и сборку ZIP при отправке изменений и в pull request.
+- `github-release.yml` создаёт GitHub Release при изменении версии в `manifest.json` на ветке `master`. После создания релиза он напрямую вызывает `publish-cws.yml` для того же коммита и версии. Если релиз уже существует, повторной отправки в магазин не будет.
+- `publish-cws.yml` собирает отдельный ZIP без поля `key` и отправляет его на проверку через Chrome Web Store API v2. Этот workflow также запускается при ручной отправке тега `v*`.
+
+Чтобы повторить отправку без нового релиза, откройте **Actions → Publish to Chrome Web Store → Run workflow**. Выберите ветку с нужным кодом. Поле `version` меняет только номер версии в сборке. Если оставить его пустым, для ветки используется версия из `manifest.json`. Включите `upload_only`, если нужно только загрузить черновик.
+
+Если загрузка прошла, а отправка на проверку вернула `INVALID_ITEM_METADATA`, откройте [панель разработчика Chrome Web Store](https://chrome.google.com/webstore/devconsole/), исправьте указанные там ошибки и отправьте загруженный черновик на проверку.
 
 Необходимые настройки в **GitHub → Settings → Secrets and variables → Actions**:
 - **Secrets**:
   - `GTT_OAUTH_CLIENT_ID` — OAuth 2.0 Client ID (тип Chrome Extension) для Google Tasks API.
   - `CWS_SERVICE_ACCOUNT_JSON` — JSON-ключ сервисного аккаунта Google Cloud, привязанного в Chrome Web Store Developer Dashboard (в одну строку или как есть).
 - **Variables**:
+  - `GTT_EXTENSION_KEY` — публичный ключ расширения для сборки GitHub Release с постоянным идентификатором.
   - `CWS_PUBLISHER_ID` — Publisher ID (UUID из раздела *Account* в Chrome Web Store Developer Dashboard).
   - `CWS_EXTENSION_ID` — 32-символьный ID расширения в Chrome Web Store.
 
