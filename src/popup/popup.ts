@@ -11,6 +11,7 @@ import {
   isStarredGrouping,
 } from '../settings/settingsSchema';
 import { SettingsStore } from '../settings/SettingsStore';
+import { DefaultListSetting } from './DefaultListSetting';
 import { TabSettings } from './TabSettings';
 import { TagSettings } from './TagSettings';
 
@@ -38,6 +39,7 @@ const POPUP_DETECT_OPTIONS = { includePageLocale: false } as const;
 class PopupController {
   private readonly tags = new TagSettings();
   private readonly store = new SettingsStore();
+  private readonly defaultList = new DefaultListSetting(id => { void this.updateSetting({ defaultListId: id }); });
   private readonly checkboxes = new Map<BooleanSettingKey, HTMLInputElement>();
   private readonly tabs = new TabSettings(
     () => this.store.get(),
@@ -75,6 +77,7 @@ class PopupController {
     const settings = await this.store.load();
     this.render(settings);
     this.tags.start();
+    void this.defaultList.load();
 
     window.addEventListener('unload', () => {
       this.unsubscribeStore?.();
@@ -182,6 +185,7 @@ class PopupController {
     }
 
     this.tabs.render(settings);
+    this.defaultList.render(settings.defaultListId);
     this.starredGrouping.value = settings.starredGrouping;
     this.starredGrouping.disabled = !settings.replaceStarredBoard;
     this.starredGroupingRow.classList.toggle('is-disabled', !settings.replaceStarredBoard);

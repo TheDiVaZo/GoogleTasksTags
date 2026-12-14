@@ -98,6 +98,17 @@
             </select>
           </div>
 
+          <div class="setting-row setting-row-select">
+            <span class="setting-text">
+              <label class="setting-label" for="defaultListSelect" data-i18n="popup.setting.defaultList.label">
+                Default list
+              </label>
+              <span class="setting-desc" id="defaultListHint" role="status"></span>
+            </span>
+            <select id="defaultListSelect" class="setting-select" aria-describedby="defaultListHint" disabled></select>
+            <button type="button" class="reset-btn" id="retryDefaultList" hidden></button>
+          </div>
+
           <label class="setting-row">
             <span class="setting-text">
               <span class="setting-label" data-i18n="popup.setting.showSidebarTagsSection.label">

@@ -127,6 +127,22 @@ describe('navigation settings', () => {
 });
 
 describe('SettingsStore', () => {
+  it('preserves the selected list ID independently of display preferences and resets to automatic', async () => {
+    expect(sanitizeSettings({ defaultListId: 42 }).defaultListId).toBe('');
+    const adapter = createMemoryAdapter();
+    adapter.data.set(SETTINGS_STORAGE_KEY, { showListBadge: false });
+    const store = new SettingsStore(adapter);
+    expect((await store.load()).defaultListId).toBe('');
+    const changed = vi.fn();
+    store.subscribe(changed);
+    await store.update({ defaultListId: 'list-b' });
+    expect(changed).toHaveBeenCalledWith(expect.objectContaining({ defaultListId: 'list-b' }));
+    await store.update({ showListBadge: true });
+    const reopened = new SettingsStore(adapter);
+    expect((await reopened.load()).defaultListId).toBe('list-b');
+    expect((await reopened.reset()).defaultListId).toBe('');
+  });
+
   it('enables the All tasks editor by default and saves its visibility independently of tags', async () => {
     const adapter = createMemoryAdapter();
     adapter.data.set(SETTINGS_STORAGE_KEY, { showNativeTags: false });

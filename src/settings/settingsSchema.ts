@@ -13,6 +13,7 @@ export function isStarredGrouping(value: unknown): value is StarredGrouping {
 export interface ExtensionSettings {
   // General
   language: LanguageSetting;
+  defaultListId: string;
   showListBadge: boolean;
   showListBadgeIcon: boolean;
   persistHiddenTags: boolean;
@@ -36,6 +37,7 @@ export const LAST_TAB_STORAGE_KEY = 'gtt_last_tab_v1';
 
 export const DEFAULT_SETTINGS: Readonly<ExtensionSettings> = Object.freeze({
   language: 'auto',
+  defaultListId: '',
   tabs: DEFAULT_TABS,
   startupTab: 'google',
   showNativeTags: true,
@@ -68,6 +70,7 @@ export function sanitizeSettings(raw: unknown): ExtensionSettings {
 
   return {
     language,
+    defaultListId: typeof obj.defaultListId === 'string' ? obj.defaultListId.trim() : DEFAULT_SETTINGS.defaultListId,
     tabs,
     startupTab: sanitizeStartupTab(obj.startupTab, tabs),
     showNativeTags: readBool(obj, 'showNativeTags'),
@@ -107,6 +110,7 @@ export function sanitizeHiddenTags(raw: unknown): string[] {
 export function areSettingsEqual(a: ExtensionSettings, b: ExtensionSettings): boolean {
   return (
     a.language === b.language &&
+    a.defaultListId === b.defaultListId &&
     a.startupTab === b.startupTab &&
     a.tabs.length === b.tabs.length &&
     a.tabs.every(({ id, visible }, i) => b.tabs[i]?.id === id && b.tabs[i]?.visible === visible) &&
