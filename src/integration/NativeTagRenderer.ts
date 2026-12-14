@@ -143,6 +143,7 @@ export class NativeTagRenderer {
     showNativeListsToolbar: true,
   };
   private lastDomTagsSignature = '';
+  private readonly tagOwners = new WeakMap<HTMLElement, { taskEl: HTMLElement; taskId: string }>();
   private readonly pendingTagOverrides = new Map<string, PendingTagOverride>();
   private readonly staleNativeTags = new Map<string, Set<string>>();
 
@@ -177,7 +178,14 @@ export class NativeTagRenderer {
 
     this.observer = new MutationObserver((mutations) => {
       for (const mutation of mutations) {
-        if (isOnlyOwnTagMutation(mutation)) {
+        // Google can remove just our tag row on focus, star or menu changes.
+        // Repair every removal before paint, even if another record queued a full sync.
+        if (mutation.type === 'childList') {
+          for (const node of mutation.removedNodes) {
+            if (node instanceof HTMLElement && !node.parentNode) this.restoreTagRow(node);
+          }
+        }
+        if (this.rafId !== null || isOnlyOwnTagMutation(mutation)) {
           continue;
         }
         const target =
@@ -209,7 +217,6 @@ export class NativeTagRenderer {
           continue;
         }
         this.scheduleSync();
-        break;
       }
     });
 
@@ -533,7 +540,25 @@ export class NativeTagRenderer {
     return this.board?.tasks.getTags(taskId) ?? this.options.getFallbackTagsByTaskId?.(taskId);
   }
 
-  private syncParentTaskElement(taskEl: HTMLElement, taskId: string, tags: string[]): void {
+  private restoreTagRow(node: HTMLElement): void {
+    const owner = this.tagOwners.get(node);
+    if (!owner) return;
+    const { taskEl, taskId } = owner;
+    if (
+      !taskEl.isConnected || taskEl.dataset.taskId?.trim() !== taskId ||
+      taskEl.closest('.gtt-root') || taskEl.parentElement?.closest('[data-task-id]') ||
+      this.isSubtaskElement(taskEl)
+    ) {
+      this.scheduleSync();
+      return;
+    }
+    const { tags } = this.resolveTagsForElement(taskEl, taskId);
+    this.syncParentTaskElement(taskEl, taskId, tags, node);
+  }
+
+  private syncParentTaskElement(
+    taskEl: HTMLElement, taskId: string, tags: string[], detached?: HTMLElement,
+  ): void {
     const showTags = taskEl.closest(NATIVE_COLUMN) ? this.settings.showNativeTags : this.settings.showStarredTags;
     if (!showTags) {
       if (getActiveTagPickerKey() === `native:${taskId}`) closeActiveTagPicker();
@@ -550,20 +575,32 @@ export class NativeTagRenderer {
 
     const mount = this.findMountTarget(taskEl);
     if (!mount) {
+      if (detached) this.scheduleSync();
       return;
     }
 
     const tagsKey = `${i18n.getLocale()}|${tags.join('\0')}|${canEditTags ? '1' : '0'}`;
-    const existing = taskEl.querySelector<HTMLElement>('[data-gtt-native-tags]');
-
-    if (existing && existing.parentElement === mount.parent && existing.dataset.gttTagsKey === tagsKey) {
-      existing.classList.toggle('gtt-theme-dark', this.isDarkTheme);
-      existing.classList.toggle('gtt-theme-light', !this.isDarkTheme);
-      existing.classList.toggle('gtt-native-tags-empty', tags.length === 0);
-      return;
+    const container = taskEl.querySelector<HTMLElement>('[data-gtt-native-tags]') ?? detached ?? document.createElement('div');
+    const owner = this.tagOwners.get(container);
+    // Cloned and recycled cards need fresh listeners even if their tags match.
+    if (owner?.taskEl === taskEl && owner.taskId === taskId && container.dataset.gttTagsKey === tagsKey) {
+      container.classList.toggle('gtt-theme-dark', this.isDarkTheme);
+      container.classList.toggle('gtt-theme-light', !this.isDarkTheme);
+      container.classList.toggle('gtt-native-tags-empty', tags.length === 0);
+    } else {
+      this.renderTags(container, taskEl, taskId, tags, tagsKey);
+      this.tagOwners.set(container, { taskEl, taskId });
     }
 
-    const container = existing ?? document.createElement('div');
+    if (container.parentElement !== mount.parent) {
+      if (mount.afterElement) mount.afterElement.insertAdjacentElement('afterend', container);
+      else mount.parent.appendChild(container);
+    }
+  }
+
+  private renderTags(
+    container: HTMLElement, taskEl: HTMLElement, taskId: string, tags: string[], tagsKey: string,
+  ): void {
     container.className = this.isDarkTheme
       ? 'gtt-native-tags gtt-theme-dark'
       : 'gtt-native-tags gtt-theme-light';
@@ -632,14 +669,6 @@ export class NativeTagRenderer {
     }
 
     container.replaceChildren(fragment);
-
-    if (mount.afterElement && mount.afterElement.parentElement === mount.parent) {
-      if (container.previousElementSibling !== mount.afterElement) {
-        mount.afterElement.insertAdjacentElement('afterend', container);
-      }
-    } else if (container.parentElement !== mount.parent) {
-      mount.parent.appendChild(container);
-    }
   }
 
   private openTagPickerForNativeTask(
@@ -987,7 +1016,8 @@ export class NativeTagRenderer {
   }
 
   private removeTagsContainer(taskEl: HTMLElement): void {
-    taskEl.querySelectorAll('[data-gtt-native-tags], [data-gtt-tag-picker]').forEach((el) => {
+    taskEl.querySelectorAll<HTMLElement>('[data-gtt-native-tags], [data-gtt-tag-picker]').forEach((el) => {
+      this.tagOwners.delete(el);
       el.remove();
     });
     delete taskEl.dataset.gttPickerOpen;
