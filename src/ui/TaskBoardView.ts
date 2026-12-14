@@ -8,6 +8,7 @@ import { TaskGroupingService } from '../domain/TaskGroupingService';
 import { t } from '../i18n/i18n';
 import { V1_TASK_CAPABILITIES, type TaskTreeNode } from '../shared/types';
 import { BoardToolbar, type BoardToolbarOptions } from './BoardToolbar';
+import { BoardScroll } from './BoardScroll';
 import { Icons } from './icons';
 import type { ColumnTarget } from './ColumnManager';
 import type { TaskEditHandler } from './TaskCard';
@@ -48,6 +49,9 @@ export class TaskBoardView {
   private readonly toolbarStatus = document.createElement('span');
   private readonly refreshBtn = document.createElement('button');
   private readonly boardHost = document.createElement('div');
+  private readonly scroll = new BoardScroll(this.boardHost);
+  private lastQuery = '';
+  private lastGrouping?: BoardGrouping;
   // Each view survives tab switches. Collapse choices never enter saved board settings.
   private readonly collapsedGroups = new Set<string>();
   private controls: BoardToolbar;
@@ -68,8 +72,8 @@ export class TaskBoardView {
     this.applyStaticTexts();
   }
 
-  getElement(): HTMLElement {
-    return this.root;
+  onTagRenamed(from: string, to: string): void {
+    if (this.lastGrouping === 'tags') this.scroll.renameColumn('tag:' + from, 'tag:' + to);
   }
 
   isTaskVisible(listId: string, taskId: string): boolean {
@@ -133,18 +137,25 @@ export class TaskBoardView {
     return controls;
   }
 
-  update(): void {
+  update(slot?: HTMLElement): void {
+    // Settings can change behind a native tab. Hidden columns have no scroll range.
+    if (!slot && this.root.isConnected && this.root.closest('[hidden]')) return;
     // A sync or a pending task save can finish while the user is editing a name.
     const input = this.boardHost.querySelector<HTMLInputElement>('.gtt-column-name-input:focus');
     if (input) {
       input.addEventListener('blur', this.updateAfterRename, { once: true });
       return;
     }
+    const mounting = slot && slot.firstElementChild !== this.root;
+    if (!mounting) this.scroll.capture();
     this.controls.update();
     const { board, store } = this.props;
     const tree = store.getTaskTree();
     const settings = board.getSettings();
     const query = board.getQuery();
+    const resetScroll = this.lastQuery !== query || this.lastGrouping !== this.display.grouping;
+    this.lastQuery = query;
+    this.lastGrouping = this.display.grouping;
     const matches = filterBoardView(tree, settings, BOARDS[board.id].systemFilters(query));
     const expanded = new Set(matches.filter(m => m.matchedInSubtask).map(m => m.node));
     const filtered = !!query.trim() || countFilters(settings.filters) > 0;
@@ -156,6 +167,8 @@ export class TaskBoardView {
       const key = this.display.grouping === 'tags' ? 'column.tags.count_title' : 'column.list.count_title';
       this.toolbarStatus.textContent = t(key, { number: columns.length });
     }
+    // Detached elements cannot scroll. Mount before restoring this board's positions.
+    if (mounting) slot.replaceChildren(this.root);
     if (!columns.length) {
       const showGuide = board.id === 'tags' && !filtered && !tree.some(node => node.task.tags.length);
       const empty = showGuide ? this.renderEmptyGuide() : document.createElement('div');
@@ -164,7 +177,7 @@ export class TaskBoardView {
         empty.textContent = emptyMessage;
       }
       empty.append(this.createTaskButton());
-      this.boardHost.replaceChildren(empty);
+      this.scroll.replace(empty, new Map(), true);
       return;
     }
 
@@ -172,6 +185,7 @@ export class TaskBoardView {
     // The list picker must still offer lists hidden in the sidebar.
     const availableLists = store.getSnapshot().lists;
     const fragment = document.createDocumentFragment();
+    const bodies = new Map<string, HTMLElement>();
     for (const group of columns) {
       const { key, title, tag, nodes } = group;
       const column = new TaskColumn({
@@ -196,8 +210,9 @@ export class TaskBoardView {
         onNotify: this.props.onNotify,
       });
       fragment.append(column.render());
+      bodies.set(key, column.body);
     }
-    this.boardHost.replaceChildren(fragment);
+    this.scroll.replace(fragment, bodies, resetScroll);
   }
 
   private readonly updateAfterRename = (): void => {

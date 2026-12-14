@@ -38,6 +38,8 @@ export interface TaskColumnProps {
  * Preserves the order selected on the board, including explicitly requested completed tasks.
  */
 export class TaskColumn {
+  readonly body = document.createElement('div');
+
   constructor(private readonly props: TaskColumnProps) {}
 
   render(): HTMLElement {
@@ -95,7 +97,7 @@ export class TaskColumn {
     section.append(header, this.props.createButton);
 
     // Scrollable body
-    const body = document.createElement('div');
+    const { body } = this;
     body.className = 'gtt-column-body';
 
     const renderCards = (rows: readonly TaskTreeNode[]): HTMLElement => {

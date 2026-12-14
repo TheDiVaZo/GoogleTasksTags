@@ -350,6 +350,10 @@ class GoogleTasksTagsApp {
       return;
     }
     if (event.type !== 'TAGS_CHANGED' && event.type !== 'TASKS_PATCHED') return;
+    if (event.type === 'TAGS_CHANGED' && event.complete && !event.merged && event.to) {
+      // Applying the change synchronously redraws the active view under the new tag name.
+      for (const view of Object.values(this.views)) view.onTagRenamed(event.from, event.to);
+    }
     const previous = this.repository.applyRemoteChanges(event);
     if (event.type === 'TASKS_PATCHED') {
       const stale = previous.filter(old => !old.parent &&
@@ -855,11 +859,7 @@ class GoogleTasksTagsApp {
       return;
     }
 
-    const view = this.views[tab];
-    view.update();
-    if (this.viewSlotEl.firstElementChild !== view.getElement()) {
-      this.viewSlotEl.replaceChildren(view.getElement());
-    }
+    this.views[tab].update(this.viewSlotEl);
   }
 
   private showToast(message: string, tone: 'info' | 'error' = 'info'): void {
