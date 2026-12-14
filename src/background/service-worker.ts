@@ -1,23 +1,31 @@
 import { i18n, t } from '../i18n/i18n';
-import { TagParser } from '../domain/TagParser';
 import { SettingsStore } from '../settings/SettingsStore';
-import type { BackgroundRequest, BackgroundResponse } from '../shared/messages';
+import type { BackgroundRequest, BackgroundResponse, BoardChangeEvent } from '../shared/messages';
 import { AuthError, getAuthToken } from './auth';
 import { GoogleTasksApiClient, GoogleTasksApiError } from './googleTasksApi';
 import { TagManager } from './TagManager';
 
 const apiClient = new GoogleTasksApiClient();
-const tagManager = new TagManager(apiClient, event => {
+const tagManager = new TagManager(apiClient, broadcastChanges);
+const settingsStore = new SettingsStore();
+
+// Only this extension's Tasks content scripts receive the update. The caller
+// already gets its own confirmed task in the response to PATCH_TASK.
+function broadcastChanges(event: BoardChangeEvent, senderTabId?: number): void {
   void chrome.tabs.query({}).then(tabs => {
-    for (const tab of tabs) {
-      if (tab.id !== undefined) {
-        // Only tabs with our Tasks content script can receive the event.
-        void chrome.tabs.sendMessage(tab.id, event).catch(() => {});
+    for (const { id } of tabs) {
+      if (id !== undefined && id !== senderTabId) {
+        void chrome.tabs.sendMessage(id, event).catch(() => {});
       }
     }
-  });
-});
-const settingsStore = new SettingsStore();
+  }).catch(() => {});
+}
+
+async function deleteTask(listId: string, taskId: string, etag?: string, senderTabId?: number): Promise<void> {
+  await apiClient.deleteTask(listId, taskId, etag);
+  tagManager.recordDeletion(listId, taskId);
+  broadcastChanges({ type: 'TASK_DELETED', listId, taskId }, senderTabId);
+}
 
 settingsStore.startSyncListener();
 settingsStore.subscribe((settings) => {
@@ -39,7 +47,7 @@ function ensureLocaleReady(): Promise<void> {
   return localeInitPromise;
 }
 
-async function handleRequest(message: BackgroundRequest): Promise<BackgroundResponse> {
+async function handleRequest(message: BackgroundRequest, senderTabId?: number): Promise<BackgroundResponse> {
   await ensureLocaleReady();
   try {
     switch (message.type) {
@@ -54,7 +62,9 @@ async function handleRequest(message: BackgroundRequest): Promise<BackgroundResp
       case 'FETCH_TASK_LISTS':
         return { ok: true, data: await apiClient.listTaskLists() };
       case 'FETCH_ALL_TASKS': {
-        const data = await tagManager.fetchVisibleTasks();
+        // Native list operations bypass the worker's write handlers.
+        if (message.force) tagManager.invalidateListMembership();
+        const data = await tagManager.fetchVisibleTasks(message.force);
         return { ok: true, data };
       }
       case 'GET_TASK':
@@ -68,14 +78,16 @@ async function handleRequest(message: BackgroundRequest): Promise<BackgroundResp
         return { ok: true, data: await tagManager.change(message.from, message.to, message.confirmation) };
       case 'PATCH_TASK': {
         const updated = await apiClient.patchTask(message.listId, message.taskId, message.patch, message.etag);
-        if (message.patch.notes !== undefined && !updated.parent) {
-          await tagManager.remember(TagParser.extractTags(updated.notes)).catch(() => {});
-        }
+        await tagManager.recordTask(message.listId, updated);
+        broadcastChanges({
+          type: 'TASKS_PATCHED',
+          changed: [{ listId: message.listId, taskId: message.taskId, task: updated }],
+        }, senderTabId);
         return { ok: true, data: updated };
       }
       case 'CREATE_TASK': {
         const created = await apiClient.createTask(message.listId, message.task);
-        await tagManager.remember(TagParser.extractTags(created.notes)).catch(() => {});
+        await tagManager.recordTask(message.listId, created);
         return { ok: true, data: created };
       }
       case 'CREATE_SUBTASK': {
@@ -85,10 +97,11 @@ async function handleRequest(message: BackgroundRequest): Promise<BackgroundResp
           message.parentTaskId,
           message.previousTaskId,
         );
+        await tagManager.recordTask(message.listId, created);
         return { ok: true, data: created };
       }
       case 'DELETE_TASK': {
-        await apiClient.deleteTask(message.listId, message.taskId, message.etag);
+        await deleteTask(message.listId, message.taskId, message.etag, senderTabId);
         return { ok: true, data: { deleted: true } };
       }
       case 'MOVE_TASK': {
@@ -98,10 +111,14 @@ async function handleRequest(message: BackgroundRequest): Promise<BackgroundResp
           message.destinationListId,
           message.etag,
         );
+        await tagManager.recordTask(message.destinationListId, moved, {
+          listId: message.sourceListId, taskId: message.taskId,
+        });
         return { ok: true, data: moved };
       }
       case 'CREATE_TASK_LIST': {
         const createdList = await apiClient.createTaskList(message.title);
+        tagManager.invalidateVisible();
         return { ok: true, data: createdList };
       }
       default: {
@@ -124,7 +141,7 @@ async function handleRequest(message: BackgroundRequest): Promise<BackgroundResp
   }
 }
 
-chrome.runtime.onMessage.addListener((message: BackgroundRequest, _sender, sendResponse) => {
-  handleRequest(message).then(sendResponse);
+chrome.runtime.onMessage.addListener((message: BackgroundRequest, sender, sendResponse) => {
+  handleRequest(message, sender.tab?.id).then(sendResponse);
   return true;
 });

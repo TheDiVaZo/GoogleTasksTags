@@ -20,7 +20,7 @@ export type BackgroundRequest =
   | { type: 'AUTH_CHECK' }
   | { type: 'AUTH_SIGN_IN' }
   | { type: 'FETCH_TASK_LISTS' }
-  | { type: 'FETCH_ALL_TASKS' }
+  | { type: 'FETCH_ALL_TASKS'; force?: boolean }
   | { type: 'GET_TASK'; listId: string; taskId: string }
   | { type: 'GET_TAGS'; refresh?: boolean }
   | { type: 'SET_TAG_COLOR'; tag: string; color: string | null }
@@ -75,8 +75,20 @@ export interface TagChangeEvent {
   to: string | null;
   complete: boolean;
   merged: boolean;
-  changed: Array<{ listId: string; taskId: string }>;
+  changed: TaskUpdate[];
 }
+
+export interface TaskUpdate {
+  listId: string;
+  taskId: string;
+  /** Omitted for archived tasks that are not part of the visible snapshot. */
+  task?: GoogleTaskRaw;
+}
+
+export type TaskChangeEvent = TagChangeEvent | { type: 'TASKS_PATCHED'; changed: TaskUpdate[] };
+
+export type BoardChangeEvent = TaskChangeEvent
+  | { type: 'TASK_DELETED'; listId: string; taskId: string };
 
 export type BackgroundErrorCode = 'AUTH_REQUIRED' | 'API_ERROR' | 'CONFIG_ERROR' | 'CONFLICT';
 

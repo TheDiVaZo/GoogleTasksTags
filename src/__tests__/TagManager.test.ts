@@ -21,6 +21,12 @@ function area(data: Record<string, unknown> = {}) {
   };
 }
 
+function signal() {
+  let resolve!: () => void;
+  const promise = new Promise<void>(done => { resolve = done; });
+  return { promise, resolve };
+}
+
 function fixture() {
   const local = area({ [TAG_NAMES_KEY]: ['unused'] });
   const sync = area({
@@ -58,6 +64,39 @@ function fixture() {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('tag catalog and metadata', () => {
+  it('saves colors in order during a full scan and shares concurrent scans', async () => {
+    const { manager, fetchAllTasks, tasksByList } = fixture();
+    const started = signal();
+    const release = signal();
+    fetchAllTasks.mockImplementationOnce(async () => {
+      started.resolve();
+      await release.promise;
+      return { lists: [], tasksByList };
+    });
+    const loading = manager.list();
+    await started.promise;
+    const duplicate = manager.list(true);
+    await Promise.all([
+      manager.setColor('a', '#112233'), manager.setColor('b', '#abcdef'), manager.setColor('a', '#445566'),
+    ]);
+    const colors = await loadMetadata();
+    expect(colors.get('a')?.getProperty(TagProperty.COLOR)).toBe('#445566');
+    expect(colors.get('b')?.getProperty(TagProperty.COLOR)).toBe('#ABCDEF');
+    release.resolve();
+    expect(await loading).toEqual(await duplicate);
+    expect(fetchAllTasks).toHaveBeenCalledExactlyOnceWith(true);
+  });
+
+  it('shares visible reads across tabs, allows force reloads and forgets failed reads', async () => {
+    const { manager, fetchAllTasks } = fixture();
+    fetchAllTasks.mockRejectedValueOnce(new Error('offline'));
+    await expect(Promise.all([manager.fetchVisibleTasks(), manager.fetchVisibleTasks()]))
+      .rejects.toThrow('offline');
+    expect(fetchAllTasks).toHaveBeenCalledTimes(1);
+    await Promise.all([manager.fetchVisibleTasks(), manager.fetchVisibleTasks(true)]);
+    expect(fetchAllTasks).toHaveBeenCalledTimes(3);
+  });
+
   it('preserves unused names, filters children/deleted tasks and avoids repeated scans', async () => {
     const { manager, local, fetchAllTasks } = fixture();
     expect((await manager.list()).sort()).toEqual(['a', 'archived', 'b', 'unused']);
@@ -89,6 +128,164 @@ describe('tag catalog and metadata', () => {
 });
 
 describe('global tag changes', () => {
+  it('previews from a warm index, rechecks before writing, and sends only visible task bodies', async () => {
+    const { manager, fetchAllTasks, tasksByList, notify, local } = fixture();
+    await manager.list();
+    const catalogReads = vi.spyOn(local, 'get');
+    const preview = await manager.change('a', null);
+    if (preview.kind !== 'confirm') throw new Error('Missing confirmation');
+    expect(preview.count).toBe(3);
+    expect(await manager.change('a', 'b')).toMatchObject({ kind: 'confirm', count: 3 });
+    expect(fetchAllTasks).toHaveBeenCalledExactlyOnceWith(true);
+    expect(catalogReads).not.toHaveBeenCalled();
+    expect(await manager.change('a', null, preview.confirmation)).toEqual({ kind: 'done', count: 3, failed: 0 });
+    expect(fetchAllTasks).toHaveBeenCalledTimes(2);
+    expect(notify.mock.calls[0]?.[0].changed).toContainEqual({
+      listId: 'first', taskId: '1', task: tasksByList.first![0],
+    });
+    expect(notify.mock.calls[0]?.[0].changed).toContainEqual({ listId: 'second', taskId: '4' });
+    expect(Object.keys(local.data).sort()).toEqual([TAG_NAMES_KEY, 'gtt_tag_scan_v1'].sort());
+    expect(await manager.change('b', null)).toMatchObject({ kind: 'confirm', count: 1 });
+    expect(fetchAllTasks).toHaveBeenCalledTimes(2);
+  });
+
+  it('updates the index for inserts, moves, edits and deletions, and expires it after five minutes', async () => {
+    const { manager, fetchAllTasks } = fixture();
+    await manager.list();
+    const task = { id: '1', notes: ':tags:a', status: 'needsAction' } as const;
+    await manager.recordTask('second', task);
+    await manager.recordTask('second', { ...task, id: 'child', parent: '1' });
+    expect(await manager.change('a', null)).toMatchObject({ count: 4 });
+    await manager.recordTask('first', { ...task, id: 'moved' }, { listId: 'second', taskId: '1' });
+    await manager.recordTask('first', { ...task, notes: ':tags:new' });
+    manager.recordDeletion('first', 'moved');
+    expect(await manager.change('a', null)).toMatchObject({ count: 2 });
+    expect(await manager.change('new', null)).toMatchObject({ count: 1 });
+    expect(fetchAllTasks).toHaveBeenCalledTimes(1);
+    const now = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 300_001);
+    try {
+      expect(await manager.change('a', null)).toMatchObject({ count: 3 });
+      expect(fetchAllTasks).toHaveBeenCalledTimes(2);
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  it('uses a new scan if an individual edit changes membership while confirming', async () => {
+    const { manager, tasksByList, patchTask, local } = fixture();
+    const preview = await manager.change('a', null);
+    if (preview.kind !== 'confirm') throw new Error('Missing confirmation');
+    const started = signal();
+    const release = signal();
+    const read = local.get;
+    vi.spyOn(local, 'get').mockImplementationOnce(async keys => {
+      started.resolve();
+      await release.promise;
+      return read(keys);
+    });
+    const pending = manager.change('a', null, preview.confirmation);
+    await started.promise;
+    const task = { id: 'late', status: 'needsAction', notes: ':tags:a' } as const;
+    tasksByList.first!.push(task);
+    const edited = manager.recordTask('first', task);
+    release.resolve();
+    await edited;
+    expect(await pending).toMatchObject({ kind: 'confirm', count: 4 });
+    expect(patchTask).not.toHaveBeenCalled();
+  });
+
+  it('preserves concurrent colors and names while a rename is waiting for Google', async () => {
+    const { manager, patchTask, tasksByList, local } = fixture();
+    const started = signal();
+    const release = signal();
+    patchTask.mockImplementationOnce(async (_list, _id, patch) => {
+      started.resolve();
+      await release.promise;
+      return Object.assign(tasksByList.first![0]!, patch);
+    });
+    const rename = manager.change('a', 'work');
+    await started.promise;
+    await manager.setColor('a', '#123456');
+    await manager.setColor('b', '#654321');
+    await manager.recordTask('first', { id: 'new', status: 'needsAction', notes: ':tags:another' });
+    release.resolve();
+    expect(await rename).toEqual({ kind: 'done', count: 3, failed: 0 });
+    const saved = await loadMetadata();
+    expect(saved.get('work')?.getProperty(TagProperty.COLOR)).toBe('#123456');
+    expect(saved.get('b')?.getProperty(TagProperty.COLOR)).toBe('#654321');
+    expect(saved.has('a')).toBe(false);
+    expect(local.data[TAG_NAMES_KEY]).toContain('another');
+  });
+
+  it('discards an older visible response that overlaps a confirmed deletion', async () => {
+    const { manager, tasksByList, fetchAllTasks, local } = fixture();
+    const preview = await manager.change('a', null);
+    if (preview.kind !== 'confirm') throw new Error('Missing confirmation');
+    const started = signal();
+    const release = signal();
+    const stale = structuredClone(tasksByList);
+    fetchAllTasks.mockImplementationOnce(async () => {
+      started.resolve();
+      await release.promise;
+      return { lists: [], tasksByList: stale };
+    });
+    const reading = manager.fetchVisibleTasks();
+    await started.promise;
+    await manager.change('a', null, preview.confirmation);
+    release.resolve();
+    expect((await reading).tasksByList.first![0]!.notes).toBe('a\n:tags:b');
+    expect(local.data[TAG_NAMES_KEY]).not.toContain('a');
+    expect(await manager.list()).not.toContain('a');
+  });
+
+  it('does not re-index stale visible notes between two bulk PATCH responses', async () => {
+    const { manager, tasksByList, fetchAllTasks, patchTask, local } = fixture();
+    const preview = await manager.change('a', null);
+    if (preview.kind !== 'confirm') throw new Error('Missing confirmation');
+    const readStarted = signal();
+    const finishRead = signal();
+    const patchStarted = signal();
+    const finishPatch = signal();
+    const stale = structuredClone(tasksByList);
+    fetchAllTasks.mockImplementationOnce(async () => {
+      readStarted.resolve();
+      await finishRead.promise;
+      return { lists: [], tasksByList: stale };
+    });
+    patchTask.mockImplementationOnce(async (_list, _id, patch) => {
+      patchStarted.resolve();
+      await finishPatch.promise;
+      return Object.assign(tasksByList.first![0]!, patch);
+    });
+    const reading = manager.fetchVisibleTasks();
+    await readStarted.promise;
+    const deleting = manager.change('a', null, preview.confirmation);
+    await patchStarted.promise;
+    finishRead.resolve();
+    await reading;
+    finishPatch.resolve();
+    expect(await deleting).toEqual({ kind: 'done', count: 3, failed: 0 });
+    expect(await manager.list()).not.toContain('a');
+    expect(local.data[TAG_NAMES_KEY]).not.toContain('a');
+  });
+
+  it('retains a source tag independently added to a new task while the batch is running', async () => {
+    const { manager, tasksByList, patchTask, local, notify } = fixture();
+    const preview = await manager.change('a', null);
+    if (preview.kind !== 'confirm') throw new Error('Missing confirmation');
+    patchTask.mockImplementationOnce(async (_list, _id, patch) => {
+      const added = { id: 'extra', status: 'needsAction', notes: ':tags:a' } as const;
+      tasksByList.second!.push(added);
+      await manager.recordTask('second', added);
+      return Object.assign(tasksByList.first![0]!, patch);
+    });
+    expect(await manager.change('a', null, preview.confirmation)).toEqual({ kind: 'done', count: 3, failed: 1 });
+    expect(notify.mock.calls[0]?.[0].complete).toBe(false);
+    expect(local.data[TAG_NAMES_KEY]).toContain('a');
+    expect((await loadMetadata()).has('a')).toBe(true);
+    expect(await manager.change('a', null)).toMatchObject({ kind: 'confirm', count: 1 });
+  });
+
   it('renames immediately across lists, transferring metadata and visibility', async () => {
     const { manager, patchTask, local, sync, notify } = fixture();
     expect(await manager.change('a', 'Учёба')).toEqual({ kind: 'done', count: 3, failed: 0 });
