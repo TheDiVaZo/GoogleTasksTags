@@ -1,0 +1,223 @@
+import type { TaskService } from '../data/TaskService';
+import type { TaskStore } from '../data/TaskStore';
+import { BOARDS, type BoardGrouping } from '../domain/BoardDefinitions';
+import { applyBoardView, countFilters } from '../domain/BoardView';
+import { TaskGroupingService } from '../domain/TaskGroupingService';
+import { t } from '../i18n/i18n';
+import { V1_TASK_CAPABILITIES, type TaskTreeNode } from '../shared/types';
+import { BoardToolbar, type BoardToolbarOptions } from './BoardToolbar';
+import { Icons } from './icons';
+import { TaskColumn } from './TaskColumn';
+
+interface BoardDisplay {
+  showListBadge: boolean;
+  showListBadgeIcon: boolean;
+  showTags: boolean;
+  grouping: BoardGrouping;
+}
+
+interface TaskBoardProps {
+  board: BoardToolbarOptions;
+  store: TaskStore;
+  taskService: TaskService;
+  onRefresh: () => void;
+  onNotify: (message: string, tone?: 'info' | 'error') => void;
+}
+
+interface Column {
+  key: string;
+  title: string;
+  tag?: string;
+  nodes: TaskTreeNode[];
+}
+
+/** Each workspace owns its search and rules. Grouping changes only its layout. */
+export class TaskBoardView {
+  private readonly groupingService = new TaskGroupingService();
+  private readonly root = document.createElement('div');
+  private readonly toolbarStatus = document.createElement('span');
+  private readonly refreshBtn = document.createElement('button');
+  private readonly boardHost = document.createElement('div');
+  private controls: BoardToolbar;
+  private display: BoardDisplay;
+
+  constructor(private readonly props: TaskBoardProps) {
+    this.display = {
+      grouping: BOARDS[props.board.id].grouping,
+      showListBadge: true, showListBadgeIcon: true, showTags: true,
+    };
+    this.refreshBtn.type = 'button';
+    this.refreshBtn.className = 'gtt-icon-btn';
+    this.refreshBtn.append(Icons.refresh(18));
+    this.refreshBtn.addEventListener('click', props.onRefresh);
+    this.toolbarStatus.className = 'gtt-tags-toolbar-status';
+    this.controls = this.mountLayout();
+    this.applyStaticTexts();
+  }
+
+  getElement(): HTMLElement {
+    return this.root;
+  }
+
+  focusInput(): void {
+    this.controls.focusInput();
+  }
+
+  setSettings(display: BoardDisplay): void {
+    const previous = this.display;
+    if (previous.grouping === display.grouping && previous.showTags === display.showTags &&
+        previous.showListBadge === display.showListBadge &&
+        previous.showListBadgeIcon === display.showListBadgeIcon) return;
+
+    this.display = display;
+    if (previous.grouping !== display.grouping) {
+      this.controls.close();
+      this.controls.dispose();
+      this.controls = this.mountLayout();
+    }
+    if (this.root.isConnected) this.update();
+  }
+
+  refreshLocale(): void {
+    this.applyStaticTexts();
+    if (this.root.isConnected) this.update();
+  }
+
+  private mountLayout(): BoardToolbar {
+    const { grouping } = this.display;
+    const single = grouping === 'single';
+    const controls = new BoardToolbar({
+      ...this.props.board, singleColumn: single,
+      onRefresh: single ? this.props.onRefresh : undefined,
+    });
+    this.root.className = (single ? 'gtt-single-view' : 'gtt-grouped-view') + ' gtt-' + this.props.board.id + '-view';
+    this.boardHost.className = single ? 'gtt-search-column-host' : 'gtt-board-columns';
+    if (single) {
+      const inner = document.createElement('div');
+      inner.className = 'gtt-search-container';
+      inner.append(controls.getElement(), this.boardHost);
+      this.root.replaceChildren(inner);
+    } else {
+      const header = document.createElement('div');
+      header.className = 'gtt-tags-toolbar';
+      const heading = document.createElement('div');
+      heading.className = 'gtt-tags-toolbar-left';
+      const icon = document.createElement('span');
+      icon.className = 'gtt-tags-toolbar-icon';
+      icon.append(grouping === 'tags' ? Icons.labelTag(18) : Icons.list(18));
+      heading.append(icon, this.toolbarStatus);
+      header.append(heading, this.refreshBtn);
+      this.root.replaceChildren(header, controls.getElement(), this.boardHost);
+    }
+    return controls;
+  }
+
+  update(): void {
+    this.controls.update();
+    const { board, store } = this.props;
+    const tree = store.getTaskTree();
+    const settings = board.getSettings();
+    const query = board.getQuery();
+    const matches = applyBoardView(tree, settings, BOARDS[board.id].systemFilters(query));
+    const expanded = new Set(matches.filter(m => m.matchedInSubtask).map(m => m.node));
+    const filtered = !!query.trim() || countFilters(settings.filters) > 0;
+    const nodes = matches.map(m => m.node);
+    const columns = this.columns(nodes, tree, settings.hideEmpty, filtered);
+    const emptyMessage = this.emptyMessage(query.trim(), filtered, tree.length);
+
+    if (this.display.grouping !== 'single') {
+      const key = this.display.grouping === 'tags' ? 'column.tags.count_title' : 'column.list.count_title';
+      this.toolbarStatus.textContent = t(key, { number: columns.length });
+    }
+    if (!columns.length) {
+      if (board.id === 'tags' && !filtered && !tree.some(node => node.task.tags.length)) {
+        this.boardHost.replaceChildren(this.renderEmptyGuide());
+      } else {
+        const message = document.createElement('div');
+        message.className = 'gtt-empty-state';
+        message.textContent = emptyMessage;
+        this.boardHost.replaceChildren(message);
+      }
+      return;
+    }
+
+    const availableTags = Array.from(store.getAllTagCounts().keys());
+    // The list picker must still offer lists hidden in the sidebar.
+    const availableLists = store.getSnapshot().lists;
+    const fragment = document.createDocumentFragment();
+    for (const { key, title, tag, nodes } of columns) {
+      const column = new TaskColumn({
+        columnKey: board.id + ':' + key,
+        title, tag,
+        items: nodes.map(node => ({ node, forceExpandSubtasks: expanded.has(node) })),
+        highlightQuery: query,
+        capabilities: V1_TASK_CAPABILITIES,
+        showListBadge: this.display.showListBadge,
+        showListBadgeIcon: this.display.showListBadgeIcon,
+        showTags: this.display.showTags,
+        availableTags, availableLists, emptyMessage,
+        singleColumn: this.display.grouping === 'single',
+        taskService: this.props.taskService,
+        onNotify: this.props.onNotify,
+      });
+      fragment.append(column.render());
+    }
+    this.boardHost.replaceChildren(fragment);
+  }
+
+  private columns(nodes: TaskTreeNode[], tree: TaskTreeNode[], hideEmpty: boolean, filtered: boolean): Column[] {
+    const { board, store } = this.props;
+    switch (this.display.grouping) {
+      case 'single': {
+        const title = t(filtered ? 'search.title.results' : 'search.title.all');
+        return [{ key: 'single', title, nodes }];
+      }
+      case 'lists':
+        return this.groupingService.groupByLists(nodes, store.getVisibleLists(), hideEmpty)
+          .map(({ list, nodes }) => ({ key: list.id, title: list.title || t('task.default_list'), nodes }));
+      case 'tags':
+        return this.groupingService.groupByTags(nodes, hideEmpty ? [] : tree)
+          .map(({ tag, nodes }) => ({ key: 'tag:' + tag, title: tag, tag, nodes }));
+    }
+  }
+
+  private emptyMessage(query: string, filtered: boolean, total: number): string {
+    if (this.props.board.id === 'search') {
+      if (query) return t('search.empty.results', { query });
+      if (!filtered && !total) return t('search.empty.no_tasks');
+    }
+    return t('board.empty');
+  }
+
+  private applyStaticTexts(): void {
+    this.refreshBtn.title = t('search.refresh_title');
+    this.refreshBtn.setAttribute('aria-label', t('search.refresh_aria'));
+  }
+
+  private renderEmptyGuide(): HTMLElement {
+    const card = document.createElement('div');
+    card.className = 'gtt-empty-guide';
+
+    const icon = document.createElement('div');
+    icon.className = 'gtt-empty-guide-icon';
+    icon.appendChild(Icons.labelTag(32));
+    card.appendChild(icon);
+
+    const title = document.createElement('h3');
+    title.className = 'gtt-empty-guide-title';
+    title.textContent = t('tags_view.empty_guide.title');
+    card.appendChild(title);
+
+    const desc = document.createElement('p');
+    desc.className = 'gtt-empty-guide-desc';
+    desc.textContent = t('tags_view.empty_guide.desc');
+    card.appendChild(desc);
+
+    const code = document.createElement('code');
+    code.className = 'gtt-empty-guide-code';
+    code.textContent = ':tags:priority-one,type-main_work';
+    card.appendChild(code);
+
+    return card;
+  }
+}

@@ -22,6 +22,7 @@ export interface TaskCardProps {
   forceExpandSubtasks: boolean;
   showListBadge: boolean;
   showListBadgeIcon?: boolean;
+  showTags: boolean;
   availableTags: string[];
   availableLists: GoogleTaskList[];
   taskService: TaskService;
@@ -196,7 +197,7 @@ export class TaskCard {
 
     // Tag chips + hover "+" add-tag button (parent tasks only)
     let addTagBtn: HTMLButtonElement | null = null;
-    if (!isSubtask) {
+    if (!isSubtask && this.props.showTags) {
       for (const tag of task.tags) {
         const chip = document.createElement('span');
         chip.className = 'gtt-tag-chip';

@@ -400,9 +400,9 @@
 }
 
 /* ==========================================================================
-   Search View ("Фильтр задач") — matches "Помеченные" column layout
+   Single-column boards (Task Filter and Starred)
    ========================================================================== */
-.gtt-search-view {
+.gtt-single-view {
   flex: 1 1 auto;
   min-height: 0;
   display: flex;
@@ -517,7 +517,7 @@
 }
 
 /* ==========================================================================
-   Task Column (shared by SearchView and GroupedBoardView)
+   Task column shared by all extension boards
    Dynamic height up to viewport max, then scrolls internally
    ========================================================================== */
 .gtt-column {

@@ -2,7 +2,7 @@ import { RepositoryError, TaskRepository } from '../data/TaskRepository';
 import { TaskService } from '../data/TaskService';
 import { type NativeTaskLookup, TaskStore } from '../data/TaskStore';
 import { usesTaskDates } from '../domain/BoardView';
-import type { BoardId } from '../domain/BoardDefinitions';
+import { BOARDS, type BoardId } from '../domain/BoardDefinitions';
 import { i18n, t } from '../i18n/i18n';
 import { DomBridge } from '../integration/DomBridge';
 import { NativeTagRenderer } from '../integration/NativeTagRenderer';
@@ -18,8 +18,7 @@ import { watchTagColors } from '../ui/tagColors';
 import { createAuthBanner } from '../ui/AuthBanner';
 import type { BoardToolbarOptions } from '../ui/BoardToolbar';
 import { closeAllFloatingPopups, syncAllFloatingPopupThemes } from '../ui/popupManager';
-import { SearchView } from '../ui/SearchView';
-import { GroupedBoardView } from '../ui/GroupedBoardView';
+import { TaskBoardView } from '../ui/TaskBoardView';
 
 type AppState =
   | { status: 'ready' }
@@ -47,11 +46,7 @@ class GoogleTasksTagsApp {
   private readonly navigation: Navigation;
   private readonly pageObserver: PageObserver;
 
-  private readonly views: {
-    search: SearchView;
-    lists: GroupedBoardView;
-    tags: GroupedBoardView;
-  };
+  private readonly views: Record<NonNullable<ExtensionTab>, TaskBoardView>;
 
   private rootEl: HTMLElement | null = null;
   private viewSlotEl: HTMLElement | null = null;
@@ -132,12 +127,11 @@ class GoogleTasksTagsApp {
       onRefresh: handleRefresh,
       onNotify: handleNotify,
     };
-    const grouped = (grouping: 'lists' | 'tags') =>
-      new GroupedBoardView({ ...shared, grouping, board: this.boardOptions(grouping) });
+    const view = (id: NonNullable<ExtensionTab>) => new TaskBoardView({ ...shared, board: this.boardOptions(id) });
     this.views = {
-      search: new SearchView({ ...shared, board: this.boardOptions('search') }),
-      lists: grouped('lists'),
-      tags: grouped('tags'),
+      search: view('search'),
+      lists: view('lists'),
+      tags: view('tags'),
     };
 
     this.pageObserver = new PageObserver((active) => {
@@ -316,9 +310,9 @@ class GoogleTasksTagsApp {
       showListBadge: settings.showListBadge,
       showListBadgeIcon: settings.showListBadgeIcon,
     };
-    this.views.search.setSettings(badgeSettings);
-    this.views.lists.setSettings(badgeSettings);
-    this.views.tags.setSettings(badgeSettings);
+    for (const id of ['search', 'lists', 'tags'] as const) {
+      this.views[id].setSettings({ ...badgeSettings, grouping: BOARDS[id].grouping, showTags: true });
+    }
 
     if (localeChanged) {
       closeAllFloatingPopups();

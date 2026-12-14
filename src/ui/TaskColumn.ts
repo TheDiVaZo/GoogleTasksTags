@@ -16,10 +16,12 @@ export interface TaskColumnProps {
   highlightQuery?: string;
   showListBadge?: boolean;
   showListBadgeIcon?: boolean;
+  showTags: boolean;
   availableTags: string[];
   availableLists: GoogleTaskList[];
   emptyMessage: string;
-  variant: 'single' | 'tags' | 'lists';
+  singleColumn: boolean;
+  tag?: string;
   taskService: TaskService;
   onNotify: (message: string, tone?: 'info' | 'error') => void;
   headerExtra?: HTMLElement;
@@ -45,7 +47,8 @@ export class TaskColumn {
       availableTags,
       availableLists,
       emptyMessage,
-      variant,
+      singleColumn,
+      tag,
       taskService,
       onNotify,
       headerExtra,
@@ -53,7 +56,7 @@ export class TaskColumn {
 
     const section = document.createElement('section');
     section.className =
-      variant === 'single' ? 'gtt-column gtt-column-single' : 'gtt-column gtt-column-board';
+      singleColumn ? 'gtt-column gtt-column-single' : 'gtt-column gtt-column-board';
 
     // Header
     const header = document.createElement('header');
@@ -65,7 +68,7 @@ export class TaskColumn {
     const heading = document.createElement('h2');
     heading.className = 'gtt-column-title';
     heading.textContent = title;
-    if (variant === 'tags') bindTagColor(heading, title);
+    if (tag) bindTagColor(heading, tag);
     titleWrap.appendChild(heading);
 
     const countBadge = document.createElement('span');
@@ -100,6 +103,7 @@ export class TaskColumn {
           forceExpandSubtasks: Boolean(item.forceExpandSubtasks),
           showListBadge,
           showListBadgeIcon,
+          showTags: this.props.showTags,
           availableTags,
           availableLists,
           taskService,
