@@ -125,6 +125,11 @@ dialog.gtt-editor.gtt-editor-child { width: min(670px, 92vw); }
   text-overflow: ellipsis;
 }
 .gtt-editor .gtt-editor-inline:enabled:hover { background: var(--gtt-hover-bg); }
+.gtt-editor-row .gtt-due-chip {
+  flex: none;
+  margin-inline: 4px;
+  white-space: nowrap;
+}
 .gtt-editor .is-complete .gtt-editor-inline,
 .gtt-editor .is-deleted .gtt-editor-inline {
   color: var(--gtt-editor-muted);
@@ -182,4 +187,9 @@ dialog.gtt-editor.gtt-editor-confirm {
   .gtt-editor .gtt-editor-top, .gtt-editor .gtt-editor-actions { padding: 10px 12px; }
   .gtt-editor .gtt-editor-actions > button { padding: 7px 10px; }
   .gtt-editor .gtt-editor-error { flex-wrap: wrap; }
+}
+
+@media (max-width: 420px) {
+  .gtt-editor-row .gtt-due-chip { margin-inline: 2px; padding-inline: 5px; }
+  .gtt-editor-row .gtt-due-chip svg { display: none; }
 }

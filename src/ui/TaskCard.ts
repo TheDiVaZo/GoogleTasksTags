@@ -6,7 +6,7 @@ import type {
   TaskItem,
   TaskTreeNode,
 } from '../shared/types';
-import { formatDueDate } from './dateUtils';
+import { createDueChip } from './DueDateChip';
 import { bindTagColor } from './tagColors';
 import { openDueDatePickerPopup } from './DueDatePicker';
 import { renderHighlightedText } from './highlight';
@@ -149,21 +149,10 @@ export class TaskCard {
     metaRow.className = 'gtt-task-meta';
 
     // Due date pill
-    const formattedDue = formatDueDate(task.due);
-    if (formattedDue) {
-      const dueBtn = document.createElement('button');
+    const dueBtn = createDueChip('button', task.due, isCompleted);
+    if (dueBtn) {
       dueBtn.type = 'button';
-      dueBtn.className = 'gtt-due-chip';
-      if (formattedDue.isOverdue && !isCompleted) {
-        dueBtn.classList.add('gtt-due-overdue');
-      } else if (formattedDue.isToday && !isCompleted) {
-        dueBtn.classList.add('gtt-due-today');
-      }
       dueBtn.title = t('task.due.edit_title');
-      dueBtn.appendChild(Icons.calendar(14));
-      const dueLabel = document.createElement('span');
-      dueLabel.textContent = formattedDue.label;
-      dueBtn.appendChild(dueLabel);
       if (capabilities.canSetDueDate) {
         dueBtn.addEventListener('click', (event) => {
           event.stopPropagation();

@@ -822,11 +822,14 @@
   color: var(--gtt-text-muted);
   font-family: inherit;
   font-size: 12px;
+}
+
+button.gtt-due-chip {
   cursor: pointer;
   transition: background-color 120ms ease, border-color 120ms ease;
 }
 
-.gtt-due-chip:hover {
+button.gtt-due-chip:hover {
   background-color: var(--gtt-hover-bg);
 }
 

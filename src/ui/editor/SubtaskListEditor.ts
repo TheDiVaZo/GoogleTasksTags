@@ -1,5 +1,6 @@
 import { newSubtask, type TaskDraft } from '../../domain/TaskEditorDraft';
 import { t } from '../../i18n/i18n';
+import { createDueChip } from '../DueDateChip';
 import { Icons } from '../icons';
 import { button, element } from './ModalManager';
 
@@ -114,6 +115,8 @@ export class SubtaskListEditor {
         update();
       }));
     } else {
+      const due = createDueChip('time', item.due, done);
+      if (due) row.append(due);
       row.append(
         button('gtt-editor-icon', t('editor.editSubtask'), () => this.onEdit(item), Icons.edit(16)),
         button('gtt-editor-icon gtt-editor-delete', t('task.delete.subtask'), () => {
