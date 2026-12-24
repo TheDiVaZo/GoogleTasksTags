@@ -1,14 +1,24 @@
 import { build, context } from 'esbuild';
-import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { parseEnv } from 'node:util';
 
 const rootDir = resolve(import.meta.dirname, '..');
-const distDir = resolve(rootDir, 'dist');
+const output = process.argv.find(arg => arg.startsWith('--outdir='))?.slice('--outdir='.length);
+const distDir = resolve(rootDir, output || 'dist');
 const iconsDir = resolve(distDir, 'icons');
 const sourceIconsDir = resolve(rootDir, 'assets', 'icons');
 const isWatch = process.argv.includes('--watch');
 const isProd = process.argv.includes('--prod');
+const webStore = process.argv.includes('--web-store');
 const keepKey = process.argv.includes('--keep-key');
+
+// Only read the two public manifest fields. Local settings must not affect
+// release filenames, versions, or other environment variables in the build.
+const envFile = resolve(rootDir, '.env.local');
+const local = existsSync(envFile) ? parseEnv(readFileSync(envFile, 'utf8')) : {};
+const clientId = process.env.GTT_OAUTH_CLIENT_ID?.trim() || local.GTT_OAUTH_CLIENT_ID?.trim();
+const extensionKey = process.env.GTT_EXTENSION_KEY?.trim() || local.GTT_EXTENSION_KEY?.trim();
 
 function copyStaticAssets() {
   mkdirSync(iconsDir, { recursive: true });
@@ -16,8 +26,11 @@ function copyStaticAssets() {
   const manifestRaw = readFileSync(resolve(rootDir, 'manifest.json'), 'utf8');
   const manifest = JSON.parse(manifestRaw);
 
-  if (process.env.GTT_OAUTH_CLIENT_ID) {
-    manifest.oauth2.client_id = process.env.GTT_OAUTH_CLIENT_ID.trim();
+  if (clientId) manifest.oauth2.client_id = clientId;
+  if (!manifest.oauth2.client_id || manifest.oauth2.client_id.includes('YOUR_GOOGLE_OAUTH_CLIENT_ID')) {
+    const warning = 'OAuth is not configured. Set GTT_OAUTH_CLIENT_ID in .env.local or the environment to enable Google Tasks.';
+    if (keepKey) throw new Error(warning);
+    console.warn(warning);
   }
 
   if (process.env.GTT_VERSION) {
@@ -30,15 +43,18 @@ function copyStaticAssets() {
     manifest.version = normalizedVersion;
   }
 
-  if ((!isProd || keepKey) && process.env.GTT_EXTENSION_KEY) {
-    manifest.key = process.env.GTT_EXTENSION_KEY.replace(/-----BEGIN PUBLIC KEY-----/g, '')
+  // Minified builds in dist still need the same ID as local development builds.
+  // Only the Chrome Web Store package receives its key from the store.
+  if (webStore) {
+    delete manifest.key;
+  } else if (extensionKey) {
+    manifest.key = extensionKey.replace(/-----BEGIN PUBLIC KEY-----/g, '')
       .replace(/-----END PUBLIC KEY-----/g, '')
       .replace(/\s+/g, '');
   }
 
-  // Chrome Web Store injects its own signing key; strip any key in CWS production builds
-  if (isProd && !keepKey && 'key' in manifest) {
-    delete manifest.key;
+  if (keepKey && !manifest.key) {
+    throw new Error('Set GTT_EXTENSION_KEY in .env.local or the environment to package with a fixed Extension ID.');
   }
 
   writeFileSync(resolve(distDir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
@@ -91,7 +107,8 @@ const configs = [
 ];
 
 async function run() {
-  if (isProd) {
+  // An explicit output directory is owned by the caller, which handles cleanup.
+  if (isProd && !output) {
     rmSync(distDir, { recursive: true, force: true });
   }
   mkdirSync(distDir, { recursive: true });
