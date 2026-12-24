@@ -442,7 +442,7 @@ describe('TaskStore', () => {
 
     // Commit server response with a newly assigned task ID -> subtask parent pointer updates too
     store.commitMovedTask(
-      'list-3',
+      'list-1',
       'p1',
       makeTask({
         id: 'p1-moved',
@@ -451,6 +451,7 @@ describe('TaskStore', () => {
         title: 'Отчёт',
         tags: ['urgent'],
       }),
+      true,
     );
 
     const tree = store.getTaskTree();

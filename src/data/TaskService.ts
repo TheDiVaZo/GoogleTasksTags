@@ -148,11 +148,13 @@ export class TaskService {
       (item) => item.listId === latest.listId && item.parent === latest.id,
     );
 
-    this.store.moveTaskLocal(latest.listId, latest.id, destinationList);
+    // A task ID is scoped to its list. Wait for the new ID if the old one is taken.
+    const optimistic = !this.store.getTaskById(destinationList.id, source.id) &&
+      this.store.moveTaskLocal(source.listId, source.id, destinationList);
 
     try {
       const moved = await this.repository.moveTask(source.listId, source.id, destinationList, source.etag);
-      this.store.commitMovedTask(destinationList.id, latest.id, moved);
+      this.store.commitMovedTask(source.listId, source.id, moved, optimistic);
 
       if (hasSubtasks || moved.id !== latest.id) {
         void this.repository.refreshAll().catch(() => {});
@@ -166,7 +168,7 @@ export class TaskService {
       }
       return { ok: true };
     } catch (error) {
-      if (!this.store.getTaskById(source.listId, source.id)) {
+      if (optimistic && !this.store.getTaskById(source.listId, source.id)) {
         this.store.moveTaskLocal(destinationList.id, source.id, { id: source.listId, title: source.listTitle });
       }
       const rawMessage = error instanceof Error ? error.message : '';

@@ -217,8 +217,7 @@ export class TaskEditorService {
     const task = draft.task.original!;
     const moved = await this.repository.moveTask(task.listId, task.id, destination, task.etag);
     Object.assign(draft.task, taskDraft(moved));
-    this.store.moveTaskLocal(task.listId, task.id, destination);
-    this.store.commitMovedTask(destination.id, task.id, moved);
+    this.store.commitMovedTask(task.listId, task.id, moved);
     for (const child of draft.subtasks) {
       if (!child.original) continue;
       child.listId = moved.listId;

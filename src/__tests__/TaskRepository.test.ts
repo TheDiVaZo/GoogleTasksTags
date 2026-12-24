@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TaskEditorService } from '../data/TaskEditorService';
 import { RepositoryError, TaskRepository } from '../data/TaskRepository';
+import { TaskService } from '../data/TaskService';
 import { TaskStore } from '../data/TaskStore';
 import { mapRawTask } from '../data/taskUpdates';
 import { newSubtask, newTask, taskDraft } from '../domain/TaskEditorDraft';
@@ -219,6 +220,74 @@ describe('TaskRepository refresh ordering', () => {
     const moving = repository.moveTask(list.id, task.id, destination);
     writes[0]!({ ok: true, data: task });
     expect(await moving).toMatchObject({ id: task.id, listId: destination.id, starred: true });
+  });
+
+  it.each(['source', 'both', 'reassigned', 'rejected'])(
+    'reconciles an optimistic move with a refresh that finishes first (%s)', async scenario => {
+      const { store, repository, dom, writes, reads, requests } = setup();
+      const service = new TaskService(repository, store, dom);
+      const destination = { id: 'other', title: 'Work' };
+      const unrelated = { id: 'third', title: 'Unrelated' };
+      const lists = [list, destination, unrelated];
+      const parent = mapRawTask(task, list.id, list.title, false);
+      const child = { ...task, id: 'child', parent: task.id };
+      const family = scenario === 'reassigned' ? [task, child] : [task];
+      const moved = { ...task, id: scenario === 'reassigned' ? 'new-id' : task.id, etag: '"moved"' };
+      store.replaceAll(lists, family.map(row => mapRawTask(row, list.id, list.title, false)));
+
+      const moving = service.moveTaskToList(parent, destination);
+      await vi.waitFor(() => expect(writes).toHaveLength(1));
+      expect(requests[0]?.type).toBe('MOVE_TASK');
+      expect(store.getTaskById(destination.id, task.id)).toBeDefined();
+      const refresh = repository.refreshAll();
+      reads[0]!({ ok: true, data: { lists, tasksByList: {
+        list: family, other: scenario === 'both' ? [moved] : [], third: [task],
+      } } });
+      await refresh;
+      if (scenario === 'rejected') {
+        writes[0]!({ ok: false, code: 'API_ERROR', error: 'Offline' });
+        expect((await moving).ok).toBe(false);
+        expect(store.getTaskById(list.id, task.id)).toEqual(parent);
+        expect(store.getTaskById(destination.id, task.id)).toBeUndefined();
+      } else {
+        writes[0]!({ ok: true, data: moved });
+        expect((await moving).ok).toBe(true);
+        expect(store.getSnapshot().tasks.filter(row => row.listId === list.id)).toEqual([]);
+        const rows = store.getSnapshot().tasks.filter(row => row.listId === destination.id);
+        expect(rows).toHaveLength(family.length);
+        expect(rows[0]).toMatchObject({ id: moved.id, etag: moved.etag });
+        if (scenario === 'reassigned') {
+          expect(rows[1]).toMatchObject({ id: child.id, parent: moved.id });
+          reads[1]!({ ok: false, code: 'API_ERROR', error: 'Offline' });
+        }
+      }
+      expect(store.getTaskById(unrelated.id, task.id)?.etag).toBe(task.etag);
+    },
+  );
+
+  it('preserves a different family using the old ID when a refresh misses the moving task', async () => {
+    const { store, repository, dom, writes, reads } = setup();
+    const service = new TaskService(repository, store, dom);
+    const destination = { id: 'other', title: 'Work' };
+    const lists = [list, destination];
+    const parent = mapRawTask(task, list.id, list.title, false);
+    const existing = { ...task, title: 'Unrelated' };
+    const child = { ...task, id: 'child', parent: existing.id };
+    const family = [existing, child].map(row => mapRawTask(row, destination.id, destination.title, false));
+    store.replaceAll(lists, [parent, ...family]);
+
+    const moving = service.moveTaskToList(parent, destination);
+    await vi.waitFor(() => expect(writes).toHaveLength(1));
+    expect(store.getSnapshot().tasks).toEqual([parent, ...family]);
+    const refresh = repository.refreshAll();
+    reads[0]!({ ok: true, data: { lists, tasksByList: { list: [], other: [existing, child] } } });
+    await refresh;
+    writes[0]!({ ok: true, data: { ...task, id: 'moved' } });
+    expect((await moving).ok).toBe(true);
+    expect(store.getSnapshot().tasks).toEqual([...family, expect.objectContaining({
+      listId: destination.id, id: 'moved', title: task.title,
+    })]);
+    reads[1]!({ ok: false, code: 'API_ERROR', error: 'Offline' });
   });
 
   it('transfers a pending star to the ID returned by a successful move and cancels it on deletion', async () => {

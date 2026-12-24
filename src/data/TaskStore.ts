@@ -445,10 +445,23 @@ export class TaskStore {
   }
 
   commitMovedTask(
-    currentListId: string,
+    sourceListId: string,
     previousTaskId: string,
     movedTask: TaskItem,
+    optimistic = false,
   ): void {
+    // A refresh can restore the source row or even read both lists on opposite
+    // sides of the move. Prefer the family already loaded with its final IDs.
+    if (sourceListId !== movedTask.listId && this.getTaskById(movedTask.listId, movedTask.id)) {
+      this.tasks = this.tasks.filter(item => item.listId !== sourceListId ||
+        (item.id !== previousTaskId && item.parent !== previousTaskId));
+      this.upsertTask(movedTask);
+      return;
+    }
+
+    // The destination may contain an unrelated task with the same old ID.
+    const currentListId = optimistic && !this.getTaskById(sourceListId, previousTaskId)
+      ? movedTask.listId : sourceListId;
     let updatedParent = false;
     this.tasks = this.tasks.map((item) => {
       if (item.listId === currentListId && item.id === previousTaskId) {
