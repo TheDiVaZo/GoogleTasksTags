@@ -1,11 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { TaskRepository } from '../data/TaskRepository';
+import { TaskEditorService } from '../data/TaskEditorService';
+import { RepositoryError, TaskRepository } from '../data/TaskRepository';
 import { TaskStore } from '../data/TaskStore';
+import { mapRawTask } from '../data/taskUpdates';
+import { newSubtask, newTask, taskDraft } from '../domain/TaskEditorDraft';
 import { DomBridge } from '../integration/DomBridge';
 import type { BackgroundRequest, BackgroundResponse } from '../shared/messages';
 
 const list = { id: 'list', title: 'Tasks' };
-const task = { id: 'task', title: 'Original', status: 'needsAction', etag: '"v1"' };
+const task = { id: 'task', title: 'Original', status: 'needsAction' as const, etag: '"v1"' };
 
 function setup() {
   type Reply = (response: BackgroundResponse) => void;
@@ -142,6 +145,57 @@ describe('TaskRepository refresh ordering', () => {
     expect(store.getTaskById(list.id, 'new')).toMatchObject({
       ...body, listTitle: list.title, tags: ['work', 'team'], displayNotes: 'Description', parent: undefined,
     });
+  });
+
+  it.each(['parent', 'subtask'])('requires an applied refresh before repeating an unconfirmed %s insert', async kind => {
+    const { store, repository, dom, reads, writes } = setup();
+    const parent = mapRawTask(task, list.id, list.title, false);
+    store.replaceAll([list], [parent]);
+    const editor = new TaskEditorService(repository, store, dom);
+    const child = kind === 'subtask';
+    const draft = child
+      ? { task: taskDraft(parent), subtasks: [{ ...newSubtask(list.id), title: 'New' }] }
+      : { task: { ...newTask(list.id), title: 'New' }, subtasks: [] };
+    const save = () => child ? editor.save(draft) : editor.create(draft);
+    vi.spyOn(repository, 'getTask').mockResolvedValue(parent);
+    const insert = vi.spyOn(repository, child ? 'createSubtask' : 'createTask')
+      .mockRejectedValue(new RepositoryError('Lost response', 'API_ERROR'));
+    await expect(save()).rejects.toThrow();
+
+    const retry = save();
+    const edit = repository.patchTask(list.id, list.title, 'other', { title: 'Edited' });
+    writes[0]!({ ok: true, data: { ...task, id: 'other', title: 'Edited' } });
+    await edit;
+    const snapshot = () => ({ ok: true as const, data: {
+      lists: [list], tasksByList: { list: [task, {
+        ...task, id: 'created', title: 'New', parent: child ? task.id : undefined,
+      }] },
+    } });
+    reads[0]!(snapshot());
+    await expect(retry).rejects.toThrow();
+    expect(insert).toHaveBeenCalledOnce();
+    expect(store.getTaskById(list.id, 'created')).toBeUndefined();
+
+    // The failed check must leave the guard on the draft for the next Save.
+    const next = save();
+    reads[1]!(snapshot());
+    await expect(next).rejects.toThrow();
+    expect(store.getTaskById(list.id, 'created')).toBeDefined();
+    expect(insert).toHaveBeenCalledOnce();
+  });
+
+  it('distinguishes an overridden forced read from its ordinary callers and keeps the new read active', async () => {
+    const { repository, store, respond } = setup();
+    const checking = repository.refreshAll(true);
+    const shared = repository.refreshAll();
+    const latest = repository.refreshAll(true);
+    respond(0, 'Stale');
+    await expect(checking).rejects.toMatchObject({ code: 'API_ERROR' });
+    await shared;
+    expect(store.getSnapshot().tasks).toHaveLength(0);
+    respond(1, 'Latest');
+    await latest;
+    expect(store.getTaskById(list.id, task.id)?.title).toBe('Latest');
   });
 
   it('keeps the previous sibling of a new subtask separate from the API body', async () => {

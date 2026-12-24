@@ -19,7 +19,7 @@ export class RepositoryError extends Error {
 }
 
 export class TaskRepository {
-  private inFlightRefresh: { promise: Promise<void>; changes: BoardChangeEvent[] } | null = null;
+  private inFlightRefresh: { promise: Promise<boolean>; changes: BoardChangeEvent[] } | null = null;
   private pendingTransform?: (tasks: TaskItem[]) => TaskItem[];
 
   constructor(
@@ -62,21 +62,26 @@ export class TaskRepository {
    */
   async refreshAll(force = false): Promise<void> {
     if (!force && this.inFlightRefresh) {
-      return this.inFlightRefresh.promise;
+      await this.inFlightRefresh.promise;
+      return;
     }
 
     const changes: BoardChangeEvent[] = [];
     const pending = this.sendMessage<AllTasksPayload>({ type: 'FETCH_ALL_TASKS', force })
       .then(response => {
-        if (this.inFlightRefresh?.promise !== pending) return;
+        if (this.inFlightRefresh?.promise !== pending) return false;
         if (!response.ok) throw new RepositoryError(response.error, response.code);
         this.applyRefresh(response.data, changes);
+        return true;
       })
       .finally(() => {
         if (this.inFlightRefresh?.promise === pending) this.inFlightRefresh = null;
       });
     this.inFlightRefresh = { promise: pending, changes };
-    return pending;
+    const applied = await pending;
+    // The editor relies on a forced read before retrying an unconfirmed POST.
+    // A discarded snapshot cannot establish that the insert never reached Google.
+    if (force && !applied) throw new RepositoryError(t('service.error.sync_tasks'), 'API_ERROR');
   }
 
   async getTask(task: TaskItem): Promise<TaskItem> {
