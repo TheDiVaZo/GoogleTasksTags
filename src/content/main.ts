@@ -608,27 +608,9 @@ class GoogleTasksTagsApp {
     mode: 'add' | 'remove',
     tag: string,
   ): Promise<boolean> {
-    const exact = this.nativeChangedWhileAway ? this.store.findNativeTaskById(lookup) : undefined;
-    let task = exact ?? this.store.findNativeTask(lookup);
-
-    // A change elsewhere in Google's DOM doesn't invalidate an exact, versioned
-    // card. Pending clicks already carry the same task's local notes forward.
-    const knownNotes = exact?.etag && !exact.parent &&
-      (this.mutations.hasPending(exact) || exact.notes.trim() === lookup.rawNotes?.trim());
-    if (!task || (this.nativeChangedWhileAway && !knownNotes)) {
-      if (!await this.refreshForNativeAction()) return false;
-      task = this.store.findNativeTask(lookup);
-    }
-
-    if (!task) {
-      this.showToast(t('service.error.task_not_found_tags'), 'error');
-      return false;
-    }
-
-    const res =
-      mode === 'add'
-        ? await this.taskService.addTag(task, tag)
-        : await this.taskService.removeTag(task, tag);
+    const res = await this.taskService.changeNativeTag(
+      lookup, mode, tag, this.nativeChangedWhileAway, () => this.refreshForNativeAction(),
+    );
 
     if (res.message) {
       this.showToast(res.message, res.ok ? 'info' : 'error');

@@ -251,68 +251,24 @@ export class TaskStore {
     return match;
   }
 
-  /**
-   * Resolves a native DOM task card to its TaskStore item across Google Tasks' ID encoding
-   * differences (DOM `data-task-id` uses raw 16-char IDs while Tasks REST API v1 uses base64 IDs).
-   */
+  /** Read-only fallback for opaque IDs. Writes must always use findNativeTaskById. */
   findNativeTask(lookup: NativeTaskLookup): TaskItem | undefined {
-    const parentTasks = this.tasks.filter((item) => !item.parent);
+    const exact = this.findNativeTaskById(lookup);
+    if (exact) return exact.parent ? undefined : exact;
+    // Never override a conflicting or ambiguous ID with a text match.
+    const taskId = lookup.domTaskId.trim();
+    if (taskId && this.tasks.some(task => matchesDomTaskId(task, taskId))) return undefined;
 
-    // Pass 1 & 2: exact ID, base64/base64url decode equivalence, or webViewLink suffix
-    if (lookup.domTaskId) {
-      const byId = parentTasks.find((item) => matchesDomTaskId(item, lookup.domTaskId));
-      if (byId) {
-        return byId;
-      }
-    }
-
-    const normalizedTitle = (lookup.title ?? '').trim();
-    if (!normalizedTitle) {
-      return undefined;
-    }
-
-    const normalizedListTitle = (lookup.listTitle ?? '').trim();
-    const domListId = (lookup.domListId ?? '').trim();
-    const normalizedNotes = (lookup.rawNotes ?? '').trim();
-
-    const matchesList = (item: TaskItem): boolean => {
-      if (domListId && domListId !== '~default' && matchesDomId(item.listId, domListId)) {
-        return true;
-      }
-      if (normalizedListTitle && item.listTitle.trim() === normalizedListTitle) {
-        return true;
-      }
-      return false;
-    };
-
-    const titleMatches = parentTasks.filter((item) => item.title.trim() === normalizedTitle);
-    if (titleMatches.length === 0) {
-      return undefined;
-    }
-
-    const scopedMatches =
-      domListId || normalizedListTitle ? titleMatches.filter(matchesList) : titleMatches;
-    const pool = scopedMatches.length > 0 ? scopedMatches : titleMatches;
-
-    // Pass 3: match exact notes within list-scoped title matches
-    if (normalizedNotes) {
-      const exactNotesMatch = pool.find((item) => item.notes.trim() === normalizedNotes);
-      if (exactNotesMatch) {
-        return exactNotesMatch;
-      }
-    } else {
-      const emptyNotesMatch = pool.find((item) => item.notes.trim() === '');
-      if (emptyNotesMatch) {
-        return emptyNotesMatch;
-      }
-    }
-
-    // Pass 4: unambiguous title match in list (or globally)
-    if (pool.length === 1) {
-      return pool[0];
-    }
-
-    return pool[0];
+    const title = lookup.title?.trim();
+    const listId = lookup.domListId?.trim();
+    const listTitle = lookup.listTitle?.trim();
+    if (!title || (!listId && !listTitle)) return undefined;
+    const list = listId ? this.findListByDomId(listId) : undefined;
+    const notes = lookup.rawNotes?.trim() ?? '';
+    const matches = this.tasks.filter(item =>
+      !item.parent && item.title.trim() === title && item.notes.trim() === notes &&
+      (listId ? item.listId === list?.id : item.listTitle.trim() === listTitle));
+    return matches.length === 1 ? matches[0] : undefined;
   }
 
   getTaskTree(): TaskTreeNode[] {

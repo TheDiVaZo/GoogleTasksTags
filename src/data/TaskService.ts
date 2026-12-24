@@ -5,7 +5,7 @@ import type { GoogleTaskList, TaskItem, TaskStatus } from '../shared/types';
 import { TaskMutationService } from './TaskMutationService';
 import { TaskDeletionService } from './TaskDeletionService';
 import type { TaskRepository } from './TaskRepository';
-import type { TaskStore } from './TaskStore';
+import type { NativeTaskLookup, TaskStore } from './TaskStore';
 
 export interface TaskActionFeedback {
   ok: boolean;
@@ -57,6 +57,26 @@ export class TaskService {
         message: error instanceof Error ? error.message : t('service.error.set_due_date'),
       };
     }
+  }
+
+  async changeNativeTag(
+    lookup: NativeTaskLookup,
+    mode: 'add' | 'remove',
+    tag: string,
+    nativeChanged: boolean,
+    refresh: () => Promise<boolean>,
+  ): Promise<TaskActionFeedback> {
+    // Matching titles and notes cannot identify the target of a write.
+    let task = this.store.findNativeTaskById(lookup);
+    // A pending click already carries this card's local notes forward.
+    const knownNotes = task?.etag && !task.parent &&
+      (this.mutations.hasPending(task) || task.notes.trim() === lookup.rawNotes?.trim());
+    if (!task || (nativeChanged && !knownNotes)) {
+      if (!await refresh()) return { ok: false };
+      task = this.store.findNativeTaskById(lookup);
+    }
+    if (!task) return { ok: false, message: t('service.error.task_not_found_tags') };
+    return mode === 'add' ? this.addTag(task, tag) : this.removeTag(task, tag);
   }
 
   async addTag(task: TaskItem, rawTag: string): Promise<TaskActionFeedback> {

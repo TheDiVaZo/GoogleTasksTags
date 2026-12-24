@@ -402,6 +402,18 @@ describe('TaskStore', () => {
     ).toBe('opaque-api-id-3');
   });
 
+  it('does not guess between namesakes or expand a failed lookup to other lists', () => {
+    const store = new TaskStore();
+    const list = { id: 'list-1', title: 'Default' };
+    const task = makeTask({ id: 'a', title: 'Report' });
+    const lookup = { domTaskId: 'missing', domListId: list.id, title: task.title, rawNotes: '' };
+    store.replaceAll([list], [task, { ...task, id: 'b' }]);
+    expect(store.findNativeTask(lookup)).toBeUndefined();
+    store.replaceAll([list], [task]);
+    expect(store.findNativeTask({ ...lookup, domListId: 'other' })).toBeUndefined();
+    expect(store.findNativeTask({ ...lookup, domTaskId: 'a', domListId: 'other' })).toBeUndefined();
+  });
+
   it('adds a new list and moves a parent task with subtasks between lists, updating server-assigned ID', () => {
     const store = new TaskStore();
     store.replaceAll(

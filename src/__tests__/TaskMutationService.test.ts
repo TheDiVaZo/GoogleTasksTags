@@ -40,6 +40,67 @@ function setup(initial = parent) {
 
 afterEach(() => vi.useRealTimers());
 
+describe('native tag changes', () => {
+  const card = { domTaskId: parent.id, domListId: list.id, title: parent.title, rawNotes: parent.notes };
+
+  it.each(['add', 'remove'] as const)('refuses to %s a tag on a namesake after a refresh', async mode => {
+    const { store, service, patch } = setup();
+    store.upsertTask({ ...parent, id: 'namesake' });
+    const refresh = vi.fn(async () => true);
+    const result = service.changeNativeTag(
+      { ...card, domTaskId: 'missing' }, mode, mode === 'add' ? 'new' : 'a', false, refresh,
+    );
+    await vi.runAllTimersAsync();
+    expect(await result).toEqual({ ok: false, message: expect.any(String) });
+    expect(refresh).toHaveBeenCalledOnce();
+    expect(patch).not.toHaveBeenCalled();
+  });
+
+  it('refuses an ambiguous task ID and honors the list ID when supplied', async () => {
+    const { store, service, patch } = setup();
+    store.upsertTask({ ...parent, listId: 'two', listTitle: 'Work' });
+    const refresh = vi.fn(async () => true);
+    const ambiguous = service.changeNativeTag({ ...card, domListId: undefined }, 'remove', 'a', false, refresh);
+    await vi.runAllTimersAsync();
+    expect((await ambiguous).ok).toBe(false);
+    expect(patch).not.toHaveBeenCalled();
+    const exact = service.changeNativeTag({ ...card, domListId: 'two' }, 'remove', 'a', false, refresh);
+    await vi.runAllTimersAsync();
+    expect((await exact).ok).toBe(true);
+    expect(refresh).toHaveBeenCalledOnce();
+    expect(patch).toHaveBeenCalledExactlyOnceWith('two', 'Work', parent.id, { notes: 'Text\n:tags:b,c' }, 'v1');
+  });
+
+  it('refreshes once and updates only the newly resolved ID using its current ETag', async () => {
+    const { store, service, patch } = setup();
+    const target = { ...parent, id: btoa('target'), etag: 'fresh' };
+    const refresh = vi.fn(async () => {
+      store.upsertTask(target);
+      return true;
+    });
+    const add = service.changeNativeTag({ ...card, domTaskId: 'target' }, 'add', 'new', false, refresh);
+    await vi.runAllTimersAsync();
+    expect((await add).ok).toBe(true);
+    expect(refresh).toHaveBeenCalledOnce();
+    expect(patch).toHaveBeenCalledExactlyOnceWith(
+      list.id, list.title, target.id, { notes: 'Text\n:tags:a,b,c,new' }, 'fresh',
+    );
+  });
+
+  it('keeps rapid clicks on an exact versioned card in one batch despite DOM changes', async () => {
+    const { service, patch, mutations } = setup();
+    const refresh = vi.fn(async () => false);
+    const remove = service.changeNativeTag(card, 'remove', 'a', true, refresh);
+    const add = service.changeNativeTag(card, 'add', 'new', true, refresh);
+    mutations.flushAll();
+    expect(await Promise.all([remove, add])).toEqual([{ ok: true }, { ok: true }]);
+    expect(refresh).not.toHaveBeenCalled();
+    expect(patch).toHaveBeenCalledExactlyOnceWith(
+      list.id, list.title, parent.id, { notes: 'Text\n:tags:b,c,new' }, 'v1',
+    );
+  });
+});
+
 describe('per-task mutations', () => {
   it('shows rapid changes immediately, then sends only the final notes with If-Match', async () => {
     const { service, patch, current, changed, getTask } = setup();
