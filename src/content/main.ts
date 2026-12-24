@@ -17,6 +17,7 @@ import { ThemeAdapter } from '../integration/ThemeAdapter';
 import { BoardStore } from '../settings/BoardStore';
 import type { ExtensionSettings } from '../settings/settingsSchema';
 import { SettingsStore } from '../settings/SettingsStore';
+import { TagOrderStore } from '../settings/TagOrderStore';
 import type { ExtensionTab, TagFilterItem } from '../shared/types';
 import type { BoardChangeEvent } from '../shared/messages';
 import { watchTagColors } from '../ui/tagColors';
@@ -38,6 +39,14 @@ type AppState =
 class GoogleTasksTagsApp {
   private readonly store = new TaskStore();
   private readonly settingsStore = new SettingsStore();
+  private readonly tagOrder = new TagOrderStore(() => {
+    this.lastTagSettingsChange = Date.now();
+    this.syncSidebarTags();
+    const tab = this.navigation.getActiveTab();
+    if (tab === 'tags' || (tab === 'starred' && this.settingsStore.get().starredGrouping === 'tags')) {
+      this.renderActiveView();
+    }
+  });
   private readonly boards = new BoardStore((id) => {
     if (id === 'native') {
       this.nativeTagRenderer.scheduleSync();
@@ -133,6 +142,11 @@ class GoogleTasksTagsApp {
       },
       onWorkspaceCheck: () => this.ensureCustomWorkspaceActive(),
       onTagToggle: tag => this.handleTagToggle(tag),
+      onTagMove: (from, to) => {
+        void this.tagOrder.move(from, to, this.getKnownTags()).catch(() => {
+          if (this.isRouteMounted) this.showToast(t('tags.error.order'), 'error');
+        });
+      },
       onError: message => this.showToast(message, 'error'),
       onReorder: tabs => { void this.settingsStore.update({ tabs }); },
       onRemember: id => { void this.settingsStore.saveLastTab(id); },
@@ -243,6 +257,9 @@ class GoogleTasksTagsApp {
     this.nativeTagRenderer.start();
     this.nativeLists.start();
     void this.boards.start();
+    void this.tagOrder.start().catch(() => {
+      if (this.isRouteMounted) this.showToast(t('tags.error.order_load'), 'error');
+    });
     this.scheduleDateRefresh();
     this.syncSidebarTags();
 
@@ -288,6 +305,7 @@ class GoogleTasksTagsApp {
     this.nativeLists.stop();
     this.domBridge.clearPendingStars();
     this.boards.stop();
+    this.tagOrder.stop();
     if (this.midnightTimer !== null) window.clearTimeout(this.midnightTimer);
     this.midnightTimer = null;
     this.stopTagColors?.();
@@ -500,13 +518,11 @@ class GoogleTasksTagsApp {
       }
     }
 
-    const items: TagFilterItem[] = Array.from(counts.entries())
-      .sort(([a], [b]) => a.localeCompare(b, undefined, { sensitivity: 'base' }))
-      .map(([tag, activeCount]) => ({
-        tag,
-        activeCount,
-        visible: !hiddenTags.has(tag),
-      }));
+    const items: TagFilterItem[] = this.tagOrder.sorted(counts.keys()).map(tag => ({
+      tag,
+      activeCount: counts.get(tag)!,
+      visible: !hiddenTags.has(tag),
+    }));
 
     this.navigation.setTagFilterItems(items);
   }
@@ -522,7 +538,7 @@ class GoogleTasksTagsApp {
     for (const tag of this.store.getHiddenTags()) {
       tags.add(tag);
     }
-    return Array.from(tags).sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+    return this.tagOrder.sorted(tags);
   }
 
   private openCreator(context: TaskCreationContext, trigger: HTMLButtonElement): void {

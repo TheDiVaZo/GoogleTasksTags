@@ -25,6 +25,8 @@ export type BackgroundRequest =
   | { type: 'FETCH_ALL_TASKS'; force?: boolean }
   | { type: 'GET_TASK'; listId: string; taskId: string }
   | { type: 'GET_TAGS'; refresh?: boolean }
+  | { type: 'MOVE_TAG'; from: string; to: string; names: string[] }
+  | { type: 'RESET_TAG_ORDER' }
   | { type: 'SET_TAG_COLOR'; tag: string; color: string | null }
   | { type: 'CHANGE_TAG'; from: string; to: string | null; confirmation?: string }
   | { type: 'RENAME_TASK_LIST'; listId: string; title: string; nextTitle: string }

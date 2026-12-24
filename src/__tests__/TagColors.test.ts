@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TagSettings } from '../popup/TagSettings';
 import { TAG_METADATA_KEY as key, TAG_NAMES_KEY } from '../settings/TagMetadata';
+import { TAG_ORDER_KEY } from '../settings/tagOrder';
 import type { BackgroundRequest, BackgroundResponse } from '../shared/messages';
+import * as tabReorder from '../ui/tabReorder';
 import { watchTagColors } from '../ui/tagColors';
 
 type Listener = (changes: Record<string, chrome.storage.StorageChange>, area: string) => void;
@@ -36,6 +38,12 @@ function storage() {
 
 class ElementStub extends EventTarget {
   children: ElementStub[] = [];
+  parent?: ElementStub;
+  onblur?: () => void;
+  dataset: Record<string, string> = {};
+  attrs = new Map<string, string>();
+  hidden = true;
+  className = '';
   title = '';
   value = '';
   textContent = '';
@@ -43,20 +51,37 @@ class ElementStub extends EventTarget {
   disabled = false;
   classList = { add() {}, toggle() {}, contains: () => false };
   style = { backgroundColor: '' };
-  append(...children: ElementStub[]) { this.children.push(...children); }
+  append(...children: ElementStub[]) {
+    for (const child of children) child.parent = this;
+    this.children.push(...children);
+  }
+  replaceWith(next: ElementStub) {
+    const siblings = this.parent!.children;
+    siblings[siblings.indexOf(this)] = next;
+    next.parent = this.parent;
+  }
   appendChild(child: ElementStub) { this.append(child); }
   replaceChildren = vi.fn((...children: ElementStub[]) => { this.children = children; });
-  querySelectorAll() { return this.children; }
+  querySelectorAll(selector: string) {
+    if (selector === '[data-gtt-tag-grip]' || selector === '.tag-icon') {
+      return this.children.flatMap(row => row.children[0]?.children ?? []).filter(button =>
+        selector === '.tag-icon' ? button.className === 'tag-icon' : button.attrs.has('data-gtt-tag-grip'));
+    }
+    return this.children;
+  }
   click() { if (!this.disabled) this.dispatchEvent(new Event('click')); }
-  setAttribute() {}
-  removeAttribute() {}
+  setAttribute(key: string, value: string) { this.attrs.set(key, value); }
+  removeAttribute(key: string) { this.attrs.delete(key); }
   focus() {}
+  select() {}
   showModal() { this.open = true; }
   close() { this.open = false; this.dispatchEvent(new Event('close')); }
 }
 
 async function popup() {
-  const { store, publish } = storage();
+  const { store, publish, listeners, local } = storage();
+  // Tag b is available through synced metadata before discovery adds it to the catalog.
+  local[TAG_NAMES_KEY] = ['a'];
   const elements = new Map<string, ElementStub>();
   const element = (id: string) => {
     if (!elements.has(id)) elements.set(id, new ElementStub());
@@ -74,8 +99,12 @@ async function popup() {
   vi.stubGlobal('document', {
     getElementById: element, createElement: () => new ElementStub(), createElementNS: () => new ElementStub(),
   });
-  const settings = new TagSettings();
+  const onResetStateChange = vi.fn();
+  const reorder = vi.spyOn(tabReorder, 'bindTagReorder');
+  const settings = new TagSettings(onResetStateChange);
   settings.start();
+  const move = reorder.mock.calls[0]![1];
+  reorder.mockRestore();
   const swatch = (index: number) => rows.children[index]!.children[1]!.children[1]!;
   await vi.waitFor(() => expect(swatch(0).title).toBe('#AAAAAA'));
   rows.replaceChildren.mockClear();
@@ -85,10 +114,82 @@ async function popup() {
     if (color) dialog.children[1]!.children[1]!.children[0]!.value = color;
     dialog.children[2]!.children[color ? 2 : 0]!.click();
   };
-  return { rows, dialog, settings, send, select, swatch, replies, publish, notice: element('tagNotice') };
+  const publishOrder = (order: string[]) => {
+    for (const fn of listeners) fn({ [TAG_ORDER_KEY]: { newValue: order } }, 'sync');
+  };
+  return {
+    rows, dialog, settings, send, select, swatch, replies, publish, notice: element('tagNotice'),
+    move, publishOrder, onResetStateChange, restore: element('restoreTagOrder'),
+    orderError: element('tagOrderError'), names: () => rows.children.map(row => row.dataset.gttTag),
+  };
 }
 
 afterEach(() => vi.unstubAllGlobals());
+
+describe('popup tag order', () => {
+  it('moves cached and synced tags during discovery, keeps pending colors and restores alphabetical order', async () => {
+    const { rows, settings, names, move, restore, replies, send, select, swatch, onResetStateChange } = await popup();
+    expect(names()).toEqual(['a', 'b']);
+    expect(restore.disabled).toBe(true);
+    expect(rows.querySelectorAll('[data-gtt-tag-grip]')).toHaveLength(2);
+    select('#123456');
+    onResetStateChange.mockClear();
+    move('b', 'a');
+    expect(send).toHaveBeenLastCalledWith({ type: 'MOVE_TAG', from: 'b', to: 'a', names: ['a', 'b'] });
+    expect(names()).toEqual(['b', 'a']);
+    expect(swatch(1).style.backgroundColor).toBe('#123456');
+    expect(restore.disabled).toBe(false);
+    expect(settings.customOrder).toBe(true);
+    expect(onResetStateChange).toHaveBeenCalled();
+    replies[0]!({ ok: true, data: null });
+    replies[1]!({ ok: true, data: ['b', 'a'] });
+    restore.click();
+    expect(send).toHaveBeenLastCalledWith({ type: 'RESET_TAG_ORDER' });
+    expect(names()).toEqual(['a', 'b']);
+    expect(swatch(0).style.backgroundColor).toBe('#123456');
+    expect(settings.customOrder).toBe(false);
+    expect(restore.disabled).toBe(true);
+    replies[2]!({ ok: true, data: [] });
+    settings.stop();
+  });
+
+  it('defers external reordering until the inline editor closes', async () => {
+    const { rows, settings, publishOrder, names, restore, move, send } = await popup();
+    const header = rows.children[0]!.children[0]!;
+    header.children.find(button => button.className === 'tag-icon')!.click();
+    const input = header.children.find(item => item.className === 'tag-input tag-edit')!;
+    expect(input.value).toBe('a');
+    publishOrder(['b', 'a']);
+    expect(names()).toEqual(['a', 'b']);
+    expect(restore.disabled).toBe(true);
+    move('a', 'b');
+    expect(send).toHaveBeenCalledTimes(1); // Only the discovery request.
+    input.onblur!();
+    expect(names()).toEqual(['b', 'a']);
+    expect(restore.disabled).toBe(false);
+    settings.stop();
+  });
+
+  it('follows external reordering, rolls back a failed reset and permits retry', async () => {
+    const { settings, names, publishOrder, restore, orderError, replies } = await popup();
+    publishOrder(['b', 'absent', 'a']);
+    expect(names()).toEqual(['b', 'a']);
+    const failed = settings.resetOrder();
+    replies[0]!({ ok: false, error: 'storage failed' });
+    expect(await failed).toBe(false);
+    expect(orderError.hidden).toBe(false);
+    expect(restore.disabled).toBe(false);
+    expect(names()).toEqual(['b', 'a']);
+    const retry = settings.resetOrder();
+    replies[1]!({ ok: true, data: [] });
+    expect(await retry).toBe(true);
+    expect(orderError.hidden).toBe(true);
+    expect(names()).toEqual(['a', 'b']);
+    settings.stop();
+    publishOrder(['b', 'a']);
+    expect(names()).toEqual(['a', 'b']);
+  });
+});
 
 describe('tag color changes', () => {
   it('paints immediately, keeps rapid picks visible and rolls back only to the last saved color', async () => {
@@ -120,8 +221,9 @@ describe('tag color changes', () => {
     replies[0]!({ ok: false, error: 'stale' });
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(swatch(0).title).toBe('#0000FF');
-    rows.children[1]!.children[0]!.children[2]!.click();
+    rows.children[1]!.children[0]!.children.at(-1)!.click();
     expect(swatch(1).disabled).toBe(true);
+    expect(rows.querySelectorAll('[data-gtt-tag-grip]').every(grip => grip.disabled)).toBe(true);
     swatch(0).click();
     replies[2]!({ ok: true, data: { kind: 'confirm', count: 20, confirmation: 'test' } });
     await new Promise(resolve => setTimeout(resolve, 0));

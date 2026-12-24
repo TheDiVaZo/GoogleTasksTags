@@ -252,7 +252,7 @@ export class TaskBoardView {
             target: { ...list, kind: 'list' },
           }));
       case 'tags':
-        return this.groupingService.groupByTags(nodes, hideEmpty ? [] : tree, board.id === 'starred')
+        return this.groupingService.groupByTags(nodes, hideEmpty ? [] : tree, board.id === 'starred', board.getTags())
           .map(({ tag, nodes }) => tag === null
             ? { key: 'untagged', title: t('starred.untagged'), nodes }
             : { key: 'tag:' + tag, title: tag, tag, nodes, target: { kind: 'tag', title: tag } });

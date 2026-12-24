@@ -9,6 +9,7 @@ import {
   cachedTagNames, changeHiddenTags, isTagColor, loadMetadata, TAG_METADATA_KEY, TAG_NAMES_KEY,
   TagMetadata, TagProperty,
 } from '../settings/TagMetadata';
+import { changeTagOrder, moveTag, orderedTags, parseTagOrder, TAG_ORDER_KEY } from '../settings/tagOrder';
 import type { AllTasksPayload, TagChangeEvent, TagChangeResult } from '../shared/messages';
 import type { GoogleTaskRaw } from '../shared/types';
 import type { GoogleTasksApiClient } from './googleTasksApi';
@@ -71,6 +72,7 @@ export class TagManager {
   private readonly archived = new SharedRead<Scan>();
   private revision = 0;
   private index?: TagIndex;
+  private lastOrderWrite?: number;
 
   constructor(
     private readonly api: Pick<GoogleTasksApiClient, 'fetchAllTasks' | 'patchTask'>,
@@ -135,6 +137,7 @@ export class TagManager {
       if (names.size !== old.length) {
         await chrome.storage.local.set({ [TAG_NAMES_KEY]: [...names] });
       }
+      await this.updateOrder(names);
     });
   }
 
@@ -163,7 +166,63 @@ export class TagManager {
           ...(scan && this.index && { [LAST_SCAN_KEY]: this.index.scannedAt }),
         });
       }
-      return [...names];
+      // An unavailable order must not prevent the popup from reading its catalog.
+      const order = await this.updateOrder(names).catch(() => []);
+      return orderedTags(names, order);
+    });
+  }
+
+  private async readOrder(): Promise<string[]> {
+    return parseTagOrder(await this.storage.get(TAG_ORDER_KEY, { forUpdate: true }));
+  }
+
+  private async saveOrder(order: string[]): Promise<void> {
+    this.lastOrderWrite = Date.now();
+    if (order.length) await this.storage.set(TAG_ORDER_KEY, order);
+    else await this.storage.remove(TAG_ORDER_KEY);
+    if (this.storage.areaFor(TAG_ORDER_KEY) === 'memory') throw new Error(t('tags.error.storage'));
+  }
+
+  /** Called inside the catalog queue. Keep positions even for tags absent on this device. */
+  private async updateOrder(
+    names: Iterable<string>, change?: { from: string; to: string | null; merged: boolean },
+  ): Promise<string[]> {
+    const old = await this.readOrder();
+    // Retry pending local moves and resets on the next worker start or catalog
+    // refresh, without spending sync quota on every task edit while offline.
+    const retry = chrome.storage.sync && this.storage.areaFor(TAG_ORDER_KEY) === 'local' &&
+      !fresh(this.lastOrderWrite);
+    let next = old;
+    if (old.length) {
+      const order = change ? changeTagOrder(old, change.from, change.to, change.merged) : old;
+      next = orderedTags([...order, ...names], order);
+    }
+    if (retry || next.length !== old.length || next.some((tag, i) => tag !== old[i])) {
+      await this.saveOrder(next);
+    }
+    return next;
+  }
+
+  move(from: string, to: string, names: string[]): Promise<string[]> {
+    return this.catalog.run(async () => {
+      if (!TagParser.isValidTag(from) || !TagParser.isValidTag(to) || from === to) {
+        throw new Error(t('tag_picker.hint.invalid'));
+      }
+      const [old, metadata, order] = await Promise.all([
+        cachedTagNames(), loadMetadata(this.storage, { forUpdate: true }), this.readOrder(),
+      ]);
+      const all = new Set([...old, ...(this.index?.names() ?? []), ...metadata.keys(), ...parseTagOrder(names)]);
+      if (!all.has(from) || !all.has(to)) throw new Error(t('tags.error.missing'));
+      const next = moveTag(order, from, to, all);
+      await this.saveOrder(next);
+      return next;
+    });
+  }
+
+  resetOrder(): Promise<string[]> {
+    return this.catalog.run(async () => {
+      await this.saveOrder([]);
+      return [];
     });
   }
 
@@ -187,6 +246,7 @@ export class TagManager {
       if (Object.keys(item.toJSON()).length) metadata.set(tag, item);
       else metadata.delete(tag);
       await this.saveMetadata(metadata);
+      if (color) await this.updateOrder(metadata.keys()).catch(() => {});
     });
   }
 
@@ -197,6 +257,7 @@ export class TagManager {
         cachedTagNames(), loadMetadata(this.storage, { forUpdate: true }),
       ]);
       const names = new Set([...old, ...index.names(), ...metadata.keys()]);
+      await this.updateOrder(names);
       return names;
     });
   }
@@ -299,7 +360,12 @@ export class TagManager {
         [TAG_NAMES_KEY]: [...names],
         ...(this.index && { [LAST_SCAN_KEY]: this.index.scannedAt }),
       });
-      if (complete && to) await renameBoardFilterTags(this.storage, from, to);
+      try {
+        await this.updateOrder(names, complete ? { from, to, merged } : undefined);
+      } finally {
+        // Google has already accepted the rename even if saving the display order failed.
+        if (complete && to) await renameBoardFilterTags(this.storage, from, to);
+      }
     });
   }
 

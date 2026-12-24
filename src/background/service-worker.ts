@@ -76,6 +76,10 @@ async function handleRequest(message: BackgroundRequest, senderTabId?: number): 
         return { ok: true, data: await apiClient.getTask(message.listId, message.taskId) };
       case 'GET_TAGS':
         return { ok: true, data: await tagManager.list(message.refresh) };
+      case 'MOVE_TAG':
+        return { ok: true, data: await tagManager.move(message.from, message.to, message.names) };
+      case 'RESET_TAG_ORDER':
+        return { ok: true, data: await tagManager.resetOrder() };
       case 'SET_TAG_COLOR':
         await tagManager.setColor(message.tag, message.color);
         return { ok: true, data: null };

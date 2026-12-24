@@ -184,6 +184,14 @@
             tag in settings or on a board, or clear the extension’s local data.
           </li>
           <li>
+            <strong>Custom tag order.</strong> When you move a tag, the extension saves an ordered
+            list of known tag names in <code>chrome.storage.sync</code>, including hidden tags and
+            tags without a chosen color. It adds newly discovered names to the end of the list.
+            If sync storage is unavailable, the extension saves the order locally and retries syncing
+            later. Selecting <strong>Sort alphabetically</strong> clears the saved order and keeps
+            the local catalog.
+          </li>
+          <li>
             <strong>Preferences and tag colors.</strong> The extension saves sidebar tab order,
             visibility, the startup preference, display settings, and tag names with their chosen
             colors in <code>chrome.storage.sync</code>. Display settings include whether to show

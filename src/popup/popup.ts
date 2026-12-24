@@ -37,7 +37,7 @@ const BOOLEAN_KEY_SET = new Set<string>(BOOLEAN_KEYS);
 const POPUP_DETECT_OPTIONS = { includePageLocale: false } as const;
 
 class PopupController {
-  private readonly tags = new TagSettings();
+  private readonly tags = new TagSettings(() => this.updateResetButton());
   private readonly store = new SettingsStore();
   private readonly defaultList = new DefaultListSetting(id => { void this.updateSetting({ defaultListId: id }); });
   private readonly checkboxes = new Map<BooleanSettingKey, HTMLInputElement>();
@@ -146,9 +146,10 @@ class PopupController {
   }
 
   private async handleReset(): Promise<void> {
-    const next = await this.store.reset();
+    if (this.tags.orderBusy) return;
+    const [next, resetOrder] = await Promise.all([this.store.reset(), this.tags.resetOrder()]);
     this.render(next);
-    this.flashStatus(t('popup.footer.reset_done'));
+    this.flashStatus(t(resetOrder ? 'popup.footer.reset_done' : 'tags.error.order'));
   }
 
   private storageStatus(): string {
@@ -197,9 +198,13 @@ class PopupController {
     }
     this.listBadgeIconRow?.classList.toggle('is-disabled', iconDisabled);
 
-    if (this.resetBtn) {
-      this.resetBtn.disabled = areSettingsEqual(settings, DEFAULT_SETTINGS);
-    }
+    this.updateResetButton(settings);
+  }
+
+  private updateResetButton(settings = this.store.get()): void {
+    if (!this.resetBtn) return;
+    this.resetBtn.disabled = this.tags.orderBusy ||
+      (!this.tags.customOrder && areSettingsEqual(settings, DEFAULT_SETTINGS));
   }
 
   private flashStatus(message: string): void {

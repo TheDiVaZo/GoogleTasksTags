@@ -1,8 +1,10 @@
 import { TagParser } from '../domain/TagParser';
 import { i18n, t } from '../i18n/i18n';
 import { cachedTagNames, isTagColor, TAG_NAMES_KEY, TagProperty, TagMetadata } from '../settings/TagMetadata';
+import { TagOrderStore } from '../settings/TagOrderStore';
 import type { BackgroundRequest, BackgroundResponse, TagChangeResult } from '../shared/messages';
 import { Icons } from '../ui/icons';
+import { bindTagReorder, createTagGrip } from '../ui/tabReorder';
 import { changedTagColors, tagForeground, watchTagMetadata } from '../ui/tagColors';
 
 const PALETTE = [
@@ -30,6 +32,15 @@ export class TagSettings {
   private readonly rows = document.getElementById('tagRows')!;
   private readonly count = document.getElementById('tagCount')!;
   private readonly notice = document.getElementById('tagNotice')!;
+  private readonly restore = document.getElementById('restoreTagOrder') as HTMLButtonElement;
+  private readonly orderHint = document.getElementById('tagOrderHint')!;
+  private readonly orderError = document.getElementById('tagOrderError')!;
+  private readonly order = new TagOrderStore(() => {
+    this.updateNames();
+    this.updateResetButtons();
+  });
+  private orderLoading = true;
+  private orderRevision = 0;
   private readonly refresh = document.getElementById('refreshTags') as HTMLButtonElement;
   private readonly signIn = document.getElementById('tagSignIn') as HTMLButtonElement;
   private readonly dialog = document.getElementById('tagDialog') as HTMLDialogElement;
@@ -46,7 +57,17 @@ export class TagSettings {
   private locale = '';
   private revision = 0;
 
+  constructor(private readonly onResetStateChange: () => void) {}
+
   start(): void {
+    bindTagReorder(this.rows, (from, to) => {
+      if (!this.orderBusy) void this.saveOrder(this.order.move(from, to, this.names));
+    });
+    this.restore.addEventListener('click', () => void this.resetOrder());
+    void this.order.start().catch(() => this.message(t('tags.error.order_load'), true)).finally(() => {
+      this.orderLoading = false;
+      this.updateLocks();
+    });
     this.refresh.append(Icons.refresh(17));
     this.refresh.onclick = () => void this.load(true);
     this.signIn.onclick = () => void this.load(true, true);
@@ -69,8 +90,34 @@ export class TagSettings {
   }
 
   stop(): void {
+    this.order.stop();
     chrome.storage.onChanged.removeListener(this.onStorageChange);
     this.stopMetadata?.();
+  }
+
+  get customOrder(): boolean {
+    return this.order.custom;
+  }
+
+  get orderBusy(): boolean {
+    return this.orderLoading || this.editing || this.changing.size > 0;
+  }
+
+  async resetOrder(): Promise<boolean> {
+    if (this.orderBusy) return false;
+    return !this.order.custom || this.saveOrder(this.order.reset());
+  }
+
+  private async saveOrder(operation: Promise<void>): Promise<boolean> {
+    const revision = ++this.orderRevision;
+    this.orderError.hidden = true;
+    try {
+      await operation;
+      return true;
+    } catch {
+      if (revision === this.orderRevision) this.orderError.hidden = false;
+      return false;
+    }
   }
 
   refreshLocale(): void {
@@ -96,9 +143,9 @@ export class TagSettings {
   private updateNames(): void {
     if (this.editing) return;
     // Synced metadata can introduce a tag before it appears in the local catalog.
-    const names = new Set([...this.catalog, ...this.metadata.keys()]);
-    if (names.size === this.names.length && this.names.every(name => names.has(name))) return;
-    this.names = [...names].sort((a, b) => a.localeCompare(b));
+    const names = this.order.sorted([...this.catalog, ...this.metadata.keys()]);
+    if (names.length === this.names.length && names.every((name, i) => this.names[i] === name)) return;
+    this.names = names;
     this.render();
   }
 
@@ -148,6 +195,10 @@ export class TagSettings {
   private render(): void {
     if (this.editing) return;
     this.count.textContent = String(this.names.length);
+    this.orderHint.hidden = this.names.length < 2;
+    const active = document.activeElement;
+    const focusedTag = active?.matches('[data-gtt-tag-grip]') && this.rows.contains(active)
+      ? active.closest<HTMLElement>('[data-gtt-tag]')?.dataset.gttTag : undefined;
     const scroll = this.rows.scrollTop;
     this.swatches.clear();
     const rows = this.names.map(name => this.row(name));
@@ -160,11 +211,15 @@ export class TagSettings {
     this.rows.replaceChildren(...rows);
     this.rows.scrollTop = scroll;
     if (this.changing.size) this.updateLocks();
+    if (focusedTag) {
+      rows[this.names.indexOf(focusedTag)]?.querySelector<HTMLElement>('[data-gtt-tag-grip]')?.focus();
+    }
   }
 
   private row(tag: string): HTMLElement {
     const row = document.createElement('section');
     row.className = 'tag-row';
+    row.dataset.gttTag = tag;
     const header = document.createElement('div');
     header.className = 'tag-row-header';
     const name = document.createElement('h3');
@@ -172,7 +227,9 @@ export class TagSettings {
     const edit = button(t('tags.rename', { tag }), () => this.editName(tag, name), Icons.edit(16));
     const trash = button(t('tags.delete', { tag }), () => void this.change(tag, null), Icons.trash(17));
     trash.classList.add('tag-trash');
-    header.append(name, edit, trash);
+    const grip = createTagGrip(tag);
+    grip.disabled = this.orderBusy || this.names.length < 2;
+    header.append(grip, name, edit, trash);
 
     const line = document.createElement('div');
     line.className = 'tag-color-row';
@@ -230,6 +287,7 @@ export class TagSettings {
   private editName(tag: string, name: HTMLElement): void {
     if (this.changing.size || this.editing) return;
     this.editing = true;
+    this.updateLocks();
     const input = document.createElement('input');
     input.name = 'tagName';
     input.className = 'tag-input tag-edit';
@@ -250,6 +308,7 @@ export class TagSettings {
       const next = input.value.trim();
       input.replaceWith(name);
       this.updateNames();
+      this.updateLocks();
       if (cancelled || next === tag) return;
       if (!TagParser.isValidTag(next)) {
         this.message(t('tag_picker.hint.invalid'), true);
@@ -261,8 +320,17 @@ export class TagSettings {
     input.select();
   }
 
+  private updateResetButtons(): void {
+    this.restore.disabled = this.orderBusy || !this.order.custom;
+    this.onResetStateChange();
+  }
+
   private updateLocks(): void {
+    this.updateResetButtons();
     this.refresh.disabled = this.loading || this.changing.size > 0;
+    for (const grip of this.rows.querySelectorAll<HTMLButtonElement>('[data-gtt-tag-grip]')) {
+      grip.disabled = this.orderBusy || this.names.length < 2;
+    }
     for (const button of this.rows.querySelectorAll<HTMLButtonElement>('.tag-icon')) {
       button.disabled = this.changing.size > 0;
     }

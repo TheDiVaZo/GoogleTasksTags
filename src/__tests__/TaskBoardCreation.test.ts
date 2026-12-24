@@ -21,6 +21,7 @@ vi.mock('../ui/tagColors', () => ({ bindTagColor() {} }));
 
 function renderBoard(
   id: BoardId, grouping: BoardGrouping, hideEmpty = true, query = '', showColumnActions = true,
+  tags = ['Project'], order: string[] = [],
 ) {
   const buttons: EventTarget[] = [];
   const actions: EventTarget[] = [];
@@ -41,7 +42,7 @@ function renderBoard(
   const lists = [{ id: 'one', title: 'Work', isDefault: true }, { id: 'two', title: 'Work', isDefault: false }];
   const task = {
     id: 'a', listId: 'two', listTitle: 'Work', title: 'Test', notes: '', displayNotes: '',
-    tags: ['Project'], status: 'needsAction' as const, position: '1', starred: true,
+    tags, status: 'needsAction' as const, position: '1', starred: true,
   };
   store.replaceAll(lists, [task, { ...task, id: 'b', tags: [] }]);
   const contexts: TaskCreationContext[] = [];
@@ -55,7 +56,7 @@ function renderBoard(
     },
     board: {
       id, getSettings: () => ({ ...defaultBoardSettings(), hideEmpty }),
-      getQuery: () => query, getLists: () => lists, getTags: () => [],
+      getQuery: () => query, getLists: () => lists, getTags: () => order,
       onApply: vi.fn(), onQueryChange: vi.fn(),
     },
   });
@@ -87,6 +88,14 @@ describe('task creation buttons', () => {
     expect(clickCreateButtons('starred', 'tags')).toEqual([
       { boardId: 'starred', tag: 'Project' }, { boardId: 'starred' },
     ]);
+  });
+
+  it.each(['tags', 'starred'] as const)('uses the sidebar order for create targets on %s', id => {
+    const { buttons, contexts } = renderBoard(id, 'tags', true, '', true,
+      ['a', 'b', 'c'], ['c', 'b', 'hidden', 'a']);
+    buttons.forEach(button => button.dispatchEvent(new Event('click')));
+    const tags = contexts.map(context => context.tag);
+    expect(tags).toEqual(id === 'tags' ? ['c', 'b', 'a'] : ['c', 'b', 'a', undefined]);
   });
 
   it.each(['starred', 'search'] as const)('uses board defaults on single-column %s', boardId => {

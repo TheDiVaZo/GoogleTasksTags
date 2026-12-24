@@ -1,3 +1,4 @@
+import { t } from '../i18n/i18n';
 import { isTabId, type TabId } from '../settings/tabs';
 import { Icons } from './icons';
 
@@ -15,13 +16,47 @@ export function dragGripIcon(): SVGSVGElement {
   return Icons.dragGrip(18);
 }
 
-const ROW = '[data-gtt-tab-id]';
-const GRIP = '[data-gtt-tab-grip]';
+export function createTagGrip(tag: string): HTMLButtonElement {
+  return createGrip('tag', t('tags.move', { tag }));
+}
 
-/** Only accept drags started in this tab list. Keep Google's list and task drags separate. */
+export function createGrip(kind: 'tag' | 'subtask', label: string): HTMLButtonElement {
+  const grip = document.createElement('button');
+  grip.type = 'button';
+  grip.draggable = true;
+  grip.title = label;
+  grip.setAttribute('aria-label', grip.title);
+  grip.setAttribute('aria-keyshortcuts', 'ArrowUp ArrowDown');
+  grip.setAttribute(`data-gtt-${kind}-grip`, '');
+  grip.append(dragGripIcon());
+  grip.addEventListener('click', event => event.stopPropagation());
+  return grip;
+}
+
 export function bindTabReorder(
   container: HTMLElement, onMove: (from: TabId, to: TabId) => void,
 ): void {
+  bindReorder(container, 'tab', (from, to) => {
+    if (isTabId(from) && isTabId(to)) onMove(from, to);
+  });
+}
+
+export function bindTagReorder(container: HTMLElement, onMove: (from: string, to: string) => void): void {
+  bindReorder(container, 'tag', onMove);
+}
+
+export function bindSubtaskReorder(container: HTMLElement, onMove: (from: string, to: string) => void): void {
+  bindReorder(container, 'subtask', onMove);
+}
+
+/** Reordering stays within the originating list and, for subtasks, the same status group. */
+function bindReorder(
+  container: HTMLElement, kind: 'tab' | 'tag' | 'subtask', onMove: (from: string, to: string) => void,
+): void {
+  const attribute = kind === 'tab' ? 'data-gtt-tab-id' : 'data-gtt-' + kind;
+  const rowSelector = `[${attribute}]`;
+  const gripSelector = `[data-gtt-${kind}-grip]`;
+  const dragSelector = kind === 'tab' ? '[data-gtt-tab-drag], ' + gripSelector : gripSelector;
   let source: HTMLElement | null = null;
   let target: HTMLElement | null = null;
   function clear(): void {
@@ -30,33 +65,38 @@ export function bindTabReorder(
     source = target = null;
   }
   function move(from: HTMLElement, to: HTMLElement, focus: boolean): void {
-    const a = from.dataset.gttTabId;
-    const b = to.dataset.gttTabId;
-    if (!isTabId(a) || !isTabId(b) || a === b) return;
+    const a = from.getAttribute(attribute);
+    const b = to.getAttribute(attribute);
+    if (!a || !b || a === b) return;
     onMove(a, b);
     if (focus) {
-      container.querySelector<HTMLElement>(`[data-gtt-tab-id="${a}"] ${GRIP}`)?.focus();
+      container.querySelector<HTMLElement>(`[${attribute}="${CSS.escape(a)}"] ${gripSelector}`)?.focus();
     }
   }
   function over(event: DragEvent): HTMLElement | null {
-    if (!source || !(event.target instanceof Element)) return null;
-    const row = event.target.closest<HTMLElement>(ROW);
-    if (!row || !container.contains(row) || row.hidden) return null;
+    if (!source || !container.contains(source) || !(event.target instanceof Element)) return null;
+    const row = event.target.closest<HTMLElement>(rowSelector);
+    if (!row || !container.contains(row) || row.hidden ||
+        row.dataset.gttReorderGroup !== source.dataset.gttReorderGroup) return null;
     event.preventDefault();
     event.stopPropagation();
     if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
     return row;
   }
   container.addEventListener('dragstart', event => {
-    if (!(event.target instanceof Element) ||
-        !event.target.matches('[data-gtt-tab-drag], ' + GRIP)) return;
-    const row = event.target.closest<HTMLElement>(ROW);
-    if (!row || !event.dataTransfer) return;
+    if (!(event.target instanceof Element) || !event.target.matches(dragSelector)) return;
+    const row = event.target.closest<HTMLElement>(rowSelector);
+    if (!row || row.hidden || !container.contains(row) || !event.dataTransfer) return;
     event.stopPropagation();
     clear();
+    if (event.target.matches(':disabled')) {
+      event.preventDefault();
+      return;
+    }
     source = row;
     event.dataTransfer.effectAllowed = 'move';
-    event.dataTransfer.setData('application/x-tasktags-tab', row.dataset.gttTabId!);
+    // Keep user data out of the payload if the user drags outside the extension.
+    event.dataTransfer.setData('application/x-tasktags-' + kind, kind === 'tab' ? row.dataset.gttTabId! : kind);
     event.dataTransfer.setDragImage(row, 16, 16);
     row.dataset.gttDragging = '';
   });
@@ -83,13 +123,14 @@ export function bindTabReorder(
   });
   container.addEventListener('dragend', clear);
   container.addEventListener('keydown', event => {
-    if (!(event.target instanceof Element) || !event.target.closest(GRIP)) return;
+    if (!(event.target instanceof Element) || !event.target.closest(gripSelector)) return;
     if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
     event.stopPropagation();
     event.preventDefault();
-    const row = event.target.closest<HTMLElement>(ROW);
-    if (!row) return;
-    const rows = Array.from(container.querySelectorAll<HTMLElement>(ROW)).filter(el => !el.hidden);
+    const row = event.target.closest<HTMLElement>(rowSelector);
+    if (!row || row.hidden || event.target.matches(':disabled')) return;
+    const rows = Array.from(container.querySelectorAll<HTMLElement>(rowSelector))
+      .filter(el => !el.hidden && el.dataset.gttReorderGroup === row.dataset.gttReorderGroup);
     const destination = rows[rows.indexOf(row) + (event.key === 'ArrowUp' ? -1 : 1)];
     if (destination) move(row, destination, true);
   });

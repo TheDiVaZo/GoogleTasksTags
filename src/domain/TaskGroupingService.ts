@@ -1,16 +1,9 @@
+import { orderedTags } from '../settings/tagOrder';
 import type { GoogleTaskList, TagColumnGroup, TaskTreeNode } from '../shared/types';
 
 interface ListColumnGroup {
   list: GoogleTaskList;
   nodes: TaskTreeNode[];
-}
-
-function compareTagNames(a: string | null, b: string | null): number {
-  if (a === b) return 0;
-  if (a === null) return 1;
-  if (b === null) return -1;
-  const byBase = a.localeCompare(b, undefined, { sensitivity: 'base' });
-  return byBase !== 0 ? byBase : a.localeCompare(b);
 }
 
 export class TaskGroupingService {
@@ -31,7 +24,7 @@ export class TaskGroupingService {
 
   /**
    * Groups parent tasks by their unique tags.
-   * - One unique tag = one column, ordered alphabetically.
+   * - One column per unique tag, following the sidebar order.
    * - Tasks with multiple tags appear in each matching column.
    * - A task never appears more than once in the same column.
    * - A board can opt into a separate last column for tasks without tags.
@@ -41,6 +34,7 @@ export class TaskGroupingService {
     nodes: readonly TaskTreeNode[],
     includeEmptyFrom: readonly TaskTreeNode[] = [],
     includeUntagged = false,
+    tagOrder: readonly string[] = [],
   ): TagColumnGroup[] {
     const columns = new Map<string | null, { nodes: TaskTreeNode[]; seenTaskKeys: Set<string> }>();
     const keys = (tags: readonly string[]) => includeUntagged && !tags.length ? [null] : tags;
@@ -71,11 +65,11 @@ export class TaskGroupingService {
       }
     }
 
-    return Array.from(columns.entries())
-      .sort(([a], [b]) => compareTagNames(a, b))
-      .map(([tag, bucket]) => ({
-        tag,
-        nodes: bucket.nodes,
-      }));
+    const names = [...columns.keys()].filter(tag => tag !== null);
+    const result: TagColumnGroup[] = orderedTags(names, tagOrder)
+      .map(tag => ({ tag, nodes: columns.get(tag)!.nodes }));
+    const untagged = columns.get(null);
+    if (untagged) result.push({ tag: null, nodes: untagged.nodes });
+    return result;
   }
 }

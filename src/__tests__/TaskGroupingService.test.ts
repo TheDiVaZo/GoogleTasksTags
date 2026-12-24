@@ -31,6 +31,22 @@ function makeNode(
 describe('TaskGroupingService', () => {
   const service = new TaskGroupingService();
 
+  it('projects the sidebar order onto visible and empty columns without sorting the tasks inside', () => {
+    const first = makeNode('1', 'Zeta', ['work', 'home']);
+    const second = makeNode('2', 'Alpha', ['work']);
+    const empty = makeNode('3', 'Filtered out', ['study']);
+    const original = [first, second, empty];
+    const order = ['work', 'hidden', 'study', 'home'];
+    const groups = service.groupByTags([first, second], original, false, order);
+    expect(groups).toEqual([
+      { tag: 'work', nodes: [first, second] },
+      { tag: 'study', nodes: [] },
+      { tag: 'home', nodes: [first] },
+    ]);
+    expect(first.task.tags).toEqual(['work', 'home']);
+    expect(service.groupByTags([first], [], false, order).map(group => group.tag)).toEqual(['work', 'home']);
+  });
+
   it('keeps untagged cards in a separate Starred column, even with a tag of the same name', () => {
     const untagged = makeNode('1', 'No tags', []);
     const tagged = makeNode('2', 'Two tags', ['Untagged', 'Work']);
