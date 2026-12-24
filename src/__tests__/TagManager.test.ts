@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TagManager } from '../background/TagManager';
 import { GoogleTasksApiClient } from '../background/googleTasksApi';
+import { mapRawTask } from '../data/taskUpdates';
+import { BOARDS } from '../domain/BoardDefinitions';
+import { compileBoardView, defaultBoardSettings, type BoardSettings } from '../domain/BoardView';
+import { BoardStore } from '../settings/BoardStore';
 import { HIDDEN_TAGS_STORAGE_KEY, SETTINGS_STORAGE_KEY } from '../settings/settingsSchema';
 import {
   changeHiddenTags, loadMetadata, TagMetadata, TagProperty, TAG_METADATA_KEY, TAG_NAMES_KEY,
@@ -187,6 +191,69 @@ describe('tag catalog and metadata', () => {
 });
 
 describe('global tag changes', () => {
+  it('keeps matching tasks on all five boards after renaming a tag and reopening the page', async () => {
+    const { manager, sync, tasksByList } = fixture();
+    sync.data[SETTINGS_STORAGE_KEY] = { persistHiddenTags: false };
+    const page = new BoardStore(vi.fn());
+    const ids = ['native', 'lists', 'tags', 'search', 'starred'] as const;
+    const rules = (tag: string): BoardSettings => ({
+      filters: {
+        operator: 'and', children: [
+          { field: 'tags', operator: 'any', value: [tag, 'A', 'a2'] },
+          {
+            operator: 'or', negated: true, children: [
+              { field: 'tags', operator: 'all', value: [tag, 'b'], negated: true },
+              { field: 'list', operator: 'any', value: ['a'] },
+              { field: 'title', operator: 'equals', value: 'a' },
+            ],
+          },
+        ],
+      },
+      hideEmpty: false, groupBySort: true, sorting: [{ field: 'tags', direction: 'desc' }],
+    });
+    for (const id of ids) await page.apply(id, rules('a'));
+
+    expect(await manager.change('a', 'office')).toEqual({ kind: 'done', count: 3, failed: 0 });
+    const reloaded = new BoardStore(vi.fn());
+    await reloaded.start();
+    const task = mapRawTask(tasksByList.first![0]!, 'first', 'Inbox', true);
+    for (const id of ids) {
+      const saved = reloaded.getSettings(id);
+      const expected = rules('office');
+      expect(saved).toEqual(id === 'native' ? { ...expected, sorting: [], groupBySort: false } : expected);
+      expect(compileBoardView(saved, BOARDS[id].systemFilters('')).matches({ task, subtasks: [] })).toBe(true);
+    }
+    reloaded.stop();
+  });
+
+  it('rechecks colors before changing tasks if the merge destination only exists in metadata', async () => {
+    const { manager, sync, patchTask } = fixture();
+    sync.data[TAG_METADATA_KEY] = [['office', { color: '#123456' }]];
+    vi.spyOn(sync, 'get').mockRejectedValueOnce(new Error('temporarily unavailable'));
+    expect(await manager.change('a', 'office')).toMatchObject({ kind: 'confirm', count: 3 });
+    expect(patchTask).not.toHaveBeenCalled();
+  });
+
+  it('deduplicates merged tags only after confirmation and leaves partial changes alone', async () => {
+    const { manager, sync, patchTask } = fixture();
+    const settings = defaultBoardSettings();
+    settings.filters.children.push({ field: 'tags', operator: 'all', value: ['a', 'b', 'c'] });
+    await new BoardStore(vi.fn()).apply('tags', settings);
+    const preview = await manager.change('a', 'b');
+    if (preview.kind !== 'confirm') throw new Error('Missing confirmation');
+    expect(sync.data.gtt_board_tags_v1).toEqual(settings);
+
+    patchTask.mockRejectedValueOnce(new Error('412'));
+    expect(await manager.change('a', 'b', preview.confirmation)).toEqual({ kind: 'done', count: 2, failed: 1 });
+    expect(sync.data.gtt_board_tags_v1).toEqual(settings);
+    const retry = await manager.change('a', 'b');
+    if (retry.kind !== 'confirm') throw new Error('Missing confirmation');
+    expect(await manager.change('a', 'b', retry.confirmation)).toEqual({ kind: 'done', count: 1, failed: 0 });
+    expect(sync.data.gtt_board_tags_v1).toMatchObject({
+      filters: { children: [{ field: 'tags', operator: 'all', value: ['b', 'c'] }] },
+    });
+  });
+
   it('previews from a warm index, rechecks before writing, and sends only visible task bodies', async () => {
     const { manager, fetchAllTasks, tasksByList, notify, local } = fixture();
     await manager.list();

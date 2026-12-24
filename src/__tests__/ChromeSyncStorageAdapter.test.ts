@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { defaultBoardSettings } from '../domain/BoardView';
-import { BoardStore } from '../settings/BoardStore';
-import { SettingsStore } from '../settings/SettingsStore';
+import { BoardStore, renameBoardFilterTags } from '../settings/BoardStore';
+import { ChromeSyncStorageAdapter, SettingsStore } from '../settings/SettingsStore';
 import {
   DEFAULT_SETTINGS, HIDDEN_TAGS_STORAGE_KEY, LAST_TAB_STORAGE_KEY, SETTINGS_STORAGE_KEY,
 } from '../settings/settingsSchema';
@@ -60,6 +60,29 @@ function mockStorage(withSync = true) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('board preferences', () => {
+  it('renames tags in the latest local filter, updating open boards and skipping unrelated boards', async () => {
+    const { sync, local } = mockStorage();
+    const page = new BoardStore(vi.fn());
+    await page.start();
+    const settings = defaultBoardSettings();
+    settings.filters.children.push({ field: 'tags', operator: 'any', value: ['work'] });
+    await page.apply('search', settings);
+    await page.apply('tags', { ...defaultBoardSettings(), hideEmpty: false });
+    sync.set.mockRejectedValueOnce(new Error('Quota exceeded'));
+    await page.apply('search', { ...settings, hideEmpty: false });
+    expect(local.data.gtt_board_search_v1).toBeDefined();
+    sync.set.mockClear();
+
+    await renameBoardFilterTags(new ChromeSyncStorageAdapter(), 'work', 'office');
+    const expected = defaultBoardSettings();
+    expected.filters.children.push({ field: 'tags', operator: 'any', value: ['office'] });
+    expected.hideEmpty = false;
+    expect(sync.set).toHaveBeenCalledExactlyOnceWith({ gtt_board_search_v1: expected });
+    expect(local.data).toEqual({});
+    await vi.waitFor(() => expect(page.getSettings('search')).toEqual(expected));
+    page.stop();
+  });
+
   it('isolates all five views and never saves live search text or the system star rule', async () => {
     const { sync, local, listeners } = mockStorage();
     const page = new BoardStore(vi.fn());

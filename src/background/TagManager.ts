@@ -1,5 +1,6 @@
 import { TagParser } from '../domain/TagParser';
 import { t } from '../i18n/i18n';
+import { renameBoardFilterTags } from '../settings/BoardStore';
 import { ChromeSyncStorageAdapter } from '../settings/SettingsStore';
 import {
   HIDDEN_TAGS_STORAGE_KEY, sanitizeHiddenTags, sanitizeSettings, SETTINGS_STORAGE_KEY,
@@ -298,6 +299,7 @@ export class TagManager {
         [TAG_NAMES_KEY]: [...names],
         ...(this.index && { [LAST_SCAN_KEY]: this.index.scannedAt }),
       });
+      if (complete && to) await renameBoardFilterTags(this.storage, from, to);
     });
   }
 

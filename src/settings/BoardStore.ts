@@ -1,4 +1,4 @@
-import { defaultBoardSettings, parseBoardSettings, type BoardSettings } from '../domain/BoardView';
+import { defaultBoardSettings, parseBoardSettings, type BoardSettings, type FilterGroup } from '../domain/BoardView';
 import type { BoardId } from '../domain/BoardDefinitions';
 import { ChromeSyncStorageAdapter, type SettingsStorageAdapter } from './SettingsStore';
 
@@ -10,6 +10,34 @@ const STORAGE_KEYS = {
   starred: 'gtt_board_starred_v1',
 } as const satisfies Record<BoardId, string>;
 const BOARD_IDS = Object.keys(STORAGE_KEYS) as BoardId[];
+
+function renameFilterTag(group: FilterGroup, from: string, to: string): boolean {
+  let changed = false;
+  for (const child of group.children) {
+    if ('children' in child) {
+      if (renameFilterTag(child, from, to)) changed = true;
+    } else if (child.field === 'tags' && Array.isArray(child.value) && child.value.includes(from)) {
+      child.value = [...new Set(child.value.map(tag => tag === from ? to : tag))];
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+/** Run once in the worker, even when no page is open. Active boards follow storage events. */
+export async function renameBoardFilterTags(storage: SettingsStorageAdapter, from: string, to: string): Promise<void> {
+  const updates = await Promise.allSettled(BOARD_IDS.map(async id => {
+    const key = STORAGE_KEYS[id];
+    const raw = await storage.get(key, { forUpdate: true });
+    if (!raw || typeof raw !== 'object') return;
+    // The parser builds a fresh tree. Preserve unrelated preferences and skip malformed trees.
+    const { filters } = parseBoardSettings(raw, id);
+    if (renameFilterTag(filters, from, to)) await storage.set(key, { ...raw, filters });
+  }));
+  // Finish all writes before a subsequent rename can read the same boards.
+  const failure = updates.find(update => update.status === 'rejected');
+  if (failure) throw failure.reason;
+}
 
 /** A separate storage key per view prevents an edit from overwriting another view's rules. */
 export class BoardStore {
