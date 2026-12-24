@@ -177,7 +177,9 @@ export class TagManager {
       if (!TagParser.isValidTag(tag) || (color !== null && !isTagColor(color))) {
         throw new Error(t('tags.error.color'));
       }
-      const metadata = await loadMetadata(this.storage);
+      const metadata = await loadMetadata(this.storage, { forUpdate: true }).catch(error => {
+        throw new Error(t('tags.error.storage'), { cause: error });
+      });
       const item = metadata.get(tag) ?? new TagMetadata();
       if (color === null) item.removeProperty(TagProperty.COLOR);
       else item.setProperty(TagProperty.COLOR, color.toUpperCase());
@@ -189,8 +191,12 @@ export class TagManager {
 
   private readNames(index: TagIndex): Promise<Set<string>> {
     return this.catalog.run(async () => {
-      const [old, metadata] = await Promise.all([cachedTagNames(), loadMetadata(this.storage)]);
-      return new Set([...old, ...index.names(), ...metadata.keys()]);
+      // A color may be the only indication that the destination already exists and needs merge confirmation.
+      const [old, metadata] = await Promise.all([
+        cachedTagNames(), loadMetadata(this.storage, { forUpdate: true }),
+      ]);
+      const names = new Set([...old, ...index.names(), ...metadata.keys()]);
+      return names;
     });
   }
 
@@ -273,7 +279,9 @@ export class TagManager {
   ): Promise<void> {
     return this.catalog.run(async () => {
       // Colors and new task names may have changed while Google processed PATCHes.
-      const [current, metadata] = await Promise.all([cachedTagNames(), loadMetadata(this.storage)]);
+      const [current, metadata] = await Promise.all([
+        cachedTagNames(), loadMetadata(this.storage, { forUpdate: true }),
+      ]);
       for (const name of current) names.add(name);
       const source = metadata.get(from);
       if (to) {

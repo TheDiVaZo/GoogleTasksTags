@@ -12,8 +12,13 @@ import { isTabId, type TabId } from './tabs';
 
 type StorageAreaName = 'sync' | 'local' | 'memory';
 
+export interface StorageReadOptions {
+  /** Require a known baseline before replacing a whole collection with an edited copy. */
+  forUpdate?: boolean;
+}
+
 export interface SettingsStorageAdapter {
-  get(key: string): Promise<unknown>;
+  get(key: string, options?: StorageReadOptions): Promise<unknown>;
   set(key: string, value: unknown): Promise<void>;
   remove(key: string): Promise<void>;
   onChange?(listener: (changes: Record<string, { newValue?: unknown }>) => void): () => void;
@@ -47,15 +52,25 @@ export class ChromeSyncStorageAdapter implements SettingsStorageAdapter {
     return this.areas.get(key) ?? (storage?.sync ? 'sync' : storage?.local ? 'local' : 'memory');
   }
 
-  async get(key: string): Promise<unknown> {
+  async get(key: string, options?: StorageReadOptions): Promise<unknown> {
     const storage = globalThis.chrome?.storage;
     const pending = pendingKey(key);
     const pendingTags = pendingKey(HIDDEN_TAGS_STORAGE_KEY);
     const keys = key === SETTINGS_STORAGE_KEY ? [key, pending, pendingTags, LAST_TAB_STORAGE_KEY] : [key, pending];
-    const [synced, local] = await Promise.all([
+    let [synced, local] = await Promise.all([
       readArea(storage?.sync, key),
       readArea(storage?.local, keys),
     ]);
+
+    if (options?.forUpdate) {
+      // Local storage may hold a newer, pending edit. A successful sync save
+      // clears that copy, so neither failed read means the collection is empty.
+      if (storage?.local && !local) local = await readArea(storage.local, keys);
+      if (storage?.sync && !synced && !local?.[pending]) synced = await readArea(storage.sync, key);
+      if ((storage?.local && !local) || (storage?.sync && !synced && !local?.[pending])) {
+        throw new Error('Settings storage unavailable');
+      }
+    }
 
     // Retry a failed deletion even when the user has disabled hidden-tag persistence.
     if (storage?.sync && local?.[pendingTags] === 'remove') {

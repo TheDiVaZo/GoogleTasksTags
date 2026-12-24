@@ -64,6 +64,65 @@ function fixture() {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('tag catalog and metadata', () => {
+  it('uses the recovered sync colors when the first read fails with an empty local fallback', async () => {
+    const { manager, sync, local } = fixture();
+    vi.spyOn(sync, 'get').mockRejectedValueOnce(new Error('temporarily unavailable'));
+    await manager.setColor('new', '#abcdef');
+    expect(sync.data[TAG_METADATA_KEY]).toEqual([
+      ['a', { color: '#000000' }], ['b', { color: '#FFFFFF' }], ['new', { color: '#ABCDEF' }],
+    ]);
+    expect(local.set).not.toHaveBeenCalled();
+  });
+
+  it('does not save a partial color map when sync remains unreadable and no edits are pending', async () => {
+    const { manager, sync, local } = fixture();
+    const read = vi.spyOn(sync, 'get').mockRejectedValue(new Error('unavailable'));
+    await expect(manager.setColor('a', null)).rejects.toThrow();
+    expect(sync.set).not.toHaveBeenCalled();
+    expect(local.set).not.toHaveBeenCalled();
+
+    read.mockRestore();
+    await manager.setColor('a', null);
+    expect(sync.data[TAG_METADATA_KEY]).toEqual([['b', { color: '#FFFFFF' }]]);
+  });
+
+  it('preserves pending color edits through failed sync reads and recovery', async () => {
+    const { manager, sync, local } = fixture();
+    sync.set.mockRejectedValueOnce(new Error('quota'));
+    await manager.setColor('a', '#112233');
+    const read = vi.spyOn(sync, 'get').mockRejectedValue(new Error('unavailable'));
+    await manager.setColor('b', '#445566');
+    expect(local.data[TAG_METADATA_KEY]).toEqual([
+      ['a', { color: '#112233' }], ['b', { color: '#445566' }],
+    ]);
+
+    read.mockRestore();
+    await manager.setColor('new', '#778899');
+    expect(sync.data[TAG_METADATA_KEY]).toEqual([
+      ['a', { color: '#112233' }], ['b', { color: '#445566' }], ['new', { color: '#778899' }],
+    ]);
+    expect(local.data[TAG_METADATA_KEY]).toBeUndefined();
+  });
+
+  it('can set the first color in a local-only profile', async () => {
+    const { manager, local } = fixture();
+    vi.stubGlobal('chrome', { storage: { local } });
+    await manager.setColor('a', '#112233');
+    expect(local.data[TAG_METADATA_KEY]).toEqual([['a', { color: '#112233' }]]);
+  });
+
+  it('does not replace a pending local color with stale sync data after a failed local read', async () => {
+    const { manager, sync, local } = fixture();
+    sync.set.mockRejectedValueOnce(new Error('quota'));
+    await manager.setColor('a', '#112233');
+    vi.spyOn(local, 'get').mockRejectedValueOnce(new Error('temporarily unavailable'));
+    await manager.setColor('b', '#445566');
+    expect(sync.data[TAG_METADATA_KEY]).toEqual([
+      ['a', { color: '#112233' }], ['b', { color: '#445566' }],
+    ]);
+    expect(local.data[TAG_METADATA_KEY]).toBeUndefined();
+  });
+
   it('saves colors in order during a full scan and shares concurrent scans', async () => {
     const { manager, fetchAllTasks, tasksByList } = fixture();
     const started = signal();

@@ -1,5 +1,5 @@
 import { TagParser } from '../domain/TagParser';
-import { ChromeSyncStorageAdapter } from './SettingsStore';
+import { ChromeSyncStorageAdapter, type StorageReadOptions } from './SettingsStore';
 
 export const TAG_METADATA_KEY = 'gtt_tag_metadata_v1';
 export const TAG_NAMES_KEY = 'gtt_tag_names_v1';
@@ -53,8 +53,10 @@ export function parseMetadata(raw: unknown): Map<string, TagMetadata> {
   return result;
 }
 
-export async function loadMetadata(storage = new ChromeSyncStorageAdapter()): Promise<Map<string, TagMetadata>> {
-  return parseMetadata(await storage.get(TAG_METADATA_KEY));
+export async function loadMetadata(
+  storage = new ChromeSyncStorageAdapter(), options?: StorageReadOptions,
+): Promise<Map<string, TagMetadata>> {
+  return parseMetadata(await storage.get(TAG_METADATA_KEY, options));
 }
 
 export async function cachedTagNames(): Promise<string[]> {
