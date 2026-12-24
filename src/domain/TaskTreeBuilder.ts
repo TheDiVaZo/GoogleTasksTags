@@ -1,10 +1,9 @@
 import type { TaskItem, TaskTreeNode } from '../shared/types';
 
-function compareByPosition(a: TaskItem, b: TaskItem): number {
-  if (a.position !== b.position) {
-    return a.position.localeCompare(b.position);
-  }
-  return a.title.localeCompare(b.title);
+/** Google position tokens use lexicographic order, independent of the UI locale. */
+export function compareByPosition(a: TaskItem, b: TaskItem): number {
+  if (a.position === b.position) return a.title.localeCompare(b.title);
+  return a.position < b.position ? -1 : 1;
 }
 
 /**

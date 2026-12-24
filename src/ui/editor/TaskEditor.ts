@@ -6,6 +6,7 @@ import {
   copyDraft, editorChanged, importTagDirectives, sameDraft, taskDraft, validateDraft,
   type TaskDraft, type TaskEditorDraft,
 } from '../../domain/TaskEditorDraft';
+import { compareByPosition } from '../../domain/TaskTreeBuilder';
 import { t } from '../../i18n/i18n';
 import type { DomBridge } from '../../integration/DomBridge';
 import type { ThemeAdapter } from '../../integration/ThemeAdapter';
@@ -60,7 +61,7 @@ export class TaskEditor {
     // Board filters and search may omit some of the task's children.
     const subtasks = draft.isSubtask ? [] : this.store.getDisplaySnapshot().tasks
       .filter(item => item.parent === current.id && item.listId === current.listId)
-      .sort((a, b) => a.position.localeCompare(b.position))
+      .sort(compareByPosition)
       .map(taskDraft);
     this.show({ task: draft, subtasks }, trigger, { kind: 'edit' });
   }

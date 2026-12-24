@@ -1,5 +1,6 @@
 import { mapRawTask, mergeTaskUpdates } from './taskUpdates';
 import { t } from '../i18n/i18n';
+import { validSubtaskMove } from '../shared/messages';
 import type {
   AllTasksPayload, BackgroundErrorCode, BackgroundRequest, BackgroundResponse, BoardChangeEvent,
   ListDeletionResult, TagChangeResult, TaskChangeEvent, TaskInsert, TaskPatch,
@@ -137,6 +138,18 @@ export class TaskRepository {
       due,
     });
     return mapRawTask(created, listId, listTitle, false);
+  }
+
+  async moveSubtask(task: TaskItem, previousTaskId?: string): Promise<TaskItem> {
+    const { id: taskId, listId, parent, etag } = task;
+    if (!validSubtaskMove(listId, taskId, parent, previousTaskId)) {
+      throw new RepositoryError(t('editor.conflict'), 'CONFLICT');
+    }
+    const moved = await this.write<GoogleTaskRaw>({
+      type: 'MOVE_SUBTASK', listId, taskId, parentTaskId: parent, previousTaskId, etag,
+    });
+    const current = this.store.getTaskById(listId, taskId) ?? task;
+    return mapRawTask(moved, listId, current.listTitle, current.starred);
   }
 
   async deleteTask(listId: string, taskId: string, etag?: string): Promise<void> {

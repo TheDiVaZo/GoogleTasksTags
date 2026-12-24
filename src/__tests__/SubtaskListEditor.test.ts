@@ -3,6 +3,7 @@ import { newSubtask, newTask } from '../domain/TaskEditorDraft';
 import { t } from '../i18n/i18n';
 import { addDaysYmd, formatDueDate } from '../ui/dateUtils';
 import { SubtaskListEditor } from '../ui/editor/SubtaskListEditor';
+import * as reorder from '../ui/tabReorder';
 
 class Part extends EventTarget {
   constructor(readonly tag: string) { super(); }
@@ -51,14 +52,17 @@ function render(due = '') {
   const edit = vi.fn();
   const change = vi.fn();
   const items = [child];
+  const bind = vi.spyOn(reorder, 'bindSubtaskReorder');
   const editor = new SubtaskListEditor(items, newTask('work'), edit, change);
+  const move = bind.mock.calls[0]![1];
+  bind.mockRestore();
   const section = editor.element as unknown as Part;
   const rows = section.children.find(node => node.className === 'gtt-editor-rows')!;
   const input = section.children.find(node => node.className === 'gtt-editor-add')!.children.at(-1)!;
   const allRows = () => rows.children.filter(node => node.className.includes('gtt-editor-row'));
   const row = () => allRows()[0]!.children;
   const date = () => row().find(node => node.tag === 'time');
-  return { editor, child, row, date, edit, change, input, items, allRows };
+  return { editor, child, row, date, edit, change, move, input, items, allRows };
 }
 
 beforeEach(() => {
@@ -72,7 +76,7 @@ afterEach(() => {
 describe('subtask due dates in the parent editor', () => {
   it('places a read-only date between the title and the edit and delete buttons', () => {
     const { row, date, child, edit, change } = render(addDaysYmd(1));
-    expect(row().map(node => node.tag)).toEqual(['button', 'input', 'time', 'button', 'button']);
+    expect(row().map(node => node.tag)).toEqual(['button', 'button', 'input', 'time', 'button', 'button']);
     expect(date()).toMatchObject({ dateTime: child.due, textContent: t('date.tomorrow') });
     date()!.click();
     expect(edit).not.toHaveBeenCalled();
@@ -88,7 +92,7 @@ describe('subtask due dates in the parent editor', () => {
 
   it('shows the latest draft date after adding, changing or clearing it', () => {
     const { editor, child, row, date } = render();
-    expect(row().map(node => node.tag)).toEqual(['button', 'input', 'button', 'button']);
+    expect(row().map(node => node.tag)).toEqual(['button', 'button', 'input', 'button', 'button']);
     child.due = addDaysYmd(0);
     editor.refresh();
     expect(date()?.textContent).toBe(t('date.today'));
@@ -105,8 +109,56 @@ describe('subtask due dates in the parent editor', () => {
   it('keeps the date but removes overdue highlighting after completion', () => {
     const { row, date } = render(addDaysYmd(-1));
     expect(date()?.className).toContain('gtt-due-overdue');
-    row()[0]!.click();
+    row()[1]!.click();
     expect(date()?.textContent).toBe(t('date.yesterday'));
     expect(date()?.className).not.toContain('gtt-due-overdue');
+  });
+});
+
+describe('subtask reordering in the parent editor', () => {
+  it('moves same-titled new drafts by identity, keeping dates, labels and edit actions on the right draft', () => {
+    const { editor, items, child, move, input, row, date, allRows, edit, change } = render(addDaysYmd(1));
+    const grip = row()[0]!;
+    expect(grip.disabled).toBe(true);
+    input.value = child.title;
+    editor.flush();
+    expect(grip.disabled).toBe(false);
+    const ids = () => allRows().map(part => part.dataset.gttSubtask!);
+    const [first, second] = ids();
+    expect(second).not.toBe(first);
+    change.mockClear();
+    move(second!, first!);
+    expect(ids()).toEqual([second, first]);
+    expect(items[1]).toBe(child);
+    expect(date()).toBeUndefined();
+    row().at(-2)!.click();
+    expect(edit.mock.calls[0]![0]).toBe(items[0]);
+    move(first!, second!);
+    expect(change).toHaveBeenCalledTimes(2);
+    expect(date()?.dateTime).toBe(child.due);
+    const title = row()[2]!;
+    title.value = 'Updated';
+    title.dispatchEvent(new Event('input'));
+    expect(row()[0]!.attrs.get('aria-label')).toBe(t('editor.moveSubtask', { title: 'Updated' }));
+  });
+
+  it('only enables grips for groups with at least two kept drafts and skips deleted rows', () => {
+    const { editor, items, move, row, allRows, change } = render();
+    const done = { ...newSubtask('work'), status: 'completed' as const };
+    items.push({ ...newSubtask('work'), deleted: true }, done, { ...done });
+    editor.refresh();
+    const disabled = () => allRows().map(part => part.children[0]!.disabled);
+    expect(disabled()).toEqual([true, true, false, false]);
+    const [active, deleted, a, b] = allRows();
+    expect(deleted!.dataset.gttSubtask).toBeUndefined();
+    move(a!.dataset.gttSubtask!, active!.dataset.gttSubtask!);
+    expect(change).not.toHaveBeenCalled();
+    move(a!.dataset.gttSubtask!, b!.dataset.gttSubtask!);
+    expect(change).toHaveBeenCalledOnce();
+    expect(items.at(-1)).toBe(done);
+    allRows()[1]!.children.at(-1)!.click();
+    expect(disabled()).toEqual([false, false, false, false]);
+    row()[1]!.click();
+    expect(disabled()).toEqual([true, false, false, false]);
   });
 });

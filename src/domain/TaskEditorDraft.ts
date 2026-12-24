@@ -1,5 +1,6 @@
 import { extractYmdFromDue } from '../shared/dateUtils';
 import type { TaskItem, TaskStatus } from '../shared/types';
+import { subtaskPlacements } from './SubtaskOrder';
 import { TagParser } from './TagParser';
 
 export interface TaskDraft {
@@ -71,6 +72,19 @@ export function copyDraft(task: TaskDraft): TaskDraft {
   return { ...task, tags: [...task.tags] };
 }
 
+/** Reorder the visible slots of one group, keeping deleted rows in place for Undo. */
+export function moveSubtask(items: TaskDraft[], from: TaskDraft, to: TaskDraft): boolean {
+  if (from === to || from.deleted || to.deleted || from.status !== to.status) return false;
+  const slots = items.flatMap((row, i) => row.status === from.status && !row.deleted ? [i] : []);
+  const source = slots.findIndex(i => items[i] === from);
+  const target = slots.findIndex(i => items[i] === to);
+  if (source < 0 || target < 0) return false;
+  const step = source < target ? 1 : -1;
+  for (let i = source; i !== target; i += step) items[slots[i]!] = items[slots[i + step]!]!;
+  items[slots[target]!] = from;
+  return true;
+}
+
 export function importTagDirectives(draft: TaskDraft): boolean {
   if (draft.isSubtask || !draft.description.includes(':tags:')) return false;
   const parsed = splitNotes(draft.description);
@@ -105,7 +119,7 @@ export function taskChanged(draft: TaskDraft): boolean {
 
 export function editorChanged(draft: TaskEditorDraft, initial?: TaskDraft): boolean {
   const changed = initial && !draft.task.original ? !sameDraft(initial, draft.task) : taskChanged(draft.task);
-  return changed || draft.subtasks.some(taskChanged);
+  return changed || draft.subtasks.some(taskChanged) || subtaskPlacements(draft.subtasks).size > 0;
 }
 
 export function validateDraft(draft: TaskDraft): string | null {

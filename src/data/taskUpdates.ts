@@ -37,8 +37,8 @@ export function mapRawTask(
   };
 }
 
-/** Merge only records already in this view. In particular, a tag operation
- * covering archived tasks must never insert them into an active board. */
+/** Patches only affect records already in this view. A confirmed subtask
+ * creation may add a new row under a parent that is already present. */
 export function mergeTaskUpdates(tasks: TaskItem[], event: TaskChangeEvent): {
   tasks: TaskItem[];
   previous: TaskItem[];
@@ -53,10 +53,12 @@ export function mergeTaskUpdates(tasks: TaskItem[], event: TaskChangeEvent): {
   }
   const next = tasks.map(current => {
     const change = byList.get(current.listId)?.get(current.id);
-    if (!change || (event.type === 'TAGS_CHANGED' && current.parent)) return current;
+    if (!change || change.created || (event.type === 'TAGS_CHANGED' && current.parent)) return current;
     const raw = change.task;
     if (raw) {
-      if (raw.id !== current.id || (raw.etag && raw.etag === current.etag) ||
+      const repositioned = current.parent && current.parent === raw.parent &&
+        raw.position !== undefined && raw.position !== current.position;
+      if (raw.id !== current.id || (raw.etag && raw.etag === current.etag && !repositioned) ||
           (raw.updated && current.updated && Date.parse(raw.updated) < Date.parse(current.updated))) {
         return current;
       }
@@ -68,5 +70,14 @@ export function mergeTaskUpdates(tasks: TaskItem[], event: TaskChangeEvent): {
     previous.push(current);
     return { ...current, notes, ...TagParser.parse(notes), etag: undefined, updated: undefined };
   });
-  return { tasks: previous.length ? next : tasks, previous };
+  if (event.type === 'TASKS_PATCHED') {
+    for (const { listId, taskId, task, created } of event.changed) {
+      if (!created || !task?.parent || task.id !== taskId || task.hidden || task.deleted) continue;
+      const parent = next.find(row => row.listId === listId && row.id === task.parent && !row.parent);
+      if (parent && !next.some(row => row.listId === listId && row.id === taskId)) {
+        next.push(mapRawTask(task, listId, parent.listTitle, false));
+      }
+    }
+  }
+  return { tasks: previous.length || next.length !== tasks.length ? next : tasks, previous };
 }

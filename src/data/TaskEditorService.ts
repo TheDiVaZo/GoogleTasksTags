@@ -1,3 +1,4 @@
+import { subtaskPlacements } from '../domain/SubtaskOrder';
 import { taskChanged, taskDraft, taskNotes, type TaskDraft, type TaskEditorDraft } from '../domain/TaskEditorDraft';
 import { t } from '../i18n/i18n';
 import type { DomBridge } from '../integration/DomBridge';
@@ -104,11 +105,17 @@ export class TaskEditorService {
     const { task, subtasks } = draft;
     const original = task.original;
     const children = subtasks.filter(taskChanged);
-    if (!taskChanged(task) && !children.length) return;
+    const placements = subtaskPlacements(subtasks);
+    if (!taskChanged(task) && !children.length && !placements.size) return;
+    const touched = new Set(children);
+    for (const [child, previous] of placements) {
+      touched.add(child);
+      if (previous) touched.add(previous);
+    }
     if (
       !original || task.deleted ||
-      (task.isSubtask && (children.length || task.listId !== original.listId)) ||
-      children.some(child => child.original && (
+      (task.isSubtask && (touched.size || task.listId !== original.listId)) ||
+      subtasks.some(child => child.original && (
         child.original.parent !== original.id || child.original.listId !== original.listId
       ))
     ) {
@@ -132,18 +139,18 @@ export class TaskEditorService {
 
       // If-Match protects a single write without a separate GET. It can also
       // include tag clicks that are still waiting in the debounce window.
-      if (mode === 'edit' && original.etag && !children.length && !moving && task.starred === original.starred) {
+      if (mode === 'edit' && original.etag && !touched.size && !moving && task.starred === original.starred) {
         await this.patch(task);
         return;
       }
 
       // Check all touched resources before doing any writes. If-Match also covers
       // concurrent changes between this check and each individual write.
-      if (moving) {
+      if (moving || placements.size) {
         await this.mutations.flushTree(original);
         if (this.store.hasPendingDeleteInTree(original)) throw new Error(t('task.delete.movePending'));
       }
-      const rows = mode === 'inserted' ? [] : [task, ...children.filter(child => child.original)];
+      const rows = mode === 'inserted' ? [] : [task, ...Array.from(touched).filter(child => child.original)];
       for (let i = 0; i < rows.length; i += 4) {
         await Promise.all(rows.slice(i, i + 4).map(async row => {
           row.original = await this.mutations.verify(row.original!);
@@ -165,24 +172,28 @@ export class TaskEditorService {
       }
       await this.patch(task);
 
-      // Google prepends each insert unless we supply the previous sibling.
-      // On a creation retry, confirmed children still anchor the remaining rows.
-      let previousTaskId: string | undefined;
-      for (const child of mode === 'edit' ? children : subtasks) {
-        if (child.deleted) continue;
-        if (!child.original) {
-          this.unconfirmedInsert.add(draft);
-          const created = await this.repository.createSubtask(
-            original.listId, original.listTitle, original.id, child.title, taskNotes(child),
-            dueTimestamp(child.due) ?? undefined, previousTaskId,
-          );
-          this.unconfirmedInsert.delete(draft);
-          // A later completion PATCH can fail independently of the insert.
-          child.original = created;
-          child.listId = created.listId;
-          this.store.upsertTask(created);
+      for (const child of children) {
+        if (child.original && !child.deleted) await this.patch(child);
+      }
+
+      // Resolve IDs only when the preceding sibling has been saved. A confirmed
+      // move advances the draft position and ETag, just like a confirmed PATCH.
+      for (const [child, previous] of placements) {
+        const previousId = previous?.original?.id;
+        if (child.original) {
+          child.original = await this.mutations.moveSubtask(child.original, previousId);
+          continue;
         }
-        if (mode !== 'edit') previousTaskId = child.original.id;
+        this.unconfirmedInsert.add(draft);
+        const created = await this.repository.createSubtask(
+          original.listId, original.listTitle, original.id, child.title, taskNotes(child),
+          dueTimestamp(child.due) ?? undefined, previousId,
+        );
+        this.unconfirmedInsert.delete(draft);
+        // A later completion PATCH can fail independently of the insert.
+        child.original = created;
+        child.listId = created.listId;
+        this.store.upsertTask(created);
         await this.patch(child);
       }
 

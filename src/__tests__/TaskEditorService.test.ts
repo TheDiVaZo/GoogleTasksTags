@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { EditorConflictError, TaskEditorService } from '../data/TaskEditorService';
 import { RepositoryError, TaskRepository } from '../data/TaskRepository';
 import { TaskStore } from '../data/TaskStore';
-import { editorChanged, newSubtask, newTask, taskDraft, type TaskEditorDraft } from '../domain/TaskEditorDraft';
+import { editorChanged, moveSubtask, newSubtask, newTask, taskDraft, type TaskEditorDraft } from '../domain/TaskEditorDraft';
 import { t } from '../i18n/i18n';
 import { DomBridge } from '../integration/DomBridge';
 import type { TaskItem } from '../shared/types';
@@ -32,10 +32,11 @@ function setup() {
   const insert = vi.spyOn(repository, 'createSubtask');
   const remove = vi.spyOn(repository, 'deleteTask').mockResolvedValue(undefined);
   const move = vi.spyOn(repository, 'moveTask');
+  const reposition = vi.spyOn(repository, 'moveSubtask');
   const refresh = vi.spyOn(repository, 'refreshAll').mockResolvedValue(undefined);
   const star = vi.spyOn(dom, 'setEditorStar').mockReturnValue({ ok: true });
   const draft: TaskEditorDraft = { task: taskDraft(parent), subtasks: [taskDraft(child)] };
-  return { store, draft, service, get, patch, create, insert, remove, move, star, onCreated, refresh, dom };
+  return { store, draft, service, get, patch, create, insert, remove, move, reposition, star, onCreated, refresh, dom };
 }
 
 function newDraft(): TaskEditorDraft {
@@ -49,6 +50,35 @@ describe('TaskEditorService creation', () => {
   const created: TaskItem = {
     ...parent, id: 'created', title: 'New task', notes: 'Read  \n:tags:old', etag: '"new1"',
   };
+
+  it('creates same-named children directly in dragged order, including a retry after a failed insert', async () => {
+    const { service, create, insert, reposition, store } = setup();
+    const draft = newDraft();
+    const first = { ...newSubtask(list.id), title: 'Same', description: 'First' };
+    const second = { ...first, description: 'Second' };
+    const third = { ...first, description: 'Third' };
+    draft.subtasks.push(first, second, third);
+    moveSubtask(draft.subtasks, third, first);
+    create.mockResolvedValueOnce(created);
+    const saved = (id: string, notes: string) => ({
+      ...child, id, parent: created.id, title: 'Same', notes, position: id,
+    });
+    insert.mockResolvedValueOnce(saved('a', 'Third'))
+      .mockRejectedValueOnce(new RepositoryError('timeout', 'API_ERROR'))
+      .mockResolvedValueOnce(saved('b', 'Second'))
+      .mockResolvedValueOnce(saved('c', 'First'));
+    await expect(service.create(draft)).rejects.toThrow(t('editor.saveFailed'));
+    moveSubtask(draft.subtasks, second, first);
+    await service.create(draft);
+    expect(create).toHaveBeenCalledOnce();
+    expect(insert.mock.calls.map(call => [call[4], call[6]])).toEqual([
+      ['Third', undefined], ['First', 'a'], ['Second', 'a'], ['First', 'b'],
+    ]);
+    expect(reposition).not.toHaveBeenCalled();
+    expect(store.getTaskTree().find(node => node.task.id === created.id)?.subtasks.map(row => row.notes))
+      .toEqual(['Third', 'Second', 'First']);
+    expect(editorChanged(draft)).toBe(false);
+  });
 
   it('inserts the parent with the selected list, notes and due date and defers the requested star', async () => {
     const { create, service, store, onCreated, get, star, patch } = setup();
@@ -171,6 +201,115 @@ describe('TaskEditorService creation', () => {
     create.mockRejectedValueOnce(new RepositoryError('404', 'CONFLICT'));
     await expect(service.create(draft)).rejects.toThrow(t('editor.createUnavailable'));
     expect(draft.task.original).toBeNull();
+  });
+});
+
+describe('saving reordered subtasks', () => {
+  function siblings() {
+    const fixture = setup();
+    const tasks = ['a', 'b', 'c', 'd'].map(id => ({ ...child, id, position: id, etag: id + '1' }));
+    fixture.store.replaceAll([list, other], [parent, ...tasks]);
+    fixture.draft.subtasks = tasks.map(taskDraft);
+    const ids = () => fixture.store.getTaskTree()[0]!.subtasks.map(row => row.id);
+    return { ...fixture, tasks, ids, rows: fixture.draft.subtasks };
+  }
+
+  it.each([
+    { from: 3, to: 0, after: undefined, position: '0', expected: ['d', 'a', 'b', 'c'] },
+    { from: 0, to: 3, after: 'd', position: 'e', expected: ['b', 'c', 'd', 'a'] },
+  ])('moves one row from $from to $to without writing unmodified fields', async ({ from, to, after, position, expected }) => {
+    const { draft, service, tasks, rows, reposition, patch, insert, remove, ids, get } = siblings();
+    moveSubtask(rows, rows[from]!, rows[to]!);
+    expect(ids()).toEqual(['a', 'b', 'c', 'd']);
+    const moved = { ...tasks[from]!, position, etag: 'after-move' };
+    reposition.mockResolvedValueOnce(moved);
+    await service.save(draft);
+    expect(reposition).toHaveBeenCalledExactlyOnceWith(tasks[from], after);
+    expect(patch).not.toHaveBeenCalled();
+    expect(insert).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
+    expect(ids()).toEqual(expected);
+    expect(rows[to]?.original).toEqual(moved);
+    expect(editorChanged(draft)).toBe(false);
+    get.mockClear();
+    await service.save(draft);
+    expect(get).not.toHaveBeenCalled();
+    expect(reposition).toHaveBeenCalledOnce();
+  });
+
+  it('uses the confirmed insert ID and edited ETag, ignoring a deleted sibling', async () => {
+    const { draft, service, tasks, rows, reposition, patch, insert, remove, ids } = siblings();
+    const fresh = { ...newSubtask(list.id), title: 'New' };
+    rows[1]!.deleted = true;
+    rows[3]!.title = 'Revised';
+    rows.splice(1, 0, fresh);
+    moveSubtask(rows, rows[4]!, rows[3]!);
+    const revised = { ...tasks[3]!, title: 'Revised', etag: 'd2' };
+    patch.mockResolvedValueOnce(revised);
+    insert.mockResolvedValueOnce({ ...child, title: 'New', id: 'new', position: 'aa' });
+    reposition.mockResolvedValueOnce({ ...revised, position: 'ab', etag: 'd3' });
+    await service.save(draft);
+    expect(insert.mock.calls[0]?.[6]).toBe('a');
+    expect(reposition).toHaveBeenCalledExactlyOnceWith(revised, 'new');
+    expect(remove).toHaveBeenCalledExactlyOnceWith(list.id, 'b', 'b1');
+    expect(ids()).toEqual(['a', 'new', 'd', 'c']);
+    expect(editorChanged(draft)).toBe(false);
+  });
+
+  it('resumes after the last confirmed move and keeps the remaining order dirty', async () => {
+    const { draft, rows, tasks, service, reposition, ids } = siblings();
+    moveSubtask(rows, rows[3]!, rows[0]!);
+    moveSubtask(rows, rows[3]!, rows[1]!);
+    reposition.mockResolvedValueOnce({ ...tasks[3]!, position: '0', etag: 'd2' })
+      .mockRejectedValueOnce(new RepositoryError('offline', 'API_ERROR'))
+      .mockResolvedValueOnce({ ...tasks[2]!, position: '1', etag: 'c2' });
+    await expect(service.save(draft)).rejects.toThrow(t('editor.saveFailed'));
+    expect(ids()).toEqual(['d', 'a', 'b', 'c']);
+    expect(editorChanged(draft)).toBe(true);
+    await service.save(draft);
+    expect(reposition.mock.calls.map(([task, after]) => [task.id, after])).toEqual([
+      ['d', undefined], ['c', 'd'], ['c', 'd'],
+    ]);
+    expect(ids()).toEqual(['d', 'c', 'a', 'b']);
+    expect(editorChanged(draft)).toBe(false);
+  });
+
+  it('detects an anchor moved by another tab before saving the parent or reordering', async () => {
+    const { draft, rows, service, get, patch, reposition } = siblings();
+    draft.task.title = 'Revised';
+    moveSubtask(rows, rows[0]!, rows[3]!);
+    get.mockImplementation(async task => task.id === 'd' ? { ...task, position: '0' } : task);
+    await expect(service.save(draft)).rejects.toThrow(EditorConflictError);
+    expect(patch).not.toHaveBeenCalled();
+    expect(reposition).not.toHaveBeenCalled();
+    expect(editorChanged(draft)).toBe(true);
+  });
+
+  it('moves completed siblings in the original list before transferring the parent and its children', async () => {
+    const { draft, tasks, service, reposition, move, store, ids } = siblings();
+    for (const task of tasks.slice(1)) task.status = 'completed';
+    draft.subtasks = tasks.map(taskDraft);
+    draft.task.listId = other.id;
+    moveSubtask(draft.subtasks, draft.subtasks[3]!, draft.subtasks[1]!);
+    reposition.mockResolvedValueOnce({ ...tasks[3]!, position: 'aa', etag: 'd2' });
+    move.mockResolvedValueOnce({ ...parent, listId: other.id, listTitle: other.title, id: 'moved' });
+    await service.save(draft);
+    expect(reposition).toHaveBeenCalledExactlyOnceWith(tasks[3], 'a');
+    expect(reposition).toHaveBeenCalledBefore(move);
+    expect(ids()).toEqual(['a', 'd', 'b', 'c']);
+    expect(store.getTaskById(other.id, 'd')).toMatchObject({ status: 'completed', parent: 'moved' });
+    expect(editorChanged(draft)).toBe(false);
+  });
+
+  it('does not reinsert a subtask deleted elsewhere during a move', async () => {
+    const { draft, rows, service, store, reposition, ids } = siblings();
+    moveSubtask(rows, rows[0]!, rows[3]!);
+    reposition.mockImplementationOnce(async task => {
+      store.removeTask(task.listId, task.id);
+      return { ...task, position: 'e' };
+    });
+    await expect(service.save(draft)).rejects.toThrow(EditorConflictError);
+    expect(ids()).toEqual(['b', 'c', 'd']);
   });
 });
 

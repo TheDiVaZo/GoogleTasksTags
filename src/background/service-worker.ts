@@ -1,6 +1,9 @@
 import { i18n, t } from '../i18n/i18n';
 import { SettingsStore } from '../settings/SettingsStore';
-import type { BackgroundRequest, BackgroundResponse, BoardChangeEvent } from '../shared/messages';
+import {
+  validSubtaskMove, type BackgroundRequest, type BackgroundResponse, type BoardChangeEvent, type TaskUpdate,
+} from '../shared/messages';
+import type { GoogleTaskRaw } from '../shared/types';
 import { AuthError, getAuthToken } from './auth';
 import { GoogleTasksApiClient, GoogleTasksApiError } from './googleTasksApi';
 import { TagManager } from './TagManager';
@@ -14,15 +17,31 @@ const tagManager = new TagManager(apiClient, broadcastChanges);
 const settingsStore = new SettingsStore();
 
 // Only this extension's Tasks content scripts receive the update. The caller
-// already gets its own confirmed task in the response to PATCH_TASK.
-function broadcastChanges(event: BoardChangeEvent, senderTabId?: number): void {
-  void chrome.tabs.query({}).then(tabs => {
-    for (const { id } of tabs) {
+// already gets its own confirmed task in the response.
+async function broadcastChanges(event: BoardChangeEvent, senderTabId?: number): Promise<void> {
+  try {
+    for (const { id } of await chrome.tabs.query({})) {
       if (id !== undefined && id !== senderTabId) {
         void chrome.tabs.sendMessage(id, event).catch(() => {});
       }
     }
-  }).catch(() => {});
+  } catch {
+    // Notification failure cannot undo an operation Google has already accepted.
+  }
+}
+
+async function recordChange(
+  message: Extract<BackgroundRequest, { type: 'PATCH_TASK' | 'MOVE_SUBTASK' | 'CREATE_SUBTASK' }>,
+  task: GoogleTaskRaw,
+  senderTabId?: number,
+): Promise<void> {
+  const { listId } = message;
+  await tagManager.recordTask(listId, task);
+  const update: TaskUpdate = { listId, taskId: 'taskId' in message ? message.taskId : task.id, task };
+  if (message.type === 'CREATE_SUBTASK') update.created = true;
+  // Dispatch before the editor can issue the next write, e.g. a completion
+  // patch for a newly inserted subtask. Other tabs need not acknowledge it.
+  await broadcastChanges({ type: 'TASKS_PATCHED', changed: [update] }, senderTabId);
 }
 
 async function deleteTask(listId: string, taskId: string, etag?: string, senderTabId?: number): Promise<void> {
@@ -87,11 +106,7 @@ async function handleRequest(message: BackgroundRequest, senderTabId?: number): 
         return { ok: true, data: await tagManager.change(message.from, message.to, message.confirmation) };
       case 'PATCH_TASK': {
         const updated = await apiClient.patchTask(message.listId, message.taskId, message.patch, message.etag);
-        await tagManager.recordTask(message.listId, updated);
-        broadcastChanges({
-          type: 'TASKS_PATCHED',
-          changed: [{ listId: message.listId, taskId: message.taskId, task: updated }],
-        }, senderTabId);
+        await recordChange(message, updated, senderTabId);
         return { ok: true, data: updated };
       }
       case 'CREATE_TASK': {
@@ -106,8 +121,20 @@ async function handleRequest(message: BackgroundRequest, senderTabId?: number): 
           message.parentTaskId,
           message.previousTaskId,
         );
-        await tagManager.recordTask(message.listId, created);
+        await recordChange(message, created, senderTabId);
         return { ok: true, data: created };
+      }
+      case 'MOVE_SUBTASK': {
+        const { listId, taskId, parentTaskId, previousTaskId, etag } = message;
+        if (!validSubtaskMove(listId, taskId, parentTaskId, previousTaskId)) {
+          return { ok: false, error: t('editor.conflict'), code: 'CONFLICT' };
+        }
+        const moved = await apiClient.moveSubtask(listId, taskId, parentTaskId, previousTaskId, etag);
+        if (moved.id !== taskId || moved.parent !== parentTaskId || moved.hidden || moved.deleted) {
+          return { ok: false, error: t('editor.conflict'), code: 'CONFLICT' };
+        }
+        await recordChange(message, moved, senderTabId);
+        return { ok: true, data: moved };
       }
       case 'DELETE_TASK': {
         await deleteTask(message.listId, message.taskId, message.etag, senderTabId);
@@ -161,7 +188,7 @@ async function handleRequest(message: BackgroundRequest, senderTabId?: number): 
     }
     if (
       error instanceof GoogleTasksApiError && [404, 409, 410, 412].includes(error.status) &&
-      (message.type === 'GET_TASK' || message.type === 'CREATE_SUBTASK' ||
+      (message.type === 'GET_TASK' || message.type === 'CREATE_SUBTASK' || message.type === 'MOVE_SUBTASK' ||
         message.type === 'CREATE_TASK' || ('etag' in message && message.etag))
     ) {
       return { ok: false, error: t('editor.conflict'), code: 'CONFLICT' };

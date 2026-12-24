@@ -1,7 +1,8 @@
-import { newSubtask, type TaskDraft } from '../../domain/TaskEditorDraft';
+import { moveSubtask, newSubtask, type TaskDraft } from '../../domain/TaskEditorDraft';
 import { t } from '../../i18n/i18n';
 import { createDueChip } from '../DueDateChip';
 import { Icons } from '../icons';
+import { bindSubtaskReorder, createGrip } from '../tabReorder';
 import { button, element } from './ModalManager';
 
 export class SubtaskListEditor {
@@ -9,6 +10,8 @@ export class SubtaskListEditor {
   private readonly rows = element('div', 'gtt-editor-rows');
   private readonly count = element('span', 'gtt-editor-count');
   private readonly input = element('input', 'gtt-editor-inline');
+  // Unsaved drafts do not have Google IDs and can have identical titles.
+  private readonly rowIds = new Map<TaskDraft, string>();
   private collapsed = false;
 
   constructor(
@@ -17,6 +20,14 @@ export class SubtaskListEditor {
     private readonly onEdit: (item: TaskDraft) => void,
     private readonly onChange: () => void,
   ) {
+    bindSubtaskReorder(this.rows, (from, to) => {
+      const source = this.items.find(item => this.rowIds.get(item) === from);
+      const target = this.items.find(item => this.rowIds.get(item) === to);
+      if (source && target && moveSubtask(this.items, source, target)) {
+        this.refresh();
+        this.onChange();
+      }
+    });
     const heading = element('h3', 'gtt-editor-heading', t('editor.subtasks'));
     heading.append(this.count);
     const add = element('div', 'gtt-editor-add');
@@ -48,7 +59,7 @@ export class SubtaskListEditor {
     this.input.value = '';
     // Blur can be caused by clicking another row. Keep its click target alive.
     this.rows.insertBefore(this.row(item), this.rows.querySelector('.gtt-editor-fold'));
-    this.updateCount();
+    this.updateControls();
     this.onChange();
   }
 
@@ -56,17 +67,25 @@ export class SubtaskListEditor {
     return Boolean(this.input.value.trim());
   }
 
-  private updateCount(): void {
+  private updateControls(): void {
     const kept = this.items.filter(item => !item.deleted);
-    this.count.textContent = kept.filter(item => item.status === 'completed').length + ' / ' + kept.length;
+    const completed = kept.filter(item => item.status === 'completed').length;
+    this.count.textContent = completed + ' / ' + kept.length;
+    for (const grip of this.rows.querySelectorAll<HTMLButtonElement>('[data-gtt-subtask-grip]')) {
+      const status = grip.parentElement?.dataset.gttReorderGroup;
+      grip.disabled = !status || (status === 'completed' ? completed : kept.length - completed) < 2;
+    }
   }
 
   refresh(): void {
-    this.updateCount();
     const active = this.items.filter(item => item.status !== 'completed');
     const completed = this.items.filter(item => item.status === 'completed');
     this.rows.replaceChildren(...active.map(item => this.row(item)));
-    if (!completed.length) return;
+    if (completed.length) this.appendCompleted(completed);
+    this.updateControls();
+  }
+
+  private appendCompleted(completed: TaskDraft[]): void {
     const label = t('editor.completed', { count: completed.length });
     const toggle = button('gtt-editor-fold', label, () => {
       this.collapsed = !this.collapsed;
@@ -84,6 +103,13 @@ export class SubtaskListEditor {
     const done = item.status === 'completed';
     row.classList.toggle('is-complete', done);
     row.classList.toggle('is-deleted', item.deleted);
+    if (!item.deleted) {
+      if (!this.rowIds.has(item)) this.rowIds.set(item, String(this.rowIds.size));
+      row.dataset.gttSubtask = this.rowIds.get(item)!;
+      row.dataset.gttReorderGroup = item.status;
+    }
+    const moveLabel = () => t('editor.moveSubtask', { title: item.title || t('task.untitled') });
+    const grip = createGrip('subtask', moveLabel());
     const update = () => {
       this.refresh();
       this.onChange();
@@ -103,12 +129,14 @@ export class SubtaskListEditor {
     title.autocomplete = 'off';
     title.addEventListener('input', () => {
       item.title = title.value;
+      grip.title = moveLabel();
+      grip.setAttribute('aria-label', grip.title);
       this.onChange();
     });
     title.addEventListener('keydown', event => {
       if (event.key === 'Enter' && !event.ctrlKey && !event.metaKey && !event.isComposing) title.blur();
     });
-    row.append(check, title);
+    row.append(grip, check, title);
     if (item.deleted) {
       row.append(button('gtt-editor-undo', t('editor.undo'), () => {
         item.deleted = false;

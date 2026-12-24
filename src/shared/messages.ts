@@ -2,6 +2,14 @@ import type { GoogleTaskList, GoogleTaskRaw, TaskStatus } from './types';
 
 export const TASK_DELETE_UNDO_MS = 5_000;
 
+/** A missing parent promotes a child to the top level. Only previous may be omitted. */
+export function validSubtaskMove(
+  listId: string, taskId: string, parentTaskId: string | undefined, previousTaskId?: string,
+): parentTaskId is string {
+  return !!listId && !!taskId && !!parentTaskId && parentTaskId !== taskId &&
+    (previousTaskId === undefined || (!!previousTaskId && previousTaskId !== taskId && previousTaskId !== parentTaskId));
+}
+
 export interface TaskPatch {
   status?: TaskStatus;
   due?: string | null;
@@ -57,6 +65,14 @@ export type BackgroundRequest =
       etag?: string;
     }
   | {
+      type: 'MOVE_SUBTASK';
+      listId: string;
+      taskId: string;
+      parentTaskId: string;
+      previousTaskId?: string;
+      etag?: string;
+    }
+  | {
       type: 'MOVE_TASK';
       sourceListId: string;
       taskId: string;
@@ -89,6 +105,8 @@ export interface TagChangeEvent {
 export interface TaskUpdate {
   listId: string;
   taskId: string;
+  /** Only a confirmed insertion can add a missing subtask to another tab. */
+  created?: boolean;
   /** Omitted for archived tasks that are not part of the visible snapshot. */
   task?: GoogleTaskRaw;
 }

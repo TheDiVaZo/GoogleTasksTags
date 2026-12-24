@@ -173,13 +173,14 @@ export class TaskStore {
   }
 
   applyRemoteChanges(event: TaskChangeEvent): TaskItem[] {
-    const { tasks, previous } = mergeTaskUpdates(this.tasks, event);
+    const before = this.tasks;
+    const { tasks, previous } = mergeTaskUpdates(before, event);
     this.tasks = tasks;
     if (event.type === 'TAGS_CHANGED' && event.complete) {
       const { from, to, merged } = event;
       this.hiddenTags = new Set(changeHiddenTags(this.hiddenTags, from, to, merged));
     }
-    if (previous.length || event.type === 'TAGS_CHANGED') this.emit();
+    if (tasks !== before || event.type === 'TAGS_CHANGED') this.emit();
     return previous;
   }
 

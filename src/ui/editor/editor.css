@@ -117,6 +117,33 @@ dialog.gtt-editor.gtt-editor-child { width: min(670px, 92vw); }
   margin-inline-start: -6px;
   gap: 2px;
 }
+.gtt-editor .gtt-editor-row {
+  position: relative;
+  margin-inline-start: -30px;
+}
+.gtt-editor [data-gtt-subtask-grip] {
+  width: 22px;
+  height: 30px;
+  color: var(--gtt-editor-muted);
+  cursor: grab;
+  opacity: 0;
+}
+.gtt-editor [data-gtt-subtask-grip]:disabled { visibility: hidden; }
+.gtt-editor-row:hover [data-gtt-subtask-grip],
+.gtt-editor [data-gtt-subtask-grip]:focus-visible { opacity: 1; }
+.gtt-editor [data-gtt-subtask-grip]:active { cursor: grabbing; }
+.gtt-editor-row[data-gtt-dragging] { opacity: .45; }
+.gtt-editor-row[data-gtt-drop]::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--gtt-accent);
+  pointer-events: none;
+}
+.gtt-editor-row[data-gtt-drop="before"]::after { top: -1px; }
+.gtt-editor-row[data-gtt-drop="after"]::after { bottom: -1px; }
 .gtt-editor .gtt-editor-inline {
   flex: 1;
   min-width: 0;
@@ -184,6 +211,8 @@ dialog.gtt-editor.gtt-editor-confirm {
 
 @media (max-width: 540px) {
   dialog.gtt-editor { max-height: 96dvh; --gtt-editor-padding: 16px; }
+  .gtt-editor .gtt-editor-row { margin-inline-start: -12px; }
+  .gtt-editor .gtt-editor-add { margin-inline-start: 12px; }
   .gtt-editor .gtt-editor-top, .gtt-editor .gtt-editor-actions { padding: 10px 12px; }
   .gtt-editor .gtt-editor-actions > button { padding: 7px 10px; }
   .gtt-editor .gtt-editor-error { flex-wrap: wrap; }

@@ -19,7 +19,8 @@ function conflict(): RepositoryError {
 function sameVersion(a: TaskItem, b: TaskItem): boolean {
   return a.id === b.id && a.listId === b.listId && (!a.etag || !b.etag || a.etag === b.etag) &&
     (!a.updated || !b.updated || a.updated === b.updated) &&
-    a.parent === b.parent && a.title === b.title && a.notes === b.notes &&
+    a.parent === b.parent && (!a.parent || a.position === b.position) &&
+    a.title === b.title && a.notes === b.notes &&
     a.due === b.due && a.status === b.status;
 }
 
@@ -164,6 +165,19 @@ export class TaskMutationService {
     const latest = await this.repository.getTask(task);
     if (!sameVersion(task, latest)) throw conflict();
     return !task.etag && latest.etag ? { ...task, etag: latest.etag } : task;
+  }
+
+  /** Do not resurrect a row removed in another tab while Google was moving it. */
+  async moveSubtask(task: TaskItem, previousId?: string): Promise<TaskItem> {
+    const current = () => this.store.getTaskById(task.listId, task.id);
+    const before = current();
+    if (!before || !sameVersion(before, task) || this.hasPending(task)) throw conflict();
+    const moved = await this.repository.moveSubtask(task, previousId);
+    const latest = current();
+    if (!latest || (!sameVersion(latest, task) && !sameVersion(latest, moved))) throw conflict();
+    const confirmed = { ...moved, starred: latest.starred, listTitle: latest.listTitle };
+    this.store.upsertTask(confirmed);
+    return confirmed;
   }
 
   private flush(entry: Pending): void {

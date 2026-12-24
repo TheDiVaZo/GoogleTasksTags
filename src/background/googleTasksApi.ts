@@ -231,6 +231,25 @@ export class GoogleTasksApiClient {
     etag?: string,
   ): Promise<GoogleTaskRaw> {
     const params = new URLSearchParams({ destinationTasklist: destinationListId });
+    return this.postMove(sourceListId, taskId, params, etag);
+  }
+
+  async moveSubtask(
+    listId: string,
+    taskId: string,
+    parentTaskId: string,
+    previousTaskId?: string,
+    etag?: string,
+  ): Promise<GoogleTaskRaw> {
+    // Omitting parent would promote the subtask to a top-level task.
+    const params = new URLSearchParams({ parent: parentTaskId });
+    if (previousTaskId) params.set('previous', previousTaskId);
+    return this.postMove(listId, taskId, params, etag);
+  }
+
+  private postMove(
+    sourceListId: string, taskId: string, params: URLSearchParams, etag?: string,
+  ): Promise<GoogleTaskRaw> {
     return this.request<GoogleTaskRaw>(
       `/lists/${encodeURIComponent(sourceListId)}/tasks/${encodeURIComponent(taskId)}/move?${params.toString()}`,
       { method: 'POST', headers: etag ? { 'If-Match': etag } : undefined },

@@ -209,6 +209,74 @@ describe('TaskRepository refresh ordering', () => {
     expect(await adding).toMatchObject({ id: 'second', parent: task.id, listId: list.id });
   });
 
+  it('moves a child using its parent and version and discards a late snapshot', async () => {
+    const { repository, store, requests, writes, respond } = setup();
+    const parent = mapRawTask(task, list.id, list.title, false);
+    const raw = { ...task, id: 'child', parent: task.id, position: '7', notes: ':tags:note' };
+    const child = mapRawTask(raw, list.id, list.title, true);
+    store.replaceAll([list], [parent, child]);
+    await expect(repository.moveSubtask(parent)).rejects.toMatchObject({ code: 'CONFLICT' });
+    await expect(repository.moveSubtask(child, task.id)).rejects.toMatchObject({ code: 'CONFLICT' });
+    await expect(repository.moveSubtask(child, child.id)).rejects.toMatchObject({ code: 'CONFLICT' });
+    expect(requests).toHaveLength(0);
+
+    const pending = repository.refreshAll();
+    const moving = repository.moveSubtask(child, 'previous');
+    expect(requests[1]).toEqual({
+      type: 'MOVE_SUBTASK', listId: list.id, taskId: child.id, parentTaskId: task.id,
+      previousTaskId: 'previous', etag: child.etag,
+    });
+    writes[0]!({ ok: true, data: { ...raw, position: '2', etag: '"moved"' } });
+    store.upsertTask(await moving);
+    respond(0);
+    await pending;
+    expect(store.getTaskById(list.id, child.id)).toEqual({ ...child, position: '2', etag: '"moved"' });
+  });
+
+  it('keeps remote subtask insertions and moves in order across a stale refresh and duplicate events', async () => {
+    const { repository, store, reads } = setup();
+    const first = { ...task, id: 'one', parent: task.id, position: '1' };
+    const second = { ...first, id: 'two', position: '2' };
+    const created = { listId: list.id, taskId: second.id, task: second, created: true };
+    const moved = { listId: list.id, taskId: first.id, task: { ...first, position: '3' } };
+    store.replaceAll([list], [task, first].map(item => mapRawTask(item, list.id, list.title, false)));
+    const refresh = repository.refreshAll();
+    const onChange = vi.fn();
+    store.subscribe(onChange);
+    const children = () => store.getTaskTree()[0]!.subtasks.map(row => row.id);
+    repository.applyRemoteChanges({ type: 'TASKS_PATCHED', changed: [created] });
+    expect(children()).toEqual(['one', 'two']);
+    repository.applyRemoteChanges({ type: 'TASKS_PATCHED', changed: [moved] });
+    repository.applyRemoteChanges({ type: 'TASKS_PATCHED', changed: [created, moved] });
+    expect(onChange).toHaveBeenCalledTimes(2);
+    expect(children()).toEqual(['two', 'one']);
+    reads[0]!({ ok: true, data: { lists: [list], tasksByList: { list: [task, first] } } });
+    await refresh;
+    expect(children()).toEqual(['two', 'one']);
+    repository.applyRemovalOrRename({ type: 'TASK_DELETED', listId: list.id, taskId: first.id });
+    repository.applyRemoteChanges({ type: 'TASKS_PATCHED', changed: [moved] });
+    expect(children()).toEqual(['two']);
+  });
+
+  it('only adds explicitly created, visible children of a loaded parent in the same list', () => {
+    const { repository, store } = setup();
+    const parent = mapRawTask(task, list.id, list.title, false);
+    store.replaceAll([list], [parent]);
+    const changed = vi.fn();
+    store.subscribe(changed);
+    const raw = { ...task, id: 'child', parent: task.id };
+    const record = { listId: list.id, taskId: raw.id, task: raw, created: true };
+    repository.applyRemoteChanges({ type: 'TASKS_PATCHED', changed: [
+      { ...record, listId: 'other' },
+      { ...record, task: { ...raw, parent: 'missing' } },
+      { ...record, task: { ...raw, hidden: true } },
+      { ...record, task: { ...raw, deleted: true } },
+      { ...record, created: false },
+    ] });
+    expect(changed).not.toHaveBeenCalled();
+    expect(store.getSnapshot().tasks).toEqual([parent]);
+  });
+
   it('keeps the star when a list badge has already moved the task locally', async () => {
     const { store, repository, writes } = setup();
     const destination = { id: 'other', title: 'Work' };
