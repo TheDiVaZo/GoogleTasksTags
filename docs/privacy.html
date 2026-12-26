@@ -35,7 +35,20 @@
         <h2>1. Data Accessed</h2>
         <p>
           At sign-in, TaskTags uses Google OAuth 2.0 through <code>chrome.identity</code> to request
-          access to Google Tasks and optional settings sync through Google Drive.
+          access to Google Tasks and verify your Google account. Settings sync through Google Drive
+          is optional.
+        </p>
+        <p>
+          To identify the account open in Google Tasks, including inside Google Calendar, TaskTags
+          reads the email address and, when available, the Google account ID from the Tasks page and
+          its metadata. TaskTags uses the <code>openid</code> and
+          <code>https://www.googleapis.com/auth/userinfo.email</code> permissions to send each new
+          access token to Google’s UserInfo endpoint at <code>openidconnect.googleapis.com</code>. It
+          checks the account ID (<code>sub</code>) and verified email address for Tasks, settings
+          sync, and attachments. If the page provides only an email address, TaskTags requires an
+          exact match with the verified address before associating the account ID with that page. It
+          blocks access to extension data when it cannot verify the account. The settings popup uses
+          the account of the active Tasks view.
         </p>
         <p>
           The <code>https://www.googleapis.com/auth/tasks</code> permission lets TaskTags read
@@ -55,9 +68,9 @@
           <a href="https://developers.google.com/workspace/drive/api/guides/appdata" rel="noopener noreferrer">hidden
           application data folder</a> in your Google Drive. It gives TaskTags no access to your
           other Drive files. Chrome may also ask for permission to contact
-          <code>www.googleapis.com</code> for Drive requests. If you grant only Tasks access, you
-          can still use TaskTags with local settings. You can choose <strong>Allow sync</strong> in
-          the extension settings later.
+          <code>www.googleapis.com</code> for Drive requests. You can use TaskTags with local
+          settings after verifying your account and granting Tasks access. You can choose
+          <strong>Allow sync</strong> in the extension settings later.
         </p>
         <p>
           File uploads require separate consent for
@@ -171,6 +184,16 @@
             values described below can contain information from your tasks.
           </li>
           <li>
+            <strong>Account identifiers.</strong> TaskTags uses your Google account ID to separate
+            local settings, pending changes, tag catalogs, and attachment metadata in
+            <code>chrome.storage.local</code>. TaskTags keeps the email address used for account
+            checks in memory only. It caches the result of a token check in worker memory for up to
+            one minute. To reconnect a page to the worker, <code>chrome.storage.session</code> holds
+            the account ID, a session identifier, and Chrome’s tab, frame, and document IDs. Chrome
+            clears this session storage on browser restart or when you disable, reload, or update the
+            extension.
+          </li>
+          <li>
             <strong>Tag index.</strong> The background worker temporarily associates tag names
             with list and task IDs in memory to count matching tasks. The index contains no
             descriptions and is cleared when the worker stops.
@@ -181,7 +204,8 @@
             Google. Pending edits stay in tab memory and may be lost if the tab closes before
             sending. To keep boards in sync, the extension shares confirmed updates, including list
             names and IDs, task IDs, descriptions, scheduled dates, deadlines, and version identifiers,
-            with its own components in other open Google Tasks views in this browser.
+            with its own components in other open Google Tasks views for the same verified account in
+            this browser.
           </li>
           <li>
             <strong>Editor drafts.</strong> Unsaved edits stay in tab memory only. Subtask changes
@@ -194,10 +218,9 @@
             <strong>Uploaded files.</strong> Files you select or drop and images you paste stay in
             the draft until you choose <strong>Create</strong> or <strong>Save</strong>. After saving
             the task, TaskTags uploads them to the regular, private <code>TaskTags/Attachments</code>
-            folder in the Google Drive account authorized through Chrome. This account can differ
-            from the one open on the Tasks page. TaskTags keeps upload sessions in memory and writes
-            each resulting link to Google Tasks. If saving stops between these steps, a file can
-            remain in Drive without a link in the task.
+            folder in the Google Drive account verified for the open Tasks page. TaskTags keeps
+            upload sessions in memory and writes each resulting link to Google Tasks. If saving
+            stops between these steps, a file can remain in Drive without a link in the task.
           </li>
           <li>
             <strong>Upload identifiers.</strong> Each file has three private Drive
@@ -208,29 +231,31 @@
             version markers.
           </li>
           <li>
-            <strong>Attachment cache.</strong> TaskTags uses the Drive account’s
-            <code>permissionId</code> to keep metadata separate by account. It stores up to 256
-            entries in <code>chrome.storage.local</code> with the file ID, attachment ID, name, MIME
+            <strong>Attachment cache.</strong> TaskTags checks the Drive account’s
+            <code>permissionId</code> and stores up to 256 entries per Google account in
+            <code>chrome.storage.local</code> with the file ID, attachment ID, name, MIME
             type, size, and cache timestamp. It does not store file contents in this cache. TaskTags
-            ignores entries after seven days and removes expired entries on a later update. It clears
-            the cache when Chrome reports a sign-in change or removal of extension permissions.
+            ignores entries after seven days and removes expired entries on a later update. The
+            worker clears the affected active account’s cache when Chrome reports a sign-out. It
+            clears the caches of all active accounts when Chrome reports that extension permissions
+            were removed.
           </li>
           <li>
-            <strong>Settings sync.</strong> TaskTags caches preferences and pending settings changes
-            in <code>chrome.storage.local</code>. If you allow sync, TaskTags shares preferences
-            across installations using the same Google account authorized through Chrome. TaskTags
-            reads the Drive user ID to keep each account’s cache and pending changes separate. The
-            account authorized in Chrome can differ from the account open on the Google Tasks page.
-            Without sync permission, settings stay on the device. If a connection fails, TaskTags
-            keeps unsent changes locally and retries later.
+            <strong>Settings sync.</strong> With your permission, TaskTags syncs preferences across
+            installations using the same verified Google account. Sync can run in the background for
+            each connected account even when its Tasks tab is closed. Without sync permission,
+            settings stay on the device. If a connection fails, TaskTags keeps unsent changes locally
+            and retries later.
           </li>
           <li>
-            <strong>First connection and reinstall.</strong> TaskTags reads preferences from earlier
-            versions, including any pending local changes. If a saved copy exists in Drive at the
-            first connection, TaskTags restores it in place of the local preferences. If there is no
-            copy, TaskTags uploads the current preferences. The old copy in
-            <code>chrome.storage.sync</code> remains available for rollback. TaskTags stops updating
-            it, so it may retain settings you later change or clear.
+            <strong>First connection and reinstall.</strong> TaskTags restores settings from Drive
+            and applies local changes made for that account before sync was enabled. If there is no
+            copy, TaskTags uploads the account’s current preferences. TaskTags imports local
+            preferences from previous versions only when the saved Drive owner ID
+            (<code>permissionId</code>) matches the verified Drive account. It leaves data without a
+            verified owner separate and rebuilds the tag catalog from that account’s tasks. Old
+            copies, including those in <code>chrome.storage.sync</code>, may retain preferences you
+            later change or clear.
           </li>
           <li>
             <strong>Changes across devices.</strong> Settings files include an installation
@@ -286,8 +311,8 @@
           </li>
           <li>
             <strong>Last opened tab.</strong> The default startup setting is
-            <strong>Follow Google Tasks</strong>. The extension saves a single sidebar tab identifier
-            in <code>chrome.storage.local</code> on this device only when you choose
+            <strong>Follow Google Tasks</strong>. The extension saves one sidebar tab identifier per
+            account in <code>chrome.storage.local</code> on this device only when you choose
             <strong>Last opened tab</strong>. Each selection replaces the previous
             identifier. The extension does not sync this identifier or keep a history of tab
             selections. Changing the startup option or resetting preferences clears the
@@ -371,6 +396,7 @@
 
         <h2>5. Revoking Access and Clearing Stored Data</h2>
         <p>
+          Open Google Tasks for the account you want to manage before opening the extension settings.
           You can manage these data separately.
         </p>
         <ol>
