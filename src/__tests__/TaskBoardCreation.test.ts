@@ -28,6 +28,7 @@ function renderBoard(
   const movable: string[] = [];
   const grips: EventTarget[] = [];
   const headings: { textContent: string; className: string }[] = [];
+  const counts: number[] = [];
   function createElement() {
     const element = Object.assign(new EventTarget(), {
       className: '', classList: { add(name: string) { element.className += ' ' + name; } }, querySelector: () => null,
@@ -39,6 +40,7 @@ function renderBoard(
       },
       appendChild(node: { textContent: string; className: string }) {
         if (node.className?.split(' ').includes('gtt-column-title')) headings.push(node);
+        if (node.className === 'gtt-column-count') counts.push(Number(node.textContent));
       },
       replaceChildren() {},
       setAttribute(name: string, value: string) {
@@ -77,7 +79,7 @@ function renderBoard(
     showColumnActions, showQuickDelete: true,
   });
   view.update();
-  return { buttons, contexts, actions, movable, grips, headings, onColumnChange, view, store, settings };
+  return { buttons, contexts, actions, movable, grips, headings, counts, onColumnChange, view, store, settings };
 }
 
 function clickCreateButtons(id: BoardId, grouping: BoardGrouping, hideEmpty = true, query = '') {
@@ -127,6 +129,36 @@ describe('task creation buttons', () => {
     expect(muted()).toEqual([true, false]);
     store.setSidebarListVisibility(null);
     expect(muted()).toEqual([false, false]);
+  });
+
+  it('keeps checked tags from hidden lists as empty columns unless empty columns are hidden', () => {
+    const order = ['Visible', 'Project', 'Unchecked'];
+    const { headings, counts, view, settings, store } = renderBoard('tags', 'tags', true, '', true, ['Project'], order);
+    const { lists, tasks } = store.getSnapshot();
+    const project = tasks[0]!;
+    store.replaceAll(lists, [
+      project,
+      { ...project, id: 'b', listId: 'one', tags: ['Visible'] },
+      { ...project, id: 'c', listId: 'one', tags: ['Unchecked'] },
+    ]);
+    store.setSidebarListVisibility([{ domListId: 'two', title: 'Work', visible: false }]);
+    store.setHiddenTags(new Set(['Unchecked']));
+
+    const columns = (hideEmpty: boolean, showHiddenTasks: boolean) => {
+      headings.length = counts.length = 0;
+      settings.hideEmpty = hideEmpty;
+      settings.showHiddenTasks = showHiddenTasks;
+      view.update();
+      return headings.map((heading, i) => ({
+        tag: heading.textContent, count: counts[i], muted: heading.className.includes('gtt-hidden-title'),
+      }));
+    };
+    const visible = { tag: 'Visible', count: 1, muted: false };
+    const unchecked = { tag: 'Unchecked', count: 1, muted: true };
+    expect(columns(true, false)).toEqual([visible]);
+    expect(columns(false, false)).toEqual([visible, { tag: 'Project', count: 0, muted: false }]);
+    expect(columns(false, true)).toEqual([visible, { tag: 'Project', count: 1, muted: false }, unchecked]);
+    expect(columns(true, true)).toEqual([visible, { tag: 'Project', count: 1, muted: true }, unchecked]);
   });
 
   it('passes the actual tag and leaves the untagged Starred column empty', () => {

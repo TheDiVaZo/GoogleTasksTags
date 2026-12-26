@@ -1,9 +1,19 @@
 import { orderedTags } from '../settings/tagOrder';
-import type { GoogleTaskList, TagColumnGroup, TaskTreeNode } from '../shared/types';
+import type { GoogleTaskList, TagColumnGroup, TaskItem, TaskTreeNode } from '../shared/types';
 
 interface ListColumnGroup {
   list: GoogleTaskList;
   nodes: TaskTreeNode[];
+}
+
+interface TagGroupingOptions {
+  tagOrder?: readonly string[];
+  includeUntagged?: boolean;
+  emptyColumns?: {
+    tasks: readonly TaskItem[];
+    hiddenTags: ReadonlySet<string>;
+    showHiddenTasks: boolean;
+  };
 }
 
 export class TaskGroupingService {
@@ -32,27 +42,30 @@ export class TaskGroupingService {
    */
   groupByTags(
     nodes: readonly TaskTreeNode[],
-    includeEmptyFrom: readonly TaskTreeNode[] = [],
-    includeUntagged = false,
-    tagOrder: readonly string[] = [],
+    { tagOrder = [], includeUntagged = false, emptyColumns }: TagGroupingOptions = {},
   ): TagColumnGroup[] {
     const columns = new Map<string | null, { group: TagColumnGroup; seenTaskKeys: Set<string> }>();
     const keys = (tags: readonly string[]) => includeUntagged && !tags.length ? [null] : tags;
-    const columnFor = (tag: string | null, node: TaskTreeNode) => {
+    const columnFor = (tag: string | null, hiddenBySidebar?: boolean) => {
       let column = columns.get(tag);
       if (!column) {
-        column = { group: { tag, nodes: [], hiddenBySidebar: node.hiddenBySidebar }, seenTaskKeys: new Set() };
+        column = { group: { tag, nodes: [], hiddenBySidebar }, seenTaskKeys: new Set() };
         columns.set(tag, column);
-      } else if (!node.hiddenBySidebar) {
+      } else if (!hiddenBySidebar) {
         column.group.hiddenBySidebar = undefined;
       }
       return column;
     };
-    // When empty columns are kept, a visible task outside the current search
-    // still keeps its tag column on the board with hidden tasks turned off.
-    for (const node of includeEmptyFrom) {
-      if (node.task.parent) continue;
-      for (const tag of keys(node.task.tags)) columnFor(tag, node);
+    // A hidden list removes cards, but only an unchecked tag hides its own column.
+    if (emptyColumns) {
+      const { tasks, hiddenTags, showHiddenTasks } = emptyColumns;
+      for (const task of tasks) {
+        if (task.parent) continue;
+        for (const tag of keys(task.tags)) {
+          const hidden = tag !== null && hiddenTags.has(tag);
+          if (!hidden || showHiddenTasks) columnFor(tag, hidden || undefined);
+        }
+      }
     }
 
     for (const node of nodes) {
@@ -61,7 +74,7 @@ export class TaskGroupingService {
 
       const taskKey = `${task.listId}:${task.id}`;
       for (const tag of keys(task.tags)) {
-        const { group, seenTaskKeys } = columnFor(tag, node);
+        const { group, seenTaskKeys } = columnFor(tag, node.hiddenBySidebar);
         if (!seenTaskKeys.has(taskKey)) {
           seenTaskKeys.add(taskKey);
           group.nodes.push(node);

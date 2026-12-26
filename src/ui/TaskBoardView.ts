@@ -166,7 +166,7 @@ export class TaskBoardView {
     const expanded = new Set(matches.filter(m => m.matchedInSubtask).map(m => m.node));
     const filtered = !!query.trim() || countFilters(settings.filters) > 0;
     const nodes = matches.map(m => m.node);
-    const columns = this.columns(nodes, tree, settings, filtered);
+    const columns = this.columns(nodes, settings, filtered);
     const emptyMessage = this.emptyMessage(query.trim(), filtered, tree.length);
 
     if (this.display.grouping !== 'single') {
@@ -245,7 +245,7 @@ export class TaskBoardView {
     return button;
   }
 
-  private columns(nodes: TaskTreeNode[], tree: TaskTreeNode[], settings: BoardSettings, filtered: boolean): Column[] {
+  private columns(nodes: TaskTreeNode[], settings: BoardSettings, filtered: boolean): Column[] {
     const { hideEmpty, showHiddenTasks } = settings;
     const { board, store } = this.props;
     switch (this.display.grouping) {
@@ -263,10 +263,17 @@ export class TaskBoardView {
             target: { ...list, kind: 'list' },
           }));
       case 'tags':
-        return this.groupingService.groupByTags(nodes, hideEmpty ? [] : tree, board.id === 'starred', board.getTags())
-          .map(({ tag, nodes, hiddenBySidebar: hiddenTitle }) => tag === null
-            ? { key: 'untagged', title: t('starred.untagged'), nodes, hiddenTitle }
-            : { key: 'tag:' + tag, title: tag, tag, nodes, hiddenTitle, target: { kind: 'tag', title: tag } });
+        return this.groupingService.groupByTags(nodes, {
+          tagOrder: board.getTags(),
+          includeUntagged: board.id === 'starred',
+          emptyColumns: hideEmpty ? undefined : {
+            tasks: store.getDisplaySnapshot().tasks,
+            hiddenTags: store.getHiddenTags(),
+            showHiddenTasks,
+          },
+        }).map(({ tag, nodes, hiddenBySidebar: hiddenTitle }) => tag === null
+          ? { key: 'untagged', title: t('starred.untagged'), nodes, hiddenTitle }
+          : { key: 'tag:' + tag, title: tag, tag, nodes, hiddenTitle, target: { kind: 'tag', title: tag } });
     }
   }
 

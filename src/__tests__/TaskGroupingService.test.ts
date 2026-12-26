@@ -28,22 +28,37 @@ function makeNode(
   };
 }
 
+function emptyColumns(tree: TaskTreeNode[], hiddenTags: string[] = [], showHiddenTasks = false) {
+  return { tasks: tree.map(node => node.task), hiddenTags: new Set(hiddenTags), showHiddenTasks };
+}
+
 describe('TaskGroupingService', () => {
   const service = new TaskGroupingService();
 
-  it('marks only columns whose contributing tasks are all hidden by the sidebar', () => {
+  it('marks a column only when showing hidden tasks reveals the column itself', () => {
     const hidden = { ...makeNode('1', 'Hidden', ['private', 'shared']), hiddenBySidebar: true };
     const visible = makeNode('2', 'Visible', ['shared']);
     const untagged = { ...makeNode('3', 'Hidden list', []), hiddenBySidebar: true };
     const tree = [hidden, visible, untagged];
     const revealed = (matches: TaskTreeNode[], keepEmpty = false) =>
-      service.groupByTags(matches, keepEmpty ? tree : [], true)
+      service.groupByTags(matches, {
+        includeUntagged: true,
+        emptyColumns: keepEmpty ? emptyColumns(tree, ['private'], true) : undefined,
+      })
         .filter(group => group.hiddenBySidebar).map(group => group.tag);
     expect(revealed(tree)).toEqual(['private', null]);
     expect(revealed([visible, hidden])).toEqual(['private']);
     expect(revealed([hidden])).toEqual(['private', 'shared']);
-    expect(revealed([hidden], true)).toEqual(['private', null]);
-    expect(revealed([], true)).toEqual(['private', null]);
+    expect(revealed([hidden], true)).toEqual(['private']);
+    expect(revealed([], true)).toEqual(['private']);
+  });
+
+  it('keeps checked tags on a hidden multi-tag task without adding its cards or subtask tags', () => {
+    const mixed = makeNode('1', 'Hidden', ['private', 'shared']);
+    const child = makeNode('2', 'Subtask', ['child']);
+    child.task.parent = mixed.task.id;
+    const groups = service.groupByTags([], { emptyColumns: emptyColumns([mixed, child], ['private']) });
+    expect(groups).toEqual([{ tag: 'shared', nodes: [] }]);
   });
 
   it('projects the sidebar order onto visible and empty columns without sorting the tasks inside', () => {
@@ -52,14 +67,14 @@ describe('TaskGroupingService', () => {
     const empty = makeNode('3', 'Filtered out', ['study']);
     const original = [first, second, empty];
     const order = ['work', 'hidden', 'study', 'home'];
-    const groups = service.groupByTags([first, second], original, false, order);
+    const groups = service.groupByTags([first, second], { emptyColumns: emptyColumns(original), tagOrder: order });
     expect(groups).toEqual([
       { tag: 'work', nodes: [first, second] },
       { tag: 'study', nodes: [] },
       { tag: 'home', nodes: [first] },
     ]);
     expect(first.task.tags).toEqual(['work', 'home']);
-    expect(service.groupByTags([first], [], false, order).map(group => group.tag)).toEqual(['work', 'home']);
+    expect(service.groupByTags([first], { tagOrder: order }).map(group => group.tag)).toEqual(['work', 'home']);
   });
 
   it('keeps untagged cards in a separate Starred column, even with a tag of the same name', () => {
@@ -67,13 +82,14 @@ describe('TaskGroupingService', () => {
     const tagged = makeNode('2', 'Two tags', ['Untagged', 'Work']);
     const other = makeNode('3', 'Also untagged', []);
     const nodes = [untagged, tagged, other, untagged];
-    const groups = service.groupByTags(nodes, [], true);
+    const groups = service.groupByTags(nodes, { includeUntagged: true });
     expect(groups).toEqual([
       { tag: 'Untagged', nodes: [tagged] },
       { tag: 'Work', nodes: [tagged] },
       { tag: null, nodes: [untagged, other] },
     ]);
-    expect(service.groupByTags([tagged], nodes, true).at(-1)).toEqual({ tag: null, nodes: [] });
+    expect(service.groupByTags([tagged], { emptyColumns: emptyColumns(nodes), includeUntagged: true }).at(-1))
+      .toEqual({ tag: null, nodes: [] });
     expect(service.groupByTags(nodes)).toHaveLength(2);
   });
 
@@ -183,7 +199,7 @@ describe('TaskGroupingService', () => {
       makeNode('2', 'Other', ['alpha']),
       makeNode('3', 'Other', ['alpha']),
     ];
-    const groups = service.groupByTags(tree.slice(0, 1), tree);
+    const groups = service.groupByTags(tree.slice(0, 1), { emptyColumns: emptyColumns(tree) });
     expect(groups.map(g => [g.tag, g.nodes.length])).toEqual([
       ['alpha', 0], ['study', 1], ['work', 1],
     ]);
