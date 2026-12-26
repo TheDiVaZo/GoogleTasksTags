@@ -79,25 +79,28 @@ export class BoardRuleEditor {
     this.rows.clear();
     if (this.kind === 'sort') {
       this.renderSorting();
-      this.renderOption('groupBySort');
+      this.renderOption('groupBySort', 'group-by-sort', 'board.group_by_sort');
     } else {
       this.root.append(this.renderGroup(this.draft.filters));
-      if (!this.options.singleColumn) this.renderOption('hideEmpty');
+      if (!this.options.singleColumn) this.renderOption('hideEmpty', 'hide-empty', 'board.hide_empty');
+      this.renderOption('showHiddenTasks', 'show-hidden-tasks',
+        this.options.id === 'native' ? 'board.show_hidden_tags' : 'board.show_hidden_tasks');
     }
     this.root.scrollTop = scroll;
     if (focus) this.rows.get(focus)?.querySelector('select')?.focus();
   }
 
-  private renderOption(key: 'groupBySort' | 'hideEmpty'): void {
-    const group = key === 'groupBySort';
-    const label = el('label', 'gtt-board-option ' + (group ? 'gtt-board-group-by-sort' : 'gtt-board-hide-empty'));
+  private renderOption(
+    key: 'groupBySort' | 'hideEmpty' | 'showHiddenTasks', className: string, labelKey: string,
+  ): void {
+    const label = el('label', 'gtt-board-option gtt-board-' + className);
     const checkbox = document.createElement('input');
     checkbox.type = 'checkbox';
     checkbox.checked = this.draft[key];
-    checkbox.disabled = group && this.draft.sorting.length === 0;
+    checkbox.disabled = key === 'groupBySort' && this.draft.sorting.length === 0;
     if (checkbox.disabled) label.title = t('board.group_by_sort_disabled');
     checkbox.addEventListener('change', () => { this.draft[key] = checkbox.checked; });
-    label.append(checkbox, t(group ? 'board.group_by_sort' : 'board.hide_empty'));
+    label.append(checkbox, t(labelKey));
     this.root.append(label);
   }
 

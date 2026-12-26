@@ -218,7 +218,7 @@ export class BoardToolbar {
     const draft = structuredClone(this.options.getSettings());
     const editor = new BoardRuleEditor(kind, draft, this.options);
     const reset = button('gtt-board-action', t('popup.footer.reset_btn'), () => {
-      Object.assign(draft, defaultBoardSettings());
+      Object.assign(draft, defaultBoardSettings(this.options.id));
       editor.render();
     });
     header.append(panelIcon(kind), title, reset);
@@ -231,7 +231,10 @@ export class BoardToolbar {
       const latest = this.options.getSettings();
       const changes = kind === 'sort'
         ? { sorting: draft.sorting, groupBySort: draft.groupBySort }
-        : { filters: draft.filters, hideEmpty: this.options.singleColumn ? latest.hideEmpty : draft.hideEmpty };
+        : {
+            filters: draft.filters, showHiddenTasks: draft.showHiddenTasks,
+            hideEmpty: this.options.singleColumn ? latest.hideEmpty : draft.hideEmpty,
+          };
       popup.hidePopover();
       this.options.onApply({ ...latest, ...changes });
       this.update();

@@ -346,6 +346,12 @@
   border-top: 1px solid var(--gtt-border);
 }
 
+.gtt-board-option + .gtt-board-option {
+  margin-top: 0;
+  padding-top: 8px;
+  border-top: 0;
+}
+
 .gtt-board-option:has(input:disabled),
 .gtt-board-option input[type="checkbox"]:disabled {
   color: var(--gtt-text-muted);
