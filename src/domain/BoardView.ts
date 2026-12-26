@@ -170,13 +170,19 @@ export function usesTaskDates(settings: BoardSettings): boolean {
   return settings.sorting.some(rule => isDate(rule.field)) || usesDate(settings.filters);
 }
 
-// A positive completion date or completed status opts into completed cards.
-// NOT (status = active) and nested negations count as explicit requests too.
-export function includesCompleted(expr: FilterExpression, inverted = false): boolean {
+// Native pagination must stay accessible if an unloaded completed task could
+// match. Its title, tags, dates and other properties are still unknown.
+export function canMatchCompleted(expr: FilterExpression, inverted = false): boolean {
   const negated = inverted !== !!expr.negated;
-  if ('children' in expr) return expr.children.some(child => includesCompleted(child, negated));
+  if ('children' in expr) {
+    if (!expr.children.length) return true;
+    const possible = (child: FilterExpression) => canMatchCompleted(child, negated);
+    // Negating a group also swaps AND and OR.
+    return (expr.operator === 'and') !== negated ? expr.children.every(possible) : expr.children.some(possible);
+  }
   if (expr.field === 'status') return (expr.operator === 'completed') !== negated;
-  return expr.field === 'completed' && !negated;
+  if (expr.field === 'due' && expr.operator === 'overdue') return negated;
+  return true;
 }
 
 function calendar(now: Date) {

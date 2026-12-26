@@ -1,7 +1,7 @@
 import { BOARDS } from '../domain/BoardDefinitions';
 import { describe, expect, it } from 'vitest';
 import {
-  applyBoardView, compileBoardView, countFilters, defaultBoardSettings, filterBoardView, includesCompleted,
+  applyBoardView, canMatchCompleted, compileBoardView, countFilters, defaultBoardSettings, filterBoardView,
   isValidCondition, parseBoardSettings, usesTaskDates,
   type BoardSettings, type FilterCondition, type FilterExpression, type SortRule,
 } from '../domain/BoardView';
@@ -97,7 +97,7 @@ describe('board filtering', () => {
     const onlyActive = settings({ field: 'status', operator: 'needsAction' });
     expect(applyBoardView([done, active], onlyActive, noSystemFilters).map(result => result.node)).toEqual([active]);
     const notDone = settings({ field: 'status', operator: 'completed', negated: true });
-    expect(includesCompleted(notDone.filters)).toBe(false);
+    expect(canMatchCompleted(notDone.filters)).toBe(false);
     expect(compileBoardView(notDone, noSystemFilters).matches(done)).toBe(false);
   });
 
@@ -105,7 +105,7 @@ describe('board filtering', () => {
     const negatedActive = settings({
       operator: 'and', negated: true, children: [{ field: 'status', operator: 'needsAction' }],
     });
-    expect(includesCompleted(negatedActive.filters)).toBe(true);
+    expect(canMatchCompleted(negatedActive.filters)).toBe(true);
     expect(applyBoardView([active, done], negatedActive, noSystemFilters).map(result => result.node)).toEqual([done]);
     const all = settings({
       operator: 'or',
@@ -114,6 +114,19 @@ describe('board filtering', () => {
     expect(applyBoardView([active, done], all, noSystemFilters)).toHaveLength(2);
     const byDate = settings({ field: 'completed', operator: 'on', value: '2025-12-28' });
     expect(applyBoardView([done, active], byDate, noSystemFilters).map(result => result.node)).toEqual([done]);
+  });
+
+  it('keeps native pagination only for branches that could match a completed task', () => {
+    const activeOnly = { field: 'status', operator: 'needsAction' } as const;
+    const byTitle = { field: 'title', operator: 'contains', value: 'Done' } as const;
+    const prefs = settings({ operator: 'or', children: [activeOnly, byTitle] });
+    expect(canMatchCompleted(prefs.filters)).toBe(true);
+    expect(compileBoardView(prefs, noSystemFilters).matches(done)).toBe(true);
+    expect(canMatchCompleted(settings(activeOnly, byTitle).filters)).toBe(false);
+    const completed = { field: 'status', operator: 'completed' } as const;
+    expect(canMatchCompleted({ operator: 'or', negated: true, children: [completed, byTitle] })).toBe(false);
+    expect(canMatchCompleted({ operator: 'and', negated: true, children: [completed, byTitle] })).toBe(true);
+    expect(canMatchCompleted({ field: 'due', operator: 'overdue' })).toBe(false);
   });
 
   it('combines search with A AND (B OR C) AND NOT D and keeps the full subtask tree', () => {

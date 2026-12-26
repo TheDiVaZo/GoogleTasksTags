@@ -1,4 +1,4 @@
-import { compileBoardView, includesCompleted } from '../domain/BoardView';
+import { canMatchCompleted, compileBoardView } from '../domain/BoardView';
 import { BOARDS } from '../domain/BoardDefinitions';
 import { TaskSearchService } from '../domain/TaskSearchService';
 import { t } from '../i18n/i18n';
@@ -101,7 +101,7 @@ export class NativeBoard {
     const systemFilters = BOARDS[this.options.id].systemFilters(query);
     const view = compileBoardView(settings, systemFilters);
     const filtering = systemFilters.children.length > 0 || settings.filters.children.length > 0;
-    const completed = includesCompleted(systemFilters) || includesCompleted(settings.filters);
+    const completed = canMatchCompleted(systemFilters) && canMatchCompleted(settings.filters);
     const highlights = query && CSS.highlights ? new Highlight() : null;
     const previous = this.marked;
     this.marked = new Set();

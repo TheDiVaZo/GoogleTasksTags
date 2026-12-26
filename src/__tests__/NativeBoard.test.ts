@@ -27,8 +27,11 @@ function fixture() {
   const column = element();
   const section = element();
   const headers: HTMLElement[] = [];
-  const state = { loading: '', query: '' };
+  const state = { loading: '', query: '', more: false };
   column.dataset.taskListId = 'a';
+  Object.assign(section, {
+    querySelector: (selector: string) => state.more && selector.includes('[data-type="5"]') ? element() : null,
+  });
   Object.assign(column, {
     querySelector(selector: string) {
       if (selector === '[jsname="wRRJxb"]') return section;
@@ -52,6 +55,58 @@ function fixture() {
 describe('native board filters', () => {
   beforeEach(() => { vi.stubGlobal('CSS', {}); });
   afterEach(() => vi.unstubAllGlobals());
+
+  it('keeps the last task and its column visible after completion unless explicitly filtered out', () => {
+    const { board, settings, column, section, sync } = fixture();
+    const task = row('Report');
+    sync([task]);
+    expect(section.hasAttribute(hidden)).toBe(true);
+
+    task.completed = true;
+    sync([task]);
+    expect(task.element.hasAttribute(hidden)).toBe(false);
+    expect(section.hasAttribute(hidden)).toBe(false);
+    expect(column.hasAttribute(hidden)).toBe(false);
+    expect(board.counts.get(column)).toBe(1);
+
+    settings.filters.children.push({ field: 'status', operator: 'needsAction' });
+    sync([task]);
+    expect(task.element.hasAttribute(hidden)).toBe(true);
+    expect(section.hasAttribute(hidden)).toBe(true);
+    expect(column.hasAttribute(hidden)).toBe(true);
+    expect(board.counts.get(column)).toBe(0);
+  });
+
+  it('keeps native pagination available before rows load and when no loaded row matches the search', () => {
+    const { state, settings, column, section, board, sync } = fixture();
+    state.more = true;
+    sync();
+    expect(section.hasAttribute(hidden)).toBe(false);
+
+    state.query = 'report';
+    const task = row('Other', true);
+    sync([task]);
+    expect(task.element.hasAttribute(hidden)).toBe(true);
+    expect(board.counts.get(column)).toBe(0);
+    expect(section.hasAttribute(hidden)).toBe(false);
+    expect(column.hasAttribute(hidden)).toBe(false);
+
+    settings.filters.children.push({ field: 'status', operator: 'needsAction' });
+    sync([task]);
+    expect(section.hasAttribute(hidden)).toBe(true);
+    expect(column.hasAttribute(hidden)).toBe(true);
+  });
+
+  it('waits for completed search results unless the filter excludes completed tasks', () => {
+    const { state, settings, column, sync } = fixture();
+    state.query = 'report';
+    state.loading = 'kjS44';
+    sync();
+    expect(column.hasAttribute(hidden)).toBe(false);
+    settings.filters.children.push({ field: 'status', operator: 'needsAction' });
+    sync();
+    expect(column.hasAttribute(hidden)).toBe(true);
+  });
 
   it('waits for active and requested completed lists to load before hiding empty columns', () => {
     const { settings, state, column, section, sync } = fixture();
