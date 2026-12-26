@@ -99,6 +99,21 @@ describe('deferred stars', () => {
     expect(dom.cancelPendingStar(item.id)).toBe(false);
   });
 
+  it('cancels pending native actions before the next account can reuse a card or task title', async () => {
+    const dom = new DomBridge();
+    const { card, click } = nativeCard('queued-task');
+    const ensureAllTasksVisible = vi.fn();
+    vi.stubGlobal('window', { requestAnimationFrame: (fn: () => void) => queueMicrotask(fn) });
+    const picker = dom.openNativeDateTimePicker(item.id, { fallbackTitle: item.title, ensureAllTasksVisible });
+    dom.queueCreatedStar(item);
+    dom.dispose();
+    dom.queueCreatedStar(item);
+    dom.syncNativeStar(card);
+    expect(await picker).toMatchObject({ ok: false });
+    expect(ensureAllTasksVisible).not.toHaveBeenCalled();
+    expect(click).not.toHaveBeenCalled();
+  });
+
   it('cancels on unstar or page exit without clicking a similarly named task', () => {
     const dom = new DomBridge();
     const { card, click } = nativeCard('queued-task');

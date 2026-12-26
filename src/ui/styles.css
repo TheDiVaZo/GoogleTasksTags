@@ -1662,6 +1662,30 @@ button.gtt-due-chip:focus-visible {
   gap: 12px;
 }
 
+.gtt-account-notice {
+  position: fixed;
+  inset-inline-end: 16px;
+  bottom: 16px;
+  z-index: 2147483646;
+  box-sizing: border-box;
+  width: min(390px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  overflow: auto;
+  margin: 0;
+  padding: 18px;
+  font: 14px/1.5 "Google Sans", Roboto, sans-serif;
+  overflow-wrap: anywhere;
+}
+
+.gtt-account-notice .gtt-auth-desc {
+  white-space: pre-line;
+}
+
+.gtt-account-notice .gtt-auth-actions {
+  display: flex;
+  gap: 8px;
+}
+
 .gtt-auth-icon,
 .gtt-empty-guide-icon {
   display: inline-flex;

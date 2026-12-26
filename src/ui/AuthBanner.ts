@@ -4,6 +4,7 @@ import { Icons } from './icons';
 export interface AuthBannerProps {
   mode: 'auth_required' | 'config_error' | 'api_error';
   message: string;
+  title?: string;
   onSignIn: () => void;
   onRetry: () => void;
 }
@@ -19,12 +20,12 @@ export function createAuthBanner(props: AuthBannerProps): HTMLElement {
 
   const title = document.createElement('h2');
   title.className = 'gtt-auth-title';
-  title.textContent =
+  title.textContent = props.title ?? (
     props.mode === 'auth_required'
       ? t('auth.banner.title.auth_required')
       : props.mode === 'config_error'
         ? t('auth.banner.title.config_error')
-        : t('auth.banner.title.api_error');
+        : t('auth.banner.title.api_error'));
   card.appendChild(title);
 
   const desc = document.createElement('p');

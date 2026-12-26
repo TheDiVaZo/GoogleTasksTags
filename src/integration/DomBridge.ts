@@ -182,11 +182,19 @@ export function matchesTaskInDomIdSet(
  * Keeps fragile selector logic isolated in one place and strictly excludes `.gtt-root`.
  */
 export class DomBridge {
+  private disposed = false;
+
+  dispose(): void {
+    this.disposed = true;
+    this.clearPendingStars();
+  }
+
   private readonly observedRootSelector = 'main, [role="main"]';
   // Each ID variant points to the same group, held only for the lifetime of this Tasks page.
   private readonly pendingStars = new Map<string, readonly string[]>();
 
   queueCreatedStar(task: Pick<TaskItem, 'id' | 'webViewLink'>): void {
+    if (this.disposed) return;
     const ids = collectCandidateDomIds(task.id, task.webViewLink);
     for (const id of ids) this.pendingStars.set(id, ids);
   }
@@ -222,6 +230,7 @@ export class DomBridge {
     taskId: string,
     optionsOrTitle?: string | NativeTaskDomMatchOptions,
   ): HTMLElement | null {
+    if (this.disposed) return null;
     const options: NativeTaskDomMatchOptions =
       typeof optionsOrTitle === 'string' ? { fallbackTitle: optionsOrTitle } : (optionsOrTitle ?? {});
 
@@ -318,7 +327,7 @@ export class DomBridge {
 
   private editorStarButton(task: TaskItem, trigger?: HTMLElement): HTMLElement | null {
     // A title can change while a draft is open. Never click a similarly named task.
-    if (task.parent) return null;
+    if (this.disposed || task.parent) return null;
     const card = trigger?.closest<HTMLElement>('[data-task-id]');
     const row = card?.dataset.taskId && !card.closest('.gtt-root') &&
       collectCandidateDomIds(task.id, task.webViewLink).includes(card.dataset.taskId)
@@ -389,13 +398,16 @@ export class DomBridge {
     const options: NativeTaskDomMatchOptions =
       typeof optionsOrTitle === 'string' ? { fallbackTitle: optionsOrTitle } : (optionsOrTitle ?? {});
 
+    const cancelled = { ok: false, reason: t('auth.error.account_changed') };
     await this.nextAnimationFrame();
+    if (this.disposed) return cancelled;
 
     let taskEl = this.findNativeTaskElement(taskId, options);
     if (!taskEl && options.ensureAllTasksVisible?.()) {
       taskEl = await this.waitForNativeTaskElement(taskId, options, 1200);
     }
 
+    if (this.disposed) return cancelled;
     if (!taskEl) {
       return {
         ok: false,
@@ -405,6 +417,7 @@ export class DomBridge {
 
     this.scrollElementIntoViewInstant(taskEl);
     await this.nextAnimationFrame();
+    if (this.disposed) return cancelled;
 
     const activeEl = this.findNativeTaskElement(taskId, options) ?? taskEl;
     if (!activeEl.isConnected) {
@@ -427,6 +440,7 @@ export class DomBridge {
     simulateUserClick(clickTarget, { focusTarget: titleGroup ?? activeEl });
 
     let revealedDateBtn = await this.waitForDateTimeButton(taskId, options, activeEl, 220);
+    if (this.disposed) return cancelled;
 
     // Fallback A: click the outer .KYeDle task row directly if title click didn't activate edit mode
     if (!revealedDateBtn) {
@@ -434,6 +448,7 @@ export class DomBridge {
       if (reboundEl.isConnected && !this.isTaskInEditMode(reboundEl)) {
         simulateUserClick(reboundEl, { focusTarget: reboundEl });
         revealedDateBtn = await this.waitForDateTimeButton(taskId, options, reboundEl, 200);
+        if (this.disposed) return cancelled;
       }
     }
 
@@ -460,6 +475,7 @@ export class DomBridge {
           }),
         );
         revealedDateBtn = await this.waitForDateTimeButton(taskId, options, reboundEl, 220);
+        if (this.disposed) return cancelled;
       }
     }
 
@@ -833,6 +849,7 @@ export class DomBridge {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
       await this.sleep(50);
+      if (this.disposed) return null;
       const found = this.findNativeTaskElement(taskId, options);
       if (found) {
         return found;
@@ -850,6 +867,7 @@ export class DomBridge {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
       await this.sleep(45);
+      if (this.disposed) return null;
       const reboundEl = this.findNativeTaskElement(taskId, options) ?? fallbackEl;
       if (!reboundEl.isConnected) {
         continue;

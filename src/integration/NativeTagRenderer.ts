@@ -132,6 +132,7 @@ export interface NativeTagRendererOptions {
   getSnapshot?: () => TaskSnapshot;
   syncNativeStar?: (el: HTMLElement) => boolean | undefined;
   onDomStarsChange?: (changes: ReadonlyMap<string, boolean>) => void;
+  includeInCatalog?: (taskId: string) => boolean;
   onDomTagsChange?: (counts: Map<string, number>) => void;
   getFallbackTagsByTaskId?: (taskId: string) => string[] | null;
   getAvailableTags?: () => string[];
@@ -477,7 +478,7 @@ export class NativeTagRenderer {
       this.syncCardDetails(taskEl, taskId, tags, rawNotes);
       const isCompleted = this.isCompletedTaskElement(taskEl);
 
-      if (tags.length > 0) {
+      if (tags.length > 0 && (this.options.includeInCatalog?.(taskId) ?? true)) {
         const increment = isCompleted ? 0 : 1;
         for (const tag of tags) {
           domTagCounts.set(tag, (domTagCounts.get(tag) ?? 0) + increment);
