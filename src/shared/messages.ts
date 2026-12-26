@@ -129,7 +129,7 @@ export type BoardChangeEvent = TaskChangeEvent
   | { type: 'LIST_RENAMED'; list: GoogleTaskList }
   | { type: 'LIST_DELETED'; listId: string };
 
-export type BackgroundErrorCode = 'AUTH_REQUIRED' | 'API_ERROR' | 'CONFIG_ERROR' | 'CONFLICT' | 'DEADLINE_REJECTED';
+export type BackgroundErrorCode = 'ACCOUNT_MISMATCH' | 'ACCOUNT_CHANGED' | 'AUTH_REQUIRED' | 'API_ERROR' | 'CONFIG_ERROR' | 'CONFLICT' | 'DEADLINE_REJECTED';
 
 export type BackgroundResponse<T = unknown> =
   | { ok: true; data: T }
