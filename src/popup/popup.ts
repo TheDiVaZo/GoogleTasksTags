@@ -11,6 +11,8 @@ import {
   isStarredGrouping,
 } from '../settings/settingsSchema';
 import { SettingsStore } from '../settings/SettingsStore';
+import { SYNC_STATUS_KEY, type SyncStatus } from '../settings/SettingsRepository';
+import type { BackgroundRequest, BackgroundResponse } from '../shared/messages';
 import { DefaultListSetting } from './DefaultListSetting';
 import { TabSettings } from './TabSettings';
 import { TagSettings } from './TagSettings';
@@ -54,9 +56,12 @@ class PopupController {
   private readonly starredGroupingRow = document.getElementById('starredGroupingRow')!;
   private readonly resetBtn = document.getElementById('resetBtn') as HTMLButtonElement | null;
   private readonly openTasksBtn = document.getElementById('openTasksBtn') as HTMLButtonElement | null;
-  private readonly syncStatusEl = document.getElementById('syncStatus');
+  private readonly syncStatusEl = document.getElementById('syncStatus')!;
+  private readonly syncHint = document.getElementById('syncHint')!;
+  private readonly syncAction = document.getElementById('syncAction') as HTMLButtonElement;
   private readonly versionBadgeEl = document.getElementById('versionBadge');
 
+  private syncStatus?: SyncStatus;
   private statusTimer: number | null = null;
   private unsubscribeStore: (() => void) | null = null;
 
@@ -70,6 +75,8 @@ class PopupController {
     this.applyLocale();
 
     this.store.startSyncListener();
+    chrome.storage.onChanged.addListener(this.onSyncChange);
+    void this.loadSyncStatus();
     this.unsubscribeStore = this.store.subscribe((settings) => {
       this.render(settings);
     });
@@ -83,6 +90,7 @@ class PopupController {
       this.unsubscribeStore?.();
       this.tags.stop();
       this.store.stopSyncListener();
+      chrome.storage.onChanged.removeListener(this.onSyncChange);
     });
   }
 
@@ -134,6 +142,8 @@ class PopupController {
       void this.handleReset();
     });
 
+    this.syncAction.addEventListener('click', () => void this.handleSyncAction());
+
     this.openTasksBtn?.addEventListener('click', () => {
       this.openGoogleTasks();
     });
@@ -149,11 +159,63 @@ class PopupController {
     if (this.tags.orderBusy) return;
     const [next, resetOrder] = await Promise.all([this.store.reset(), this.tags.resetOrder()]);
     this.render(next);
-    this.flashStatus(t(resetOrder ? 'popup.footer.reset_done' : 'tags.error.order'));
+    this.flashStatus(t(resetOrder ? 'popup.footer.reset_done' : 'tags.error.order'), !resetOrder);
   }
 
-  private storageStatus(): string {
-    return t(`popup.footer.${this.store.storageArea}_status`);
+  private async loadSyncStatus(): Promise<void> {
+    const data = await chrome.storage.local.get(SYNC_STATUS_KEY).catch(() => undefined);
+    // A storage event can deliver a newer status while the initial read is pending.
+    if (!this.syncStatus) this.setSyncStatus(data?.[SYNC_STATUS_KEY]);
+  }
+
+  private readonly onSyncChange = (changes: Record<string, chrome.storage.StorageChange>, area: string): void => {
+    if (area === 'local' && changes[SYNC_STATUS_KEY]) {
+      this.setSyncStatus(changes[SYNC_STATUS_KEY].newValue);
+    }
+  };
+
+  private setSyncStatus(value: unknown): void {
+    this.syncStatus = value === 'synced' || value === 'pending' || value === 'syncing' || value === 'error'
+      ? value : 'local';
+    this.renderSyncStatus();
+  }
+
+  private renderSyncStatus(): void {
+    const status = this.store.storageArea === 'memory' ? 'memory' : this.syncStatus;
+    if (this.statusTimer === null) {
+      this.syncStatusEl.textContent = status ? t(`popup.footer.${status}_status`) : '';
+      this.syncStatusEl.classList.toggle('is-error', status === 'error' || status === 'memory');
+    }
+    this.syncHint.hidden = status !== 'local';
+    this.syncAction.hidden = status !== 'local' && status !== 'error';
+    this.syncAction.textContent = t(status === 'local' ? 'popup.footer.sync_allow' : 'auth.banner.retry');
+    if (status === 'local') this.syncAction.setAttribute('aria-describedby', 'syncHint');
+    else this.syncAction.removeAttribute('aria-describedby');
+  }
+
+  private async handleSyncAction(): Promise<void> {
+    this.syncAction.disabled = true;
+    try {
+      if (this.syncStatus === 'local') {
+        const response: BackgroundResponse<{ authenticated: boolean; drive: boolean }> = await chrome.runtime.sendMessage(
+          { type: 'AUTH_SIGN_IN' } satisfies BackgroundRequest,
+        );
+        if (!response.ok || !response.data.drive) {
+          this.flashStatus(t(!response.ok && response.code === 'CONFIG_ERROR'
+            ? 'auth.banner.title.config_error' : 'popup.footer.sync_denied'), true);
+        }
+        if (response.ok) void this.defaultList.load();
+      } else {
+        const response: BackgroundResponse = await chrome.runtime.sendMessage(
+          { type: 'SYNC_SETTINGS', force: true } satisfies BackgroundRequest,
+        );
+        if (!response.ok) this.flashStatus(t('popup.footer.error_status'), true);
+      }
+    } catch {
+      this.flashStatus(t('service.error.bg_connection'), true);
+    } finally {
+      this.syncAction.disabled = false;
+    }
   }
 
   private applyLocale(): void {
@@ -168,9 +230,7 @@ class PopupController {
       });
     }
 
-    if (this.syncStatusEl && this.statusTimer === null) {
-      this.syncStatusEl.textContent = this.storageStatus();
-    }
+    this.renderSyncStatus();
   }
 
   private render(settings: ExtensionSettings): void {
@@ -207,22 +267,20 @@ class PopupController {
       (!this.tags.customOrder && areSettingsEqual(settings, DEFAULT_SETTINGS));
   }
 
-  private flashStatus(message: string): void {
-    if (!this.syncStatusEl) {
-      return;
-    }
+  private flashStatus(message: string, error = false): void {
     if (this.statusTimer !== null) {
       window.clearTimeout(this.statusTimer);
     }
-    this.syncStatusEl.textContent = this.store.storageArea === 'memory' ? this.storageStatus() : message;
-    this.syncStatusEl.classList.add('is-highlight');
+    const memoryOnly = this.store.storageArea === 'memory';
+    const failed = memoryOnly || error;
+    this.syncStatusEl.textContent = memoryOnly ? t('popup.footer.memory_status') : message;
+    this.syncStatusEl.classList.toggle('is-error', failed);
+    this.syncStatusEl.classList.toggle('is-highlight', !failed);
 
     this.statusTimer = window.setTimeout(() => {
-      if (this.syncStatusEl) {
-        this.syncStatusEl.textContent = this.storageStatus();
-        this.syncStatusEl.classList.remove('is-highlight');
-      }
+      this.syncStatusEl.classList.remove('is-highlight');
       this.statusTimer = null;
+      this.renderSyncStatus();
     }, 1600);
   }
 

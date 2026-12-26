@@ -385,10 +385,10 @@ body {
 
 /* Footer */
 .popup-footer {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  gap: 4px 8px;
   padding: 9px 14px;
   border-top: 1px solid var(--border);
   background: var(--surface);
@@ -402,6 +402,21 @@ body {
 
 .sync-status.is-highlight {
   color: var(--accent);
+}
+
+.sync-status.is-error {
+  color: var(--tag-danger);
+}
+
+#syncHint, .sync-action {
+  grid-column: 1 / -1;
+}
+
+.popup-footer .sync-action {
+  justify-self: start;
+  margin-top: 3px;
+  background: var(--accent-soft);
+  color: var(--accent-on-soft);
 }
 
 .reset-btn {

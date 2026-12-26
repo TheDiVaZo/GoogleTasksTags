@@ -326,12 +326,12 @@
       </main>
 
       <footer class="popup-footer">
-        <span class="sync-status" id="syncStatus" role="status" aria-live="polite">
-          Chrome Sync
-        </span>
+        <span class="sync-status" id="syncStatus" role="status" aria-live="polite"></span>
         <button type="button" class="reset-btn" id="resetBtn" data-i18n="popup.footer.reset_btn">
           Reset
         </button>
+        <span class="setting-desc" id="syncHint" data-i18n="popup.footer.sync_hint" hidden></span>
+        <button type="button" class="reset-btn sync-action" id="syncAction" hidden></button>
       </footer>
     </div>
     <dialog class="tag-dialog" id="tagDialog" aria-labelledby="tagDialogTitle"></dialog>
