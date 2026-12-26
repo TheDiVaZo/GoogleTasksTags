@@ -215,6 +215,24 @@ describe('native tag row recovery', () => {
 describe('native task editor', () => {
   afterEach(() => vi.unstubAllGlobals());
 
+  it('skips the board scan for editor dialogs while still processing native changes in the same batch', () => {
+    const { card, frame, notify, removed, row } = setup();
+    const dialog = new class extends TagRow {
+      override matches(selector: string) { return selector === '.gtt-editor'; }
+    }();
+    const input = Object.assign(new TagRow(), { closest: () => dialog });
+    const open = { type: 'childList', target: document.body, addedNodes: [dialog], removedNodes: [] };
+    const close = { ...open, addedNodes: [], removedNodes: [dialog] };
+    notify([open]);
+    notify([{ type: 'attributes', target: input, attributeName: 'hidden' }, close]);
+    expect(frame).not.toHaveBeenCalled();
+
+    row.remove();
+    notify([open, { type: 'attributes', attributeName: 'aria-pressed', target: card }, removed]);
+    expect(frame).toHaveBeenCalledOnce();
+    expect(row.parentNode).toBe(removed.target);
+  });
+
   it('mounts quick delete independently of editing and recovers the correct action after Google redraws', async () => {
     const onEdit = vi.fn(async () => {});
     const onDelete = vi.fn(async () => {});

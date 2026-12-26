@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { isAllTasksBoardReady } from '../integration/NativeBoard';
+import { Navigation } from '../integration/Navigation';
 import { TabController } from '../integration/TabController';
+import { ThemeAdapter } from '../integration/ThemeAdapter';
 import { DEFAULT_TABS, type NativeTabId, type StartupTab, type TabId, type TabPreference } from '../settings/tabs';
 
 afterEach(() => {
@@ -33,6 +35,41 @@ function setup(
   nav.start(last);
   return { host, state, nav };
 }
+
+describe('sidebar updates', () => {
+  it('ignores task editor mutations and input changes but preserves mixed body updates', () => {
+    class NodeStub {
+      constructor(readonly editor: boolean) {}
+      matches(selector: string) { return this.editor && selector === '.gtt-editor'; }
+      closest(selector: string) { return this.matches(selector) ? this : null; }
+    }
+    let notify!: (records: object[]) => void;
+    vi.stubGlobal('MutationObserver', class {
+      constructor(callback: typeof notify) { notify = callback; }
+      observe() {}
+    });
+    vi.stubGlobal('Element', NodeStub);
+    const frame = vi.fn(() => 1);
+    const listen = vi.fn();
+    vi.stubGlobal('window', { addEventListener: vi.fn(), requestAnimationFrame: frame });
+    vi.stubGlobal('document', { body: new NodeStub(false), addEventListener: listen, querySelectorAll: () => [] });
+    const navigation = new Navigation(new ThemeAdapter(), {
+      onTabChange: vi.fn(), onListVisibilityChange: vi.fn(), onWorkspaceCheck: vi.fn(),
+      onTagToggle: vi.fn(), onTagMove: vi.fn(), onError: vi.fn(), onReorder: vi.fn(), onRemember: vi.fn(),
+    });
+    navigation.start(null);
+    const dialog = new NodeStub(true);
+    const open = { type: 'childList', target: document.body, addedNodes: [dialog], removedNodes: [] };
+    notify([open, { type: 'attributes', target: dialog, attributeName: 'style' }]);
+    notify([{ ...open, addedNodes: [], removedNodes: [dialog] }]);
+    const change = listen.mock.calls.find(([type]) => type === 'change')![1];
+    change({ target: dialog });
+    expect(frame).not.toHaveBeenCalled();
+
+    notify([{ ...open, removedNodes: [new NodeStub(false)] }]);
+    expect(frame).toHaveBeenCalledOnce();
+  });
+});
 
 describe('sidebar tab selection', () => {
   it('preserves the initial Google tab and never highlights the intermediate All Tasks tab', () => {

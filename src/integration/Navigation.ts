@@ -6,6 +6,7 @@ import { Icons } from '../ui/icons';
 import { NavigationView } from '../ui/NavigationView';
 import { bindTagReorder, createTagGrip } from '../ui/tabReorder';
 import { bindTagColor } from '../ui/tagColors';
+import { isEditorMutation } from './editorMutations';
 import { isAllTasksBoardReady, NATIVE_LISTS_SCROLLER } from './NativeBoard';
 import { NativeNavigationBridge } from './NativeNavigationBridge';
 import { TabController } from './TabController';
@@ -60,7 +61,9 @@ export class Navigation {
   start(last: TabId | null): void {
     if (this.observer) return;
     this.startup = { last };
-    this.observer = new MutationObserver(this.scheduleSync);
+    this.observer = new MutationObserver(records => {
+      if (records.some(record => !isEditorMutation(record))) this.scheduleSync();
+    });
     this.observer.observe(document.body, {
       childList: true, subtree: true, attributes: true,
       attributeFilter: [
@@ -126,8 +129,9 @@ export class Navigation {
     this.renderTagFilterItems();
   }
 
-  private readonly scheduleSync = (): void => {
+  private readonly scheduleSync = (event?: Event): void => {
     if (this.syncFrame !== null || !this.observer) return;
+    if (event?.target instanceof Element && event.target.closest('.gtt-editor')) return;
     this.syncFrame = window.requestAnimationFrame(() => {
       this.syncFrame = null;
       this.sync();

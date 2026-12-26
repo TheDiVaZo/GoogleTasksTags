@@ -3,6 +3,7 @@ import { TagParser } from '../domain/TagParser';
 import type { GoogleTaskList, TaskItem, TaskSnapshot } from '../shared/types';
 import { BoardToolbar, type BoardToolbarOptions } from '../ui/BoardToolbar';
 import { collectCandidateDomIds } from './DomBridge';
+import { isEditorMutation } from './editorMutations';
 import { NativeBoard, NATIVE_COLUMN, NATIVE_LISTS_SCROLLER } from './NativeBoard';
 import type { NativeRow } from './NativeBoardTasks';
 import { NATIVE_DELETE, NATIVE_EDIT, NativeTaskActionButtons, type NativeEditHandler } from './NativeTaskEditButton';
@@ -211,7 +212,11 @@ export class NativeTagRenderer {
             }
           }
         }
-        if (this.rafId !== null || isOnlyOwnTagMutation(mutation, this.editButtons, this.deleteButtons)) {
+        if (
+          this.rafId !== null ||
+          isOnlyOwnTagMutation(mutation, this.editButtons, this.deleteButtons) ||
+          isEditorMutation(mutation)
+        ) {
           continue;
         }
         const target =
@@ -241,7 +246,7 @@ export class NativeTagRenderer {
         }
         if (
           target?.closest(
-            '.gtt-root, .gtt-editor, [data-gtt-nav-list], [data-gtt-nav-item], [data-gtt-tags-section], [data-gtt-native-tags], [data-gtt-native-edit], [data-gtt-native-delete], [data-gtt-native-column-count], [data-gtt-tag-picker]',
+            '.gtt-root, [data-gtt-nav-list], [data-gtt-nav-item], [data-gtt-tags-section], [data-gtt-native-tags], [data-gtt-native-edit], [data-gtt-native-delete], [data-gtt-native-column-count], [data-gtt-tag-picker]',
           )
         ) {
           continue;
