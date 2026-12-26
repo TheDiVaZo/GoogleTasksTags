@@ -9,6 +9,11 @@ export interface GoogleTaskList {
   isDefault?: boolean;
 }
 
+/** Google Tasks represents deadlines as calendar dates without a time zone. */
+export interface GoogleTaskDeadline {
+  date?: { year: number; month: number; day: number };
+}
+
 export interface GoogleTaskRaw {
   id: string;
   etag?: string;
@@ -16,6 +21,7 @@ export interface GoogleTaskRaw {
   notes?: string;
   status: TaskStatus;
   due?: string;
+  deadline?: GoogleTaskDeadline;
   completed?: string;
   parent?: string;
   position?: string;
@@ -39,6 +45,8 @@ export interface TaskItem {
   tags: string[];
   status: TaskStatus;
   due?: string;
+  /** Independent completion deadline in YYYY-MM-DD format. */
+  deadline?: string;
   completed?: string;
   parent?: string;
   position: string;
@@ -56,6 +64,7 @@ export interface TaskTreeNode {
 export interface TaskActionCapabilities {
   canToggleComplete: boolean;
   canSetDueDate: boolean;
+  canSetDeadline: boolean;
   canOpenNativeDateTime: boolean;
   canToggleStar: boolean;
   canAddSubtask: boolean;
@@ -68,6 +77,7 @@ export interface TaskActionCapabilities {
 export const V1_TASK_CAPABILITIES: Readonly<TaskActionCapabilities> = Object.freeze({
   canToggleComplete: true,
   canSetDueDate: true,
+  canSetDeadline: true,
   canOpenNativeDateTime: true,
   canToggleStar: true,
   canAddSubtask: true,

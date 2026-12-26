@@ -15,6 +15,8 @@ export function validSubtaskMove(
 export interface TaskPatch {
   status?: TaskStatus;
   due?: string | null;
+  /** Calendar day, or null to remove only the deadline. */
+  deadline?: string | null;
   completed?: string | null;
   title?: string;
   notes?: string;
@@ -24,6 +26,7 @@ export interface TaskInsert {
   title: string;
   notes?: string;
   due?: string;
+  deadline?: string;
   status?: TaskStatus;
   completed?: string;
 }
@@ -60,9 +63,7 @@ export type BackgroundRequest =
       listId: string;
       parentTaskId: string;
       previousTaskId?: string;
-      title: string;
-      notes?: string;
-      due?: string;
+      task: TaskInsert;
     }
   | {
       type: 'DELETE_TASK';
@@ -128,7 +129,7 @@ export type BoardChangeEvent = TaskChangeEvent
   | { type: 'LIST_RENAMED'; list: GoogleTaskList }
   | { type: 'LIST_DELETED'; listId: string };
 
-export type BackgroundErrorCode = 'AUTH_REQUIRED' | 'API_ERROR' | 'CONFIG_ERROR' | 'CONFLICT';
+export type BackgroundErrorCode = 'AUTH_REQUIRED' | 'API_ERROR' | 'CONFIG_ERROR' | 'CONFLICT' | 'DEADLINE_REJECTED';
 
 export type BackgroundResponse<T = unknown> =
   | { ok: true; data: T }

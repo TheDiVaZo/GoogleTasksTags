@@ -28,12 +28,22 @@ function dueTimestamp(day: string): string | null {
   return day ? `${day}T00:00:00.000Z` : null;
 }
 
+function insertFields(draft: TaskDraft): TaskInsert {
+  const fields: TaskInsert = { title: draft.title };
+  const notes = taskNotes(draft);
+  if (notes) fields.notes = notes;
+  if (draft.due) fields.due = dueTimestamp(draft.due) ?? undefined;
+  if (draft.deadline) fields.deadline = draft.deadline;
+  return fields;
+}
+
 function changes(draft: TaskDraft, original: TaskItem): TaskPatch {
   const patch: TaskPatch = {};
   if (draft.title !== original.title) patch.title = draft.title;
   const notes = taskNotes(draft);
   if (notes !== original.notes) patch.notes = notes;
   if (draft.due !== (extractYmdFromDue(original.due) ?? '')) patch.due = dueTimestamp(draft.due);
+  if (draft.deadline !== (original.deadline ?? '')) patch.deadline = draft.deadline || null;
   if (draft.status !== original.status) {
     patch.status = draft.status;
     patch.completed = draft.status === 'completed' ? new Date().toISOString() : null;
@@ -109,10 +119,7 @@ export class TaskEditorService {
     const snapshot = this.store.getSnapshot();
     const list = snapshot.lists.find(item => item.id === task.listId);
     if (!list) throw new Error(t('editor.createUnavailable'));
-    const body: TaskInsert = { title: task.title, status: task.status };
-    const notes = taskNotes(task);
-    if (notes) body.notes = notes;
-    if (task.due) body.due = dueTimestamp(task.due) ?? undefined;
+    const body: TaskInsert = { ...insertFields(task), status: task.status };
     if (task.status === 'completed') body.completed = new Date().toISOString();
 
     let created: TaskItem;
@@ -128,7 +135,8 @@ export class TaskEditorService {
       throw new Error(t('editor.createUnconfirmed'), { cause: error });
     }
     const parent = { ...created, starred: task.starred };
-    Object.assign(task, taskDraft(parent), { pendingFiles: task.pendingFiles });
+    // Keep a requested deadline pending if Google created the task without it.
+    Object.assign(task, taskDraft(parent), { pendingFiles: task.pendingFiles, deadline: task.deadline || parent.deadline || '' });
     this.store.insertTaskFirst(parent);
     this.onCreated?.(parent, parent.starred);
   }
@@ -248,8 +256,7 @@ export class TaskEditorService {
         }
         this.unconfirmedInsert.add(draft);
         const created = await this.repository.createSubtask(
-          original.listId, original.listTitle, original.id, child.title, taskNotes(child),
-          dueTimestamp(child.due) ?? undefined, previousId,
+          original.listId, original.listTitle, original.id, insertFields(child), previousId,
         );
         this.unconfirmedInsert.delete(draft);
         // A later completion PATCH can fail independently of the insert.
@@ -284,6 +291,11 @@ export class TaskEditorService {
     if (!Object.keys(patch).length) return;
     const updated = await this.mutations.patch(task, patch);
     Object.assign(row, taskDraft(updated), { listId: row.listId, pendingFiles: row.pendingFiles });
+    // Preserve the returned version for retry even if other fields were saved.
+    if (patch.deadline !== undefined && updated.deadline !== (patch.deadline ?? undefined)) {
+      row.deadline = patch.deadline ?? '';
+      throw new Error(t('service.error.set_deadline'));
+    }
   }
 
   private async move(draft: TaskEditorDraft, destination: GoogleTaskList): Promise<void> {

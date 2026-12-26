@@ -22,13 +22,14 @@ function sameVersion(a: TaskItem, b: TaskItem): boolean {
     (!a.updated || !b.updated || a.updated === b.updated) &&
     a.parent === b.parent && (!a.parent || a.position === b.position) &&
     a.title === b.title && a.notes === b.notes &&
-    a.due === b.due && a.status === b.status;
+    a.due === b.due && a.deadline === b.deadline && a.status === b.status;
 }
 
 function apply(task: TaskItem, patch: TaskPatch): TaskItem {
   const result = { ...task };
   if (patch.title !== undefined) result.title = patch.title;
   if (patch.due !== undefined) result.due = patch.due ?? undefined;
+  if (patch.deadline !== undefined) result.deadline = patch.deadline ?? undefined;
   if (patch.status !== undefined) result.status = patch.status;
   if (patch.completed !== undefined) result.completed = patch.completed ?? undefined;
   if (patch.notes !== undefined) {

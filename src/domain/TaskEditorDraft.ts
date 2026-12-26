@@ -1,4 +1,4 @@
-import { extractYmdFromDue } from '../shared/dateUtils';
+import { extractYmdFromDue, isCalendarDay } from '../shared/dateUtils';
 import type { TaskItem, TaskStatus } from '../shared/types';
 import { attachmentLine, parseAttachmentNotes, type Attachment } from './AttachmentNotes';
 import { subtaskPlacements } from './SubtaskOrder';
@@ -19,6 +19,7 @@ export interface TaskDraft {
   pendingFiles: PendingAttachment[];
   status: TaskStatus;
   due: string;
+  deadline: string;
   listId: string;
   starred: boolean;
   deleted: boolean;
@@ -29,7 +30,7 @@ export interface TaskEditorDraft {
   subtasks: TaskDraft[];
 }
 
-export type TaskCreationDefaults = Partial<Pick<TaskDraft, 'listId' | 'tags' | 'status' | 'due' | 'starred'>>;
+export type TaskCreationDefaults = Partial<Pick<TaskDraft, 'listId' | 'tags' | 'status' | 'due' | 'deadline' | 'starred'>>;
 
 // Keep Markdown indentation, trailing spaces and blank lines. The shorter
 // display text used on cards is deliberately unsuitable for an editor.
@@ -62,7 +63,7 @@ export function taskDraft(task: TaskItem): TaskDraft {
     description: isSubtask ? description.replace(/\r\n/g, '\n') : splitTags(description).description,
     attachments, pendingFiles: [],
     tags: isSubtask ? [] : [...task.tags],
-    status: task.status, due: extractYmdFromDue(task.due) ?? '', listId: task.listId,
+    status: task.status, due: extractYmdFromDue(task.due) ?? '', deadline: task.deadline ?? '', listId: task.listId,
     starred: task.starred, deleted: false,
   };
 }
@@ -71,7 +72,7 @@ export function newTask(listId: string): TaskDraft {
   return {
     original: null, isSubtask: false, title: '', description: '', tags: [],
     attachments: [], pendingFiles: [],
-    status: 'needsAction', due: '', listId, starred: false, deleted: false,
+    status: 'needsAction', due: '', deadline: '', listId, starred: false, deleted: false,
   };
 }
 
@@ -135,7 +136,8 @@ export function taskNotes(draft: TaskDraft): string {
 }
 
 function sameTask(a: TaskDraft, b: TaskDraft): boolean {
-  return a.title === b.title && a.status === b.status && a.due === b.due && a.listId === b.listId &&
+  return a.title === b.title && a.status === b.status && a.due === b.due && a.deadline === b.deadline &&
+    a.listId === b.listId &&
     a.starred === b.starred && a.deleted === b.deleted && sameNotes(a, b);
 }
 
@@ -159,6 +161,7 @@ export function validateDraft(draft: TaskDraft): string | null {
   if (draft.deleted) return null;
   if (!draft.title.trim() && (!draft.original || draft.original.title !== draft.title)) return 'editor.titleRequired';
   if (draft.title.length > 1024) return 'editor.titleLimit';
+  if (draft.deadline && !isCalendarDay(draft.deadline)) return 'editor.deadline.invalid';
   if (taskNotes(draft).length > 8192) return 'editor.notesLimit';
   return null;
 }

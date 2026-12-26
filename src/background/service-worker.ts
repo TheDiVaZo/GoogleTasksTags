@@ -138,7 +138,7 @@ async function handleRequest(message: BackgroundRequest, senderTabId?: number): 
       case 'CREATE_SUBTASK': {
         const created = await apiClient.createTask(
           message.listId,
-          { title: message.title, notes: message.notes || undefined, due: message.due || undefined },
+          message.task,
           message.parentTaskId,
           message.previousTaskId,
         );
@@ -206,6 +206,13 @@ async function handleRequest(message: BackgroundRequest, senderTabId?: number): 
   } catch (error) {
     if (error instanceof AuthError) {
       return { ok: false, error: error.message, code: error.code };
+    }
+    if (error instanceof GoogleTasksApiError && (error.status === 400 || error.status === 422)) {
+      const fields = message.type === 'PATCH_TASK' ? message.patch :
+        message.type === 'CREATE_SUBTASK' || message.type === 'CREATE_TASK' ? message.task : undefined;
+      if (fields?.deadline) {
+        return { ok: false, error: t('service.error.deadline_rejected'), code: 'DEADLINE_REJECTED' };
+      }
     }
     if (
       error instanceof GoogleTasksApiError && [404, 409, 410, 412].includes(error.status) &&

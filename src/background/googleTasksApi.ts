@@ -1,3 +1,4 @@
+import { isCalendarDay } from '../shared/dateUtils';
 import type { AllTasksPayload, TaskInsert, TaskPatch } from '../shared/messages';
 import type { GoogleTaskList, GoogleTaskRaw } from '../shared/types';
 import { getAuthToken, invalidateAuthToken } from './auth';
@@ -8,6 +9,15 @@ export class GoogleTasksApiError extends Error {
   constructor(readonly status: number, detail: string) {
     super(`Google Tasks API error (${detail})`);
   }
+}
+
+/** Only the REST boundary uses Google's nested date. PATCH omits unchanged
+ * fields and explicitly clears a mutable object with null. */
+function taskBody(task: TaskInsert | TaskPatch): string {
+  if (task.deadline == null) return JSON.stringify(task);
+  if (!isCalendarDay(task.deadline)) throw new GoogleTasksApiError(400, 'Invalid deadline');
+  const [year, month, day] = task.deadline.split('-').map(Number);
+  return JSON.stringify({ ...task, deadline: { date: { year, month, day } } });
 }
 
 interface TaskListsResponse {
@@ -193,7 +203,7 @@ export class GoogleTasksApiClient {
       {
         method: 'PATCH',
         headers: etag ? { 'If-Match': etag } : undefined,
-        body: JSON.stringify(patch),
+        body: taskBody(patch),
       },
     );
   }
@@ -212,7 +222,7 @@ export class GoogleTasksApiClient {
       `/lists/${encodeURIComponent(listId)}/tasks${query}`,
       {
         method: 'POST',
-        body: JSON.stringify(task),
+        body: taskBody(task),
       },
     );
   }

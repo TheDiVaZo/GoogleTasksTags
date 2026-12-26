@@ -120,7 +120,7 @@ describe('TaskEditorService creation', () => {
     moveSubtask(draft.subtasks, second, first);
     await service.create(draft);
     expect(create).toHaveBeenCalledOnce();
-    expect(insert.mock.calls.map(call => [call[4], call[6]])).toEqual([
+    expect(insert.mock.calls.map(call => [call[3].notes, call[4]])).toEqual([
       ['Third', undefined], ['First', 'a'], ['Second', 'a'], ['First', 'b'],
     ]);
     expect(reposition).not.toHaveBeenCalled();
@@ -184,15 +184,15 @@ describe('TaskEditorService creation', () => {
     expect(draft.task.original).toEqual(created);
     expect(store.getTaskById(list.id, created.id)).toEqual(created);
     expect(store.getTaskById(list.id, first.id)).toEqual(first);
-    expect(insert).toHaveBeenNthCalledWith(1, list.id, list.title, created.id, first.title, '', undefined, undefined);
+    expect(insert).toHaveBeenNthCalledWith(1, list.id, list.title, created.id, { title: first.title }, undefined);
     draft.task.title = 'Updated before retry';
     patch.mockResolvedValueOnce({ ...created, title: draft.task.title });
     const result = await service.create(draft);
     expect(create).toHaveBeenCalledOnce();
     expect(onCreated).toHaveBeenCalledOnce();
     expect(result.title).toBe('Updated before retry');
-    expect(insert.mock.calls.map(call => call[3])).toEqual(['First', 'Second', 'Second']);
-    expect(insert.mock.calls.map(call => call[6])).toEqual([undefined, first.id, first.id]);
+    expect(insert.mock.calls.map(call => call[3].title)).toEqual(['First', 'Second', 'Second']);
+    expect(insert.mock.calls.map(call => call[4])).toEqual([undefined, first.id, first.id]);
     expect(store.getTaskById(list.id, second.id)).toEqual(second);
     expect(editorChanged(draft)).toBe(false);
   });
@@ -408,7 +408,7 @@ describe('saving reordered subtasks', () => {
     insert.mockResolvedValueOnce({ ...child, title: 'New', id: 'new', position: 'aa' });
     reposition.mockResolvedValueOnce({ ...revised, position: 'ab', etag: 'd3' });
     await service.save(draft);
-    expect(insert.mock.calls[0]?.[6]).toBe('a');
+    expect(insert.mock.calls[0]?.[4]).toBe('a');
     expect(reposition).toHaveBeenCalledExactlyOnceWith(revised, 'new');
     expect(remove).toHaveBeenCalledExactlyOnceWith(list.id, 'b', 'b1');
     expect(ids()).toEqual(['a', 'new', 'd', 'c']);

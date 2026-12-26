@@ -123,9 +123,7 @@ export class TaskRepository {
     listId: string,
     listTitle: string,
     parentTaskId: string,
-    title: string,
-    notes?: string,
-    due?: string,
+    task: TaskInsert,
     previousTaskId?: string,
   ): Promise<TaskItem> {
     const created = await this.write<GoogleTaskRaw>({
@@ -133,9 +131,7 @@ export class TaskRepository {
       listId,
       parentTaskId,
       previousTaskId,
-      title,
-      notes,
-      due,
+      task,
     });
     return mapRawTask(created, listId, listTitle, false);
   }

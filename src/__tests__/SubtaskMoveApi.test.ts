@@ -43,7 +43,7 @@ it('positions siblings via Google Tasks and broadcasts only confirmed writes to 
 
   const inserted = { ...raw, id: 'new' };
   fetch.mockResolvedValueOnce(Response.json(inserted));
-  await send({ type: 'CREATE_SUBTASK', listId, parentTaskId, previousTaskId: taskId, title: 'New' });
+  await send({ type: 'CREATE_SUBTASK', listId, parentTaskId, previousTaskId: taskId, task: { title: 'New' } });
   expect(notify).toHaveBeenLastCalledWith(9, {
     type: 'TASKS_PATCHED', changed: [{ listId, taskId: inserted.id, task: inserted, created: true }],
   });

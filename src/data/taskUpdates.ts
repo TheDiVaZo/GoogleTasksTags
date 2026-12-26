@@ -1,5 +1,6 @@
 import { parseAttachmentNotes } from '../domain/AttachmentNotes';
 import { TagParser } from '../domain/TagParser';
+import { deadlineDay } from '../shared/dateUtils';
 import type { TaskChangeEvent, TaskUpdate } from '../shared/messages';
 import type { GoogleTaskRaw, TaskItem } from '../shared/types';
 
@@ -29,6 +30,7 @@ export function mapRawTask(
     tags: parsed.tags,
     status: raw.status,
     due: raw.due,
+    deadline: deadlineDay(raw.deadline),
     completed: raw.completed,
     parent: raw.parent,
     position: raw.position ?? '',

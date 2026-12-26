@@ -201,9 +201,9 @@ describe('TaskRepository refresh ordering', () => {
 
   it('keeps the previous sibling of a new subtask separate from the API body', async () => {
     const { repository, writes, requests } = setup();
-    const adding = repository.createSubtask(list.id, list.title, task.id, 'Child', '', undefined, 'first');
+    const adding = repository.createSubtask(list.id, list.title, task.id, { title: 'Child' }, 'first');
     expect(requests[0]).toMatchObject({
-      type: 'CREATE_SUBTASK', listId: list.id, parentTaskId: task.id, previousTaskId: 'first', title: 'Child',
+      type: 'CREATE_SUBTASK', listId: list.id, parentTaskId: task.id, previousTaskId: 'first', task: { title: 'Child' },
     });
     writes[0]!({ ok: true, data: { ...task, id: 'second', title: 'Child', parent: task.id } });
     expect(await adding).toMatchObject({ id: 'second', parent: task.id, listId: list.id });

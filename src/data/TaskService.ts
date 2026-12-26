@@ -1,6 +1,7 @@
 import { TagParser } from '../domain/TagParser';
 import { t } from '../i18n/i18n';
 import type { DomActionResult, DomBridge } from '../integration/DomBridge';
+import type { TaskPatch } from '../shared/messages';
 import type { GoogleTaskList, TaskItem, TaskStatus } from '../shared/types';
 import { TaskMutationService } from './TaskMutationService';
 import { TaskDeletionService } from './TaskDeletionService';
@@ -45,16 +46,27 @@ export class TaskService {
     }
   }
 
-  async setDueDate(task: TaskItem, dateYmd: string | null): Promise<TaskActionFeedback> {
-    const dueRfc3339 = dateYmd ? `${dateYmd}T00:00:00.000Z` : null;
+  setDueDate(task: TaskItem, dateYmd: string | null): Promise<TaskActionFeedback> {
+    return this.updateDate(task, { due: dateYmd ? `${dateYmd}T00:00:00.000Z` : null });
+  }
+
+  setDeadline(task: TaskItem, dateYmd: string | null): Promise<TaskActionFeedback> {
+    return this.updateDate(task, { deadline: dateYmd });
+  }
+
+  private async updateDate(task: TaskItem, patch: Pick<TaskPatch, 'due' | 'deadline'>): Promise<TaskActionFeedback> {
     const latest = this.store.getTaskById(task.listId, task.id) ?? task;
     try {
-      await this.mutations.patch(latest, { due: dueRfc3339 });
+      const saved = await this.mutations.patch(latest, patch);
+      if (patch.deadline !== undefined && saved.deadline !== (patch.deadline ?? undefined)) {
+        return { ok: false, message: t('service.error.set_deadline') };
+      }
       return { ok: true };
     } catch (error) {
       return {
         ok: false,
-        message: error instanceof Error ? error.message : t('service.error.set_due_date'),
+        message: error instanceof Error ? error.message :
+          t(patch.deadline !== undefined ? 'service.error.set_deadline' : 'service.error.set_due_date'),
       };
     }
   }
@@ -278,7 +290,7 @@ export class TaskService {
         parentTask.listId,
         parentTask.listTitle,
         parentTask.id,
-        title,
+        { title },
       );
       this.store.upsertTask(created);
       return { ok: true };
