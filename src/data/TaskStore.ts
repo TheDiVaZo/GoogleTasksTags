@@ -29,12 +29,12 @@ function tryDecodeBase64(value: string): string | null {
     return null;
   }
   try {
-    const normalized = normalizeBase64(value);
-    if (!/^[A-Za-z0-9+/]+$/.test(normalized)) {
+    // atob accepts unpadded IDs. Avoid normalizing the common alphanumeric case.
+    const normalized = /[-_=]/.test(value) ? normalizeBase64(value) : value;
+    if (normalized.length % 4 === 1 || !/^[A-Za-z0-9+/]+$/.test(normalized)) {
       return null;
     }
-    const padded = normalized + '='.repeat((4 - (normalized.length % 4)) % 4);
-    return atob(padded);
+    return atob(normalized);
   } catch {
     return null;
   }
@@ -58,19 +58,53 @@ function matchesDomId(apiId: string, domId: string): boolean {
   return false;
 }
 
-function matchesDomTaskId(task: TaskItem, domTaskId: string): boolean {
-  if (!domTaskId) {
-    return false;
+/** Keep row positions so a title, tag or ETag patch always returns the current object. */
+class NativeTaskIndex {
+  private source?: TaskItem[];
+  private readonly raw = new Map<string, number[]>();
+  private readonly decoded = new Map<string, number[]>();
+
+  private update(tasks: TaskItem[]): void {
+    const previous = this.source;
+    if (previous === tasks) return;
+    this.source = tasks;
+    if (previous?.length === tasks.length && tasks.every((task, index) => {
+      const old = previous[index]!;
+      return task.id === old.id && task.webViewLink === old.webViewLink;
+    })) return;
+
+    this.raw.clear();
+    this.decoded.clear();
+    const add = (map: Map<string, number[]>, id: string, index: number) => {
+      const rows = map.get(id);
+      if (rows) rows.push(index);
+      else map.set(id, [index]);
+    };
+    const indexId = (id: string, index: number) => {
+      add(this.raw, id, index);
+      const decoded = tryDecodeBase64(id);
+      if (decoded) add(this.decoded, decoded, index);
+    };
+    tasks.forEach((task, index) => {
+      indexId(task.id, index);
+      const linkedId = task.webViewLink?.split(/[?#]/, 1)[0]?.split('/').filter(Boolean).pop();
+      if (linkedId && linkedId !== task.id) indexId(linkedId, index);
+    });
   }
-  if (matchesDomId(task.id, domTaskId)) {
-    return true;
+
+  matches(tasks: TaskItem[], id: string): TaskItem[] {
+    if (!id) return [];
+    this.update(tasks);
+    // Decode at most one side, just like matchesDomId. Multiple aliases may
+    // identify the same row, and tag display uses the first parent in store order.
+    const decoded = tryDecodeBase64(id);
+    const rows = new Set([
+      ...(this.raw.get(id) ?? []),
+      ...(this.decoded.get(id) ?? []),
+      ...(decoded ? this.raw.get(decoded) ?? [] : []),
+    ]);
+    return [...rows].sort((a, b) => a - b).map(index => tasks[index]!);
   }
-  if (task.webViewLink) {
-    const cleanUrl = task.webViewLink.split('?')[0]?.split('#')[0] ?? '';
-    const linkedId = cleanUrl.split('/').filter(Boolean).pop();
-    return !!linkedId && matchesDomId(linkedId, domTaskId);
-  }
-  return false;
 }
 
 function areVisibilityEntriesEqual(
@@ -107,6 +141,7 @@ function areVisibilityEntriesEqual(
 export class TaskStore {
   private lists: GoogleTaskList[] = [];
   private tasks: TaskItem[] = [];
+  private readonly nativeTasks = new NativeTaskIndex();
   private readonly pendingDeletes = new Set<string>();
   private displayTasks?: TaskItem[];
   private sidebarListVisibility: SidebarListVisibilityEntry[] | null = null;
@@ -229,7 +264,7 @@ export class TaskStore {
    * Returns parsed tags for a parent task by DOM or API taskId (used as fallback in native DOM views).
    */
   getTaskTagsById(taskId: string): string[] | null {
-    const task = this.tasks.find((item) => !item.parent && matchesDomTaskId(item, taskId));
+    const task = this.nativeTasks.matches(this.tasks, taskId).find(item => !item.parent);
     return task ? task.tags : null;
   }
 
@@ -240,8 +275,7 @@ export class TaskStore {
     if (!taskId) return undefined;
 
     let match: TaskItem | undefined;
-    for (const task of this.tasks) {
-      if (!matchesDomTaskId(task, taskId)) continue;
+    for (const task of this.nativeTasks.matches(this.tasks, taskId)) {
       // Google uses an alias for the default list, so its task ID must be unique globally.
       if (listId && listId !== '~default' && !matchesDomId(task.listId, listId)) continue;
       if (match) return undefined;
@@ -259,7 +293,7 @@ export class TaskStore {
     if (exact) return exact.parent ? undefined : exact;
     // Never override a conflicting or ambiguous ID with a text match.
     const taskId = lookup.domTaskId.trim();
-    if (taskId && this.tasks.some(task => matchesDomTaskId(task, taskId))) return undefined;
+    if (this.nativeTasks.matches(this.tasks, taskId).length) return undefined;
 
     const title = lookup.title?.trim();
     const listId = lookup.domListId?.trim();

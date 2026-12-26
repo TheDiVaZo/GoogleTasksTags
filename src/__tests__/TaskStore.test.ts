@@ -381,6 +381,77 @@ describe('TaskStore', () => {
     expect(store.findNativeTaskById({ ...lookup, domListId: 'other-list' })).toBeUndefined();
   });
 
+  it('counts matching aliases once per row and keeps the first parent for tag display', () => {
+    const store = new TaskStore();
+    const id = 'native-row';
+    const encoded = btoa(id);
+    const child = makeTask({ id, title: 'Child', parent: 'parent' });
+    const parent = makeTask({
+      id: encoded, title: 'First', tags: ['first'], listId: 'second-list',
+      webViewLink: `https://tasks.google.com/task/${id}/?v=1#anchor`,
+    });
+    const other = makeTask({ id, title: 'Second', tags: ['second'], listId: 'third-list' });
+    store.replaceAll([], [child, parent, other]);
+    for (const domTaskId of [id, encoded]) {
+      expect(store.findNativeTaskById({ domTaskId })).toBeUndefined();
+      expect(store.findNativeTaskById({ domTaskId, domListId: '~default' })).toBeUndefined();
+      expect(store.findNativeTaskById({ domTaskId, domListId: parent.listId })).toBe(parent);
+      expect(store.getTaskTagsById(domTaskId)).toBe(parent.tags);
+    }
+    store.replaceAll([], [child, other, parent]);
+    expect(store.getTaskTagsById(encoded)).toBe(other.tags);
+    store.replaceAll([], [child]);
+    expect(store.findNativeTaskById({ domTaskId: encoded })).toBe(child);
+    expect(store.getTaskTagsById(encoded)).toBeNull();
+  });
+
+  it('accepts URL-safe Base64 in either direction but decodes only one side of a match', () => {
+    const store = new TaskStore();
+    const raw = '???~~~!';
+    const task = makeTask({ id: btoa(raw), title: 'Task' });
+    const urlSafe = task.id.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    store.replaceAll([], [task]);
+    expect(store.findNativeTaskById({ domTaskId: urlSafe })).toBeUndefined();
+    expect(store.getTaskTagsById(urlSafe)).toBeNull();
+    expect(store.findNativeTaskById({ domTaskId: ` ${raw} ` })).toBe(task);
+    store.replaceAll([], [{ ...task, id: urlSafe }]);
+    expect(store.findNativeTaskById({ domTaskId: raw })?.id).toBe(urlSafe);
+    store.replaceAll([], [{ ...task, id: raw }]);
+    expect(store.findNativeTaskById({ domTaskId: urlSafe })?.id).toBe(raw);
+  });
+
+  it('resolves current native rows after patches, list moves and full replacements', () => {
+    const store = new TaskStore();
+    const task = makeTask({
+      id: 'api', title: 'Task', tags: ['old'], webViewLink: 'https://tasks.google.com/task/old-id',
+    });
+    const lookup = (domTaskId: string, domListId?: string) => store.findNativeTaskById({ domTaskId, domListId });
+    store.replaceAll([], [task]);
+    expect(lookup('old-id')).toBe(task);
+    store.patchTaskLocal(task.listId, task.id, { tags: ['patched'], etag: 'patched' });
+    expect(lookup('old-id')).toBe(store.getSnapshot().tasks[0]);
+    expect(store.getTaskTagsById('old-id')).toEqual(['patched']);
+    store.applyRemoteChanges({
+      type: 'TASKS_PATCHED',
+      changed: [{ listId: task.listId, taskId: task.id, task: {
+        id: task.id, status: 'needsAction', etag: 'new', notes: ':tags:new',
+        webViewLink: 'https://tasks.google.com/task/new-id',
+      } }],
+    });
+    expect(lookup('old-id')).toBeUndefined();
+    expect(store.getTaskTagsById('new-id')).toEqual(['new']);
+    store.moveTaskLocal(task.listId, task.id, { id: 'destination', title: 'Destination' });
+    expect(lookup('new-id', task.listId)).toBeUndefined();
+    expect(lookup('new-id', 'destination')).toBe(store.getSnapshot().tasks[0]);
+    const refreshed = { ...task, tags: ['fresh'] };
+    store.replaceAll([], [refreshed]);
+    expect(lookup('old-id')).toBe(refreshed);
+    expect(lookup('new-id')).toBeUndefined();
+    store.removeTask(task.listId, task.id);
+    expect(store.getTaskTagsById('old-id')).toBeNull();
+    expect(lookup(task.id)).toBeUndefined();
+  });
+
   it('resolves native DOM tasks via base64 API ID, webViewLink, and list+title+notes fallback', () => {
     const store = new TaskStore();
     const domId1 = '9HyvYbg2ERT11BB5';
