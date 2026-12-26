@@ -46,6 +46,54 @@ function newDraft(): TaskEditorDraft {
   };
 }
 
+describe('opening a task from memory', () => {
+  const trigger = {} as HTMLElement;
+
+  it('uses the current task and reads the native star only once without requesting tasks', () => {
+    const { service, store, dom, refresh, get } = setup();
+    const live = { ...parent, title: 'Current', etag: '"p2"' };
+    store.upsertTask(live);
+    const star = vi.spyOn(dom, 'editorStar').mockReturnValue(true);
+    const edit = service.prepareEdit(parent, trigger);
+    expect(star).toHaveBeenCalledExactlyOnceWith(live, trigger);
+    expect(edit.starAvailable).toBe(true);
+    expect(edit.draft.task).toMatchObject({ title: live.title, starred: true, original: { etag: live.etag } });
+    expect(edit.draft.subtasks[0]?.original).toBe(child);
+    expect(editorChanged(edit.draft)).toBe(false);
+    expect(refresh).not.toHaveBeenCalled();
+    expect(get).not.toHaveBeenCalled();
+  });
+
+  it('compares a refreshed task to the opening versions independently of unsaved inputs', () => {
+    const { service, store, dom } = setup();
+    vi.spyOn(dom, 'editorStar').mockReturnValue(undefined);
+    const edit = service.prepareEdit(parent, trigger);
+    expect(edit.starAvailable).toBe(false);
+    edit.draft.task.title = 'Typing';
+    edit.draft.subtasks.push(newSubtask(parent.listId));
+    store.upsertTask({ ...child, listId: other.id });
+    expect(edit.matches({ ...parent })).toBe(true);
+    expect(edit.matches({ ...parent, etag: '"p2"' })).toBe(false);
+    store.upsertTask({ ...child, title: 'Updated elsewhere' });
+    expect(edit.matches(parent)).toBe(false);
+    store.upsertTask(child);
+    store.setPendingDelete(child.listId, child.id, true);
+    expect(edit.matches(parent)).toBe(false);
+    expect(service.prepareEdit(parent, trigger).draft.subtasks).toEqual([]);
+    expect(edit.draft.task.title).toBe('Typing');
+    expect(edit.draft.subtasks[0]?.title).toBe(child.title);
+  });
+
+  it('skips the star lookup for subtasks', () => {
+    const { service, dom } = setup();
+    const star = vi.spyOn(dom, 'editorStar');
+    const edit = service.prepareEdit(child, trigger);
+    expect(star).not.toHaveBeenCalled();
+    expect(edit.draft.subtasks).toEqual([]);
+    expect(edit.matches({ ...child, position: '2' })).toBe(false);
+  });
+});
+
 describe('TaskEditorService creation', () => {
   const created: TaskItem = {
     ...parent, id: 'created', title: 'New task', notes: 'Read  \n:tags:old', etag: '"new1"',

@@ -1,5 +1,6 @@
 import { subtaskPlacements } from '../domain/SubtaskOrder';
 import { taskChanged, taskDraft, taskNotes, type TaskDraft, type TaskEditorDraft } from '../domain/TaskEditorDraft';
+import { compareByPosition } from '../domain/TaskTreeBuilder';
 import { t } from '../i18n/i18n';
 import type { DomBridge } from '../integration/DomBridge';
 import { extractYmdFromDue } from '../shared/dateUtils';
@@ -14,6 +15,12 @@ export class EditorConflictError extends Error {
     super(t('editor.conflict'));
     this.name = 'EditorConflictError';
   }
+}
+
+export interface PreparedEdit {
+  draft: TaskEditorDraft;
+  starAvailable: boolean;
+  matches: (latest: TaskItem) => boolean;
 }
 
 function dueTimestamp(day: string): string | null {
@@ -45,6 +52,33 @@ export class TaskEditorService {
     private readonly mutations = new TaskMutationService(repository, store),
     private readonly onCreated?: (task: TaskItem, starred: boolean) => void,
   ) {}
+
+  /** Capture the displayed versions separately from the mutable draft. */
+  prepareEdit(task: TaskItem, trigger: HTMLElement): PreparedEdit {
+    const current = this.store.getTaskById(task.listId, task.id) ?? task;
+    const draft = taskDraft(current);
+    const star = draft.isSubtask ? undefined : this.domBridge.editorStar(current, trigger);
+    if (star !== undefined && star !== current.starred) {
+      draft.starred = star;
+      draft.original = { ...current, starred: star };
+    }
+
+    // Board filters and search may omit some of the task's children.
+    const children = () => current.parent ? [] : this.store.getDisplaySnapshot().tasks
+      .filter(item => item.parent === current.id && item.listId === current.listId)
+      .sort(compareByPosition);
+    const originals = children();
+    return {
+      draft: { task: draft, subtasks: originals.map(taskDraft) },
+      starAvailable: star !== undefined,
+      matches: latest => {
+        if (!this.mutations.matchesVersion(current, latest)) return false;
+        const rows = children();
+        return rows.length === originals.length &&
+          rows.every((row, i) => this.mutations.matchesVersion(originals[i]!, row));
+      },
+    };
+  }
 
   async create(draft: TaskEditorDraft): Promise<TaskItem> {
     const { task, subtasks } = draft;

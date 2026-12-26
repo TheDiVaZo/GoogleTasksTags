@@ -314,17 +314,20 @@ export class DomBridge {
     return starredIds;
   }
 
-  private editorStarButton(task: TaskItem): HTMLElement | null {
+  private editorStarButton(task: TaskItem, trigger?: HTMLElement): HTMLElement | null {
     // A title can change while a draft is open. Never click a similarly named task.
     if (task.parent) return null;
-    const row = this.findNativeTaskElement(task.id, { webViewLink: task.webViewLink });
+    const card = trigger?.closest<HTMLElement>('[data-task-id]');
+    const row = card?.dataset.taskId && !card.closest('.gtt-root') &&
+      collectCandidateDomIds(task.id, task.webViewLink).includes(card.dataset.taskId)
+      ? card : this.findNativeTaskElement(task.id, { webViewLink: task.webViewLink });
     const button = row && this.findStarButton(row);
     return button && !button.matches(':disabled, [aria-disabled="true"]') ? button : null;
   }
 
-  editorStar(task: TaskItem): boolean | undefined {
+  editorStar(task: TaskItem, trigger?: HTMLElement): boolean | undefined {
     if (this.pendingStars.has(task.id)) return true;
-    const button = this.editorStarButton(task);
+    const button = this.editorStarButton(task, trigger);
     return button ? this.isStarButtonActive(button) : undefined;
   }
 

@@ -72,6 +72,11 @@ export class TaskMutationService {
     return this.pending.has(key(task));
   }
 
+  /** A quick edit may have been acknowledged since the editor took its snapshot. */
+  matchesVersion(original: TaskItem, current: TaskItem): boolean {
+    return sameVersion(this.baseline(original), current);
+  }
+
   /** An overlapping refresh may confirm the old version before the PATCH completes. */
   overlay(tasks: TaskItem[]): TaskItem[] {
     if (!this.pending.size) return tasks;

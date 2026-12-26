@@ -182,6 +182,8 @@ describe('per-task mutations', () => {
     const draft = taskDraft(current());
     mutations.flushAll();
     await quick;
+    expect(mutations.matchesVersion(draft.original!, current())).toBe(true);
+    expect(mutations.matchesVersion(draft.original!, { ...current(), notes: 'External edit' })).toBe(false);
     draft.description = 'New';
     await editor.save({ task: draft, subtasks: [] });
     expect(patch).toHaveBeenLastCalledWith('one', 'Home', 'task', { notes: 'New\n:tags:b,c' }, 'v2');

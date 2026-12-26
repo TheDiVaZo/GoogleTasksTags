@@ -77,6 +77,23 @@ describe('Markdown source and task tags', () => {
 });
 
 describe('editor star', () => {
+  it('can read the clicked Google card directly, but only when its ID matches', () => {
+    const dom = new DomBridge();
+    const task = { ...parent(''), id: btoa('card') };
+    const button = {
+      getAttribute: (key: string) => key === 'jsname' ? 'uMAeE' : key === 'aria-pressed' ? 'false' : null,
+      matches: () => false, closest: () => null,
+    };
+    const card = { dataset: { taskId: 'card' }, querySelectorAll: () => [button], closest: () => null };
+    const trigger = { closest: () => card } as unknown as HTMLElement;
+    const find = vi.spyOn(dom, 'findNativeTaskElement').mockReturnValue(null);
+    expect(dom.editorStar(task, trigger)).toBe(false);
+    expect(find).not.toHaveBeenCalled();
+    card.dataset.taskId = 'reused';
+    expect(dom.editorStar(task, trigger)).toBeUndefined();
+    expect(find).toHaveBeenCalledOnce();
+  });
+
   it('uses exact task identity and never toggles a star twice on retry', () => {
     const dom = new DomBridge();
     const task = parent('');
