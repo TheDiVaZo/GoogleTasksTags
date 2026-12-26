@@ -1,3 +1,4 @@
+import { accountSender } from '../shared/account';
 import type { PendingAttachment } from '../domain/TaskEditorDraft';
 import { t } from '../i18n/i18n';
 import {
@@ -7,14 +8,6 @@ import type { BackgroundResponse } from '../shared/messages';
 
 class AttachmentError extends Error {
   constructor(message: string, readonly retryable: boolean) { super(message); }
-}
-
-async function send<T>(request: AttachmentRequest): Promise<T> {
-  const response: BackgroundResponse<T> | undefined = await chrome.runtime.sendMessage(request)
-    .catch(() => undefined);
-  if (!response) throw new AttachmentError(t('service.error.bg_connection'), true);
-  if (!response.ok) throw new AttachmentError(response.error, response.code === 'API_ERROR');
-  return response.data;
 }
 
 async function readChunk(file: File, offset: number): Promise<string> {
@@ -29,18 +22,27 @@ async function readChunk(file: File, offset: number): Promise<string> {
 export type UploadProgress = (id: string, loaded: number, total: number) => void;
 
 export class AttachmentService {
+  private readonly request = accountSender();
   private account?: string;
 
+  private async send<T>(request: AttachmentRequest): Promise<T> {
+    const response: BackgroundResponse<T> | undefined = await this.request<T>(request)
+      .catch(() => undefined);
+    if (!response) throw new AttachmentError(t('service.error.bg_connection'), true);
+    if (!response.ok) throw new AttachmentError(response.error, response.code === 'API_ERROR');
+    return response.data;
+  }
+
   async authorize(): Promise<void> {
-    this.account = await send<string>({ type: 'ATTACHMENT', action: 'authorize' });
+    this.account = await this.send<string>({ type: 'ATTACHMENT', action: 'authorize' });
   }
 
   async metadata(fileId: string, onUpdate: (file?: DriveAttachment) => void): Promise<void> {
     let cached: DriveAttachment | null = null;
     try {
-      cached = await send<DriveAttachment | null>({ type: 'ATTACHMENT', action: 'cached', fileId });
+      cached = await this.send<DriveAttachment | null>({ type: 'ATTACHMENT', action: 'cached', fileId });
       if (cached) onUpdate(cached);
-      const current = await send<DriveAttachment | null>({ type: 'ATTACHMENT', action: 'metadata', fileId });
+      const current = await this.send<DriveAttachment | null>({ type: 'ATTACHMENT', action: 'metadata', fileId });
       onUpdate(current ?? undefined);
     } catch (error) {
       // Only a transient network failure should leave a previously verified name on screen.
@@ -49,11 +51,11 @@ export class AttachmentService {
   }
 
   rename(fileId: string, name: string): Promise<DriveAttachment> {
-    return send({ type: 'ATTACHMENT', action: 'rename', fileId, name });
+    return this.send({ type: 'ATTACHMENT', action: 'rename', fileId, name });
   }
 
   async trash(fileId: string): Promise<void> {
-    await send({ type: 'ATTACHMENT', action: 'trash', fileId });
+    await this.send({ type: 'ATTACHMENT', action: 'trash', fileId });
   }
 
   /** A retry first asks the worker to probe the existing session or find the
@@ -65,7 +67,7 @@ export class AttachmentService {
     let failures = 0;
     while (true) {
       try {
-        let state = await send<UploadStatus>({ type: 'ATTACHMENT', action: 'start', account, details });
+        let state = await this.send<UploadStatus>({ type: 'ATTACHMENT', action: 'start', account, details });
         while ('offset' in state) {
           const offset = state.offset;
           if (!Number.isSafeInteger(offset) || offset < 0 || offset >= file.size) {
@@ -73,7 +75,7 @@ export class AttachmentService {
           }
           progress(id, offset, file.size);
           const data = await readChunk(file, offset);
-          state = await send<UploadStatus>({ type: 'ATTACHMENT', action: 'chunk', account, id, offset, data });
+          state = await this.send<UploadStatus>({ type: 'ATTACHMENT', action: 'chunk', account, id, offset, data });
           if ('offset' in state && state.offset <= offset) throw new AttachmentError(t('attachment.error.resume'), true);
         }
         if (state.file.attachmentId !== id || state.file.size !== file.size) {
@@ -88,5 +90,3 @@ export class AttachmentService {
     }
   }
 }
-
-export const attachmentService = new AttachmentService();

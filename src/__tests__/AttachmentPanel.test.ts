@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { attachmentService } from '../data/AttachmentService';
+import { AttachmentService } from '../data/AttachmentService';
 import { newTask, taskNotes } from '../domain/TaskEditorDraft';
 import { AttachmentPanel } from '../ui/editor/AttachmentPanel';
 import type { ModalManager } from '../ui/editor/ModalManager';
@@ -30,8 +30,8 @@ afterEach(() => {
 
 describe('attachment panel', () => {
   it('only queues dropped files and clipboard images until Save, tracking progress by ID', () => {
-    const upload = vi.spyOn(attachmentService, 'upload');
-    const auth = vi.spyOn(attachmentService, 'authorize');
+    const upload = vi.spyOn(AttachmentService.prototype, 'upload');
+    const auth = vi.spyOn(AttachmentService.prototype, 'authorize');
     const task = newTask('work');
     const changed = vi.fn();
     const panel = new AttachmentPanel(task, {} as ModalManager, changed);
@@ -57,7 +57,7 @@ describe('attachment panel', () => {
   });
 
   it('loads metadata only for Drive links and reuses it across draft changes', () => {
-    const metadata = vi.spyOn(attachmentService, 'metadata').mockResolvedValue(undefined);
+    const metadata = vi.spyOn(AttachmentService.prototype, 'metadata').mockResolvedValue(undefined);
     const task = newTask('work');
     task.attachments = [
       { url: 'https://example.test/guide', name: 'External guide' },

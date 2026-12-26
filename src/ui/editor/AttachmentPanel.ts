@@ -1,4 +1,4 @@
-import { attachmentService } from '../../data/AttachmentService';
+import { AttachmentService } from '../../data/AttachmentService';
 import { driveFileId, normalizeAttachmentUrl, type Attachment } from '../../domain/AttachmentNotes';
 import type { PendingAttachment, TaskDraft } from '../../domain/TaskEditorDraft';
 import { i18n, t } from '../../i18n/i18n';
@@ -120,6 +120,7 @@ export class AttachmentPanel {
     private readonly draft: TaskDraft,
     private readonly modals: ModalManager,
     private readonly changed: () => void,
+    private readonly attachments = new AttachmentService(),
   ) {
     const heading = element('h3', 'gtt-editor-heading', t('attachment.title'));
     heading.append(this.count);
@@ -265,7 +266,7 @@ export class AttachmentPanel {
     const read = async () => {
       if (!id) return;
       const request = ++revision;
-      await attachmentService.metadata(id, file => {
+      await this.attachments.metadata(id, file => {
         if (request === revision) render(file);
       });
     };
@@ -283,7 +284,7 @@ export class AttachmentPanel {
       if (id && !file) options.push([t('attachment.connect'), Icons.refresh(), async () => {
         this.error.hidden = true;
         try {
-          await attachmentService.authorize();
+          await this.attachments.authorize();
           await read();
           if (!managed) throw new Error(t('attachment.unavailable'));
         } catch (cause) {
@@ -333,7 +334,7 @@ export class AttachmentPanel {
     this.dialog(t(file ? 'attachment.renameFile' : 'attachment.renameLink'), t('attachment.rename'), fields, async () => {
       const value = inputName(name);
       if (file) {
-        if (value !== file.name) render(await attachmentService.rename(file.fileId, value));
+        if (value !== file.name) render(await this.attachments.rename(file.fileId, value));
         return;
       }
       this.draft.attachments = this.draft.attachments.map(link =>
@@ -346,7 +347,7 @@ export class AttachmentPanel {
   private trash(file: DriveAttachment, detach: () => void): void {
     this.dialog(t('attachment.trashTitle', { name: file.name }), t('attachment.trashConfirm'),
       [element('p', '', t('attachment.trashWarning'))], async () => {
-        await attachmentService.trash(file.fileId);
+        await this.attachments.trash(file.fileId);
         detach();
       }, true);
   }

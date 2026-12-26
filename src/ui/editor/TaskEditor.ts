@@ -1,5 +1,5 @@
 import { EditorConflictError, TaskEditorService, type PreparedEdit } from '../../data/TaskEditorService';
-import { attachmentService, type UploadProgress } from '../../data/AttachmentService';
+import { AttachmentService, type UploadProgress } from '../../data/AttachmentService';
 import type { TaskMutationService } from '../../data/TaskMutationService';
 import type { TaskRepository } from '../../data/TaskRepository';
 import type { TaskStore } from '../../data/TaskStore';
@@ -27,6 +27,7 @@ type EditorMode =
   | { kind: 'child'; focusAttachments?: boolean; apply: (task: TaskDraft) => void };
 
 export class TaskEditor {
+  private readonly attachments = new AttachmentService();
   private readonly modals: ModalManager;
   private readonly service: TaskEditorService;
 
@@ -40,7 +41,7 @@ export class TaskEditor {
     onCreated: (task: TaskItem, starred: boolean) => void,
   ) {
     this.modals = new ModalManager(theme);
-    this.service = new TaskEditorService(repository, store, dom, mutations, onCreated);
+    this.service = new TaskEditorService(repository, store, dom, mutations, onCreated, this.attachments);
   }
 
   create(task: TaskDraft, trigger: HTMLButtonElement, onSaved: (created: TaskItem) => void): void {
@@ -106,7 +107,7 @@ export class TaskEditor {
     });
 
     const properties = new TaskProperties(task, this.store.getSnapshot().lists, this.availableTags, changed);
-    const attachments = new AttachmentPanel(task, this.modals, changed);
+    const attachments = new AttachmentPanel(task, this.modals, changed, this.attachments);
     const importDirectives = () => {
       const linksAdded = importAttachmentDirectives(task);
       const tagsAdded = importTagDirectives(task);
@@ -214,7 +215,7 @@ export class TaskEditor {
         const pending = [task, ...subtasks].filter(row => !row.deleted).flatMap(row => row.pendingFiles);
         if (pending.length) {
           // Start the optional host request within the Save button's user gesture.
-          await attachmentService.authorize();
+          await this.attachments.authorize();
           if (!dialog.isConnected) return;
         }
         if (checkLatest && (!await checkLatest() || !dialog.isConnected)) return;

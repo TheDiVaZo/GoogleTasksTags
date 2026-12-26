@@ -7,7 +7,7 @@ import { extractYmdFromDue } from '../shared/dateUtils';
 import type { TaskInsert, TaskPatch } from '../shared/messages';
 import type { GoogleTaskList, TaskItem } from '../shared/types';
 import { TaskMutationService } from './TaskMutationService';
-import { attachmentService, type UploadProgress } from './AttachmentService';
+import { AttachmentService, type UploadProgress } from './AttachmentService';
 import { RepositoryError, type TaskRepository } from './TaskRepository';
 import type { TaskStore } from './TaskStore';
 
@@ -62,6 +62,7 @@ export class TaskEditorService {
     private readonly domBridge: DomBridge,
     private readonly mutations = new TaskMutationService(repository, store),
     private readonly onCreated?: (task: TaskItem, starred: boolean) => void,
+    private readonly attachments = new AttachmentService(),
   ) {}
 
   /** Capture the displayed versions separately from the mutable draft. */
@@ -155,7 +156,7 @@ export class TaskEditorService {
       while (row.pendingFiles.length) {
         const next = row.pendingFiles[0]!;
         try {
-          const file = await attachmentService.upload(next, progress);
+          const file = await this.attachments.upload(next, progress);
           if (!row.attachments.some(link => link.url === file.url)) row.attachments.push({ url: file.url });
           row.pendingFiles.shift();
           // A link longer than estimated is kept in the editable draft.

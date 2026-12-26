@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { attachmentService } from '../data/AttachmentService';
+import { AttachmentService } from '../data/AttachmentService';
 import { EditorConflictError, TaskEditorService } from '../data/TaskEditorService';
 import { RepositoryError, TaskRepository } from '../data/TaskRepository';
 import { TaskStore } from '../data/TaskStore';
@@ -276,7 +276,7 @@ describe('TaskEditorService attachments', () => {
     const both = { ...one, notes: one.notes + '\n:attachment:' + second.uploaded.url, etag: '"p3"' };
     create.mockResolvedValueOnce(created);
     patch.mockResolvedValueOnce(one).mockResolvedValueOnce(both);
-    const upload = vi.spyOn(attachmentService, 'upload').mockResolvedValueOnce(first.uploaded)
+    const upload = vi.spyOn(AttachmentService.prototype, 'upload').mockResolvedValueOnce(first.uploaded)
       .mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(second.uploaded);
 
     await expect(service.create(draft)).rejects.toThrow(t('attachment.error.partial', {
@@ -303,7 +303,7 @@ describe('TaskEditorService attachments', () => {
     const { service, draft, patch, store } = setup();
     const { pending, uploaded } = attachment('report');
     draft.task.pendingFiles.push(pending);
-    const upload = vi.spyOn(attachmentService, 'upload').mockResolvedValueOnce(uploaded);
+    const upload = vi.spyOn(AttachmentService.prototype, 'upload').mockResolvedValueOnce(uploaded);
     const notes = 'Read  \n:tags:old\n:attachment:' + uploaded.url;
     patch.mockRejectedValueOnce(new RepositoryError('offline', 'API_ERROR'))
       .mockResolvedValueOnce({ ...parent, notes, etag: '"p2"' });
@@ -331,7 +331,7 @@ describe('TaskEditorService attachments', () => {
     const row = { ...newSubtask(list.id), title: created.title, description: created.notes, pendingFiles: [pending] };
     draft.subtasks.push(row);
     insert.mockResolvedValueOnce(created);
-    const upload = vi.spyOn(attachmentService, 'upload').mockResolvedValueOnce(uploaded);
+    const upload = vi.spyOn(AttachmentService.prototype, 'upload').mockResolvedValueOnce(uploaded);
     patch.mockResolvedValueOnce({ ...created, notes, etag: '"s2"' });
 
     await service.save(draft);
@@ -349,9 +349,9 @@ describe('TaskEditorService attachments', () => {
     draft.task.attachments.push({ url: 'https://example.org/report.pdf', name: 'Quarterly report' });
     const notes = 'Read  \n:tags:old\n:attachment:https://example.org/report.pdf Quarterly%20report';
     create.mockResolvedValueOnce({ ...parent, id: 'new', title: draft.task.title, notes });
-    const authorize = vi.spyOn(attachmentService, 'authorize');
-    const metadata = vi.spyOn(attachmentService, 'metadata');
-    const upload = vi.spyOn(attachmentService, 'upload');
+    const authorize = vi.spyOn(AttachmentService.prototype, 'authorize');
+    const metadata = vi.spyOn(AttachmentService.prototype, 'metadata');
+    const upload = vi.spyOn(AttachmentService.prototype, 'upload');
 
     await service.create(draft);
     expect(create).toHaveBeenCalledExactlyOnceWith(list, expect.objectContaining({ notes }));
