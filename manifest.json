@@ -4,16 +4,21 @@
   "version": "1.2.1",
   "description": "Классификация задач Google Tasks по тегам, поиск по задачам и подзадачам, группировка по тегам.",
   "permissions": [
+    "alarms",
     "identity",
     "storage"
   ],
   "host_permissions": [
     "https://tasks.googleapis.com/*"
   ],
+  "optional_host_permissions": [
+    "https://www.googleapis.com/*"
+  ],
   "oauth2": {
     "client_id": "YOUR_GOOGLE_OAUTH_CLIENT_ID.apps.googleusercontent.com",
     "scopes": [
-      "https://www.googleapis.com/auth/tasks"
+      "https://www.googleapis.com/auth/tasks",
+      "https://www.googleapis.com/auth/drive.appdata"
     ]
   },
   "action": {

@@ -165,8 +165,8 @@ export class TagSettings {
     this.refresh.disabled = true;
     this.message(t('tags.loading'));
     try {
-      await this.readCatalog();
       if (signIn) await this.request({ type: 'AUTH_SIGN_IN' });
+      await this.readCatalog();
       await this.request({ type: 'GET_TAGS', refresh });
       await this.readCatalog();
       if (!this.changing.size && !this.notice.classList.contains('is-error')) {
