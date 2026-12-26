@@ -111,7 +111,7 @@ export class TaskEditor {
       if (event.key === 'Enter' && !event.ctrlKey && !event.metaKey && !event.isComposing) event.preventDefault();
     });
 
-    const properties = new TaskProperties(task, this.store.getSnapshot().lists, this.availableTags(), changed);
+    const properties = new TaskProperties(task, this.store.getSnapshot().lists, this.availableTags, changed);
     const importTags = () => {
       if (importTagDirectives(task)) {
         properties.refreshTags();

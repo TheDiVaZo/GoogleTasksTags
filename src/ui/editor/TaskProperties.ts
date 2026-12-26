@@ -22,7 +22,7 @@ export class TaskProperties {
   constructor(
     private readonly draft: TaskDraft,
     lists: readonly GoogleTaskList[],
-    availableTags: readonly string[],
+    availableTags: () => readonly string[],
     private readonly onChange: () => void,
   ) {
     if (!draft.isSubtask) this.tags = new TagField(draft, availableTags, onChange);
@@ -136,15 +136,14 @@ class TagField {
   readonly input = element('input', 'gtt-editor-tag-input');
   private readonly chips = element('div', 'gtt-editor-chips');
   private readonly popup = element('div', 'gtt-editor-suggestions');
-  private readonly available: Set<string>;
+  private available = new Set<string>();
   private active = -1;
 
   constructor(
     private readonly draft: TaskDraft,
-    tags: readonly string[],
+    private loadTags: (() => readonly string[]) | undefined,
     private readonly onChange: () => void,
   ) {
-    this.available = new Set(tags.filter(TagParser.isValidTag));
     const entry = element('label', 'gtt-editor-tag-entry');
     const { input, popup } = this;
     popup.id = 'gtt-editor-tag-list-' + ++nextTagListId;
@@ -242,6 +241,11 @@ class TagField {
   }
 
   private suggest(): void {
+    // Collect and sort suggestions only if this field is used. Keep removed chips available.
+    if (this.loadTags) {
+      this.available = new Set([...this.loadTags().filter(TagParser.isValidTag), ...this.available]);
+      this.loadTags = undefined;
+    }
     const query = this.input.value.trim();
     const selected = new Set(this.draft.tags);
     const pattern = query.toLowerCase();
