@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { BOARD_STORAGE_KEYS as boards } from '../settings/BoardStore';
 import { CACHE_KEY, type SettingsCache, type SettingsValues } from '../settings/SettingsRepository';
 import {
   HIDDEN_TAGS_STORAGE_KEY as hidden, LAST_TAB_STORAGE_KEY as lastTab, SETTINGS_STORAGE_KEY as general,
@@ -56,6 +57,26 @@ const gray = ['test', { color: '#888888' }];
 afterEach(() => vi.unstubAllGlobals());
 
 describe('settings migration', () => {
+  it('updates legacy board snapshots in place only after a visibility choice and restores it on reinstall', async () => {
+    const cloud = drive();
+    const first = device({ [boards.search]: { hideEmpty: false }, [metadata]: [red] });
+    await exchangeSettings(first.store, cloud, check);
+    expect(first.cache().values[boards.search]).toMatchObject({ showHiddenTasks: true, hideEmpty: false });
+    expect(JSON.stringify([...cloud.files.values()])).not.toContain('showHiddenTasks');
+    const worker = first.restart();
+    await exchangeSettings(worker, cloud, check);
+    expect(cloud.create).toHaveBeenCalledOnce();
+    await worker.write({ owner: 'user1', key: boards.search, value: { hideEmpty: false, showHiddenTasks: false } });
+    await worker.write({ owner: 'user1', key: boards.native, value: { showHiddenTasks: true } });
+    await exchangeSettings(first.restart(), cloud, check);
+    const fresh = device();
+    await exchangeSettings(fresh.store, cloud, check);
+    expect(fresh.cache().values[boards.search]).toMatchObject({ showHiddenTasks: false, hideEmpty: false });
+    expect(fresh.cache().values[boards.native]).toMatchObject({ showHiddenTasks: true });
+    expect(fresh.cache().values[boards.lists]).toMatchObject({ showHiddenTasks: false });
+    expect(fresh.cache().values[metadata]).toEqual([red]);
+  });
+
   it('imports pending local edits/removals exactly once without updating the rollback copy', async () => {
     const { store, sync, cache, restart, local } = device({
       [general]: { language: 'en', persistHiddenTags: true }, [order]: ['a', 'b'], [metadata]: [red], [hidden]: ['a'],

@@ -1,5 +1,5 @@
 import type { BoardId } from '../domain/BoardDefinitions';
-import { parseBoardSettings } from '../domain/BoardView';
+import { defaultBoardSettings, parseBoardSettings } from '../domain/BoardView';
 import { TagParser } from '../domain/TagParser';
 import { BOARD_STORAGE_KEYS } from '../settings/BoardStore';
 import type { SettingsValues, SettingsWrite } from '../settings/SettingsRepository';
@@ -36,7 +36,7 @@ function same(a: unknown, b: unknown): boolean {
 
 // Only explicitly supported preferences cross the network. A filter tree and a sort priority
 // list are each atomic, but editing one never bumps the revision of the other.
-function flatten(values: SettingsValues): SettingsValues {
+function flatten(values: SettingsValues, stored?: SettingsDocument['fields']): SettingsValues {
   const settings = sanitizeSettings(values[SETTINGS_STORAGE_KEY]);
   const fields: SettingsValues = {
     hidden: settings.persistHiddenTags ? sanitizeHiddenTags(values[HIDDEN_TAGS_STORAGE_KEY]) : [],
@@ -52,9 +52,16 @@ function flatten(values: SettingsValues): SettingsValues {
     fields[colorPrefix + name] = meta.getProperty(TagProperty.COLOR);
   }
   for (const board of boards) {
-    const { filters, hideEmpty, sorting, groupBySort } = parseBoardSettings(values[BOARD_STORAGE_KEYS[board]], board);
+    const { filters, hideEmpty, sorting, groupBySort, showHiddenTasks } =
+      parseBoardSettings(values[BOARD_STORAGE_KEYS[board]], board);
     const group = board === 'native' ? { filters, hideEmpty } : { filters, hideEmpty, sorting, groupBySort };
     for (const [key, value] of Object.entries(group)) fields['board/' + board + '/' + key] = value;
+    // Schema 1 predates this option. Leave untouched defaults unversioned, but compare both
+    // values during edits so an explicit reset wins over an older offline choice.
+    const key = 'board/' + board + '/showHiddenTasks';
+    if (!stored || stored[key] || showHiddenTasks !== defaultBoardSettings(board).showHiddenTasks) {
+      fields[key] = showHiddenTasks;
+    }
   }
   return fields;
 }
@@ -75,12 +82,17 @@ export function preferences(doc: SettingsDocument): SettingsValues {
   const colors = entries.filter(([key, field]) => key.startsWith(colorPrefix) && field.value !== null)
     .map(([key, field]) => [key.slice(colorPrefix.length), { color: field.value }]);
   if (colors.length) result[TAG_METADATA_KEY] = colors;
-  for (const board of boards) result[BOARD_STORAGE_KEYS[board]] = group('board/' + board + '/');
+  for (const board of boards) {
+    result[BOARD_STORAGE_KEYS[board]] = {
+      showHiddenTasks: defaultBoardSettings(board).showHiddenTasks,
+      ...group('board/' + board + '/'),
+    };
+  }
   return result;
 }
 
 export function initialDocument(values: SettingsValues, device: string): SettingsDocument {
-  const fields = Object.fromEntries(Object.entries(flatten(values)).map(([key, value]) =>
+  const fields = Object.fromEntries(Object.entries(flatten(values, {})).map(([key, value]) =>
     [key, { revision: 1, device, value }]));
   return { schema: 1, fields };
 }
@@ -113,7 +125,7 @@ export function editDocument(doc: SettingsDocument, change: SettingsWrite, devic
 
 /** Enforce cross-field invariants even after concurrent changes to the startup tab or hidden tags. */
 function reconcile(doc: SettingsDocument): SettingsDocument {
-  const normalized = flatten(preferences(doc));
+  const normalized = flatten(preferences(doc), doc.fields);
   const stamp = revision(doc);
   for (const [key, value] of Object.entries(normalized)) {
     const field = doc.fields[key]!;
@@ -145,7 +157,7 @@ export function parseDocument(raw: unknown): SettingsDocument {
   const doc = raw as SettingsDocument;
   const invalid = () => new Error('Invalid settings document');
   if (doc?.schema !== 1 || !doc.fields || typeof doc.fields !== 'object' || Array.isArray(doc.fields)) throw invalid();
-  const expected = flatten(preferences(doc));
+  const expected = flatten(preferences(doc), doc.fields);
   for (const [key, field] of Object.entries(doc.fields)) {
     if (!Number.isSafeInteger(field?.revision) || field.revision < 1 || field.revision >= Number.MAX_SAFE_INTEGER ||
         typeof field.device !== 'string' || !field.device || Object.keys(field).length !== 3) throw invalid();

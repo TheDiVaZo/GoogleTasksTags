@@ -257,12 +257,23 @@ describe('board sorting', () => {
 });
 
 describe('stored board preferences', () => {
+  it.each(['native', 'lists', 'tags', 'starred', 'search'] as const)(
+    'defaults, restores and resets sidebar visibility independently on %s', board => {
+      const expected = board === 'search';
+      expect(defaultBoardSettings(board).showHiddenTasks).toBe(expected);
+      expect(parseBoardSettings(undefined, board).showHiddenTasks).toBe(expected);
+      expect(parseBoardSettings({ hideEmpty: false }, board).showHiddenTasks).toBe(expected);
+      expect(parseBoardSettings({ showHiddenTasks: 'true' }, board).showHiddenTasks).toBe(expected);
+      expect(parseBoardSettings({ showHiddenTasks: !expected }, board).showHiddenTasks).toBe(!expected);
+    },
+  );
+
   it('remembers grouping without sort rules and rejects invalid or native grouping preferences', () => {
     const defaults = defaultBoardSettings();
     expect(defaults.groupBySort).toBe(false);
     for (const board of ['lists', 'tags', 'starred', 'search'] as const) {
-      expect(parseBoardSettings({ groupBySort: true }, board)).toEqual({ ...defaults, groupBySort: true });
-      expect(parseBoardSettings({ groupBySort: 'true' }, board)).toEqual(defaults);
+      expect(parseBoardSettings({ groupBySort: true }, board)).toEqual({ ...defaultBoardSettings(board), groupBySort: true });
+      expect(parseBoardSettings({ groupBySort: 'true' }, board)).toEqual(defaultBoardSettings(board));
     }
     const sorting = [{ field: 'tags', direction: 'asc' }];
     const custom = { ...defaults, groupBySort: true, sorting };

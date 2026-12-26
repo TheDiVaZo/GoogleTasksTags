@@ -139,7 +139,7 @@ describe('board preferences', () => {
     const page = new BoardStore(vi.fn());
     await page.start();
     expect(page.getSettings('native')).toEqual({ ...old, sorting: [] });
-    expect(values()[BOARD_STORAGE_KEYS.native]).toEqual({ filters: old.filters, hideEmpty: false });
+    expect(values()[BOARD_STORAGE_KEYS.native]).toEqual({ filters: old.filters, hideEmpty: false, showHiddenTasks: false });
     expect(page.getSettings('lists')).toEqual(defaultBoardSettings());
 
     const lists = defaultBoardSettings();
@@ -148,10 +148,35 @@ describe('board preferences', () => {
     await restore({ ...values(), [BOARD_STORAGE_KEYS.native]: { ...old, hideEmpty: true } });
     expect(page.getSettings('native')).toEqual({ ...old, sorting: [], hideEmpty: true });
     await page.apply('native', old);
-    expect(values()[BOARD_STORAGE_KEYS.native]).toEqual({ filters: old.filters, hideEmpty: false });
+    expect(values()[BOARD_STORAGE_KEYS.native]).toEqual({ filters: old.filters, hideEmpty: false, showHiddenTasks: false });
     expect(page.getSettings('lists')).toEqual(lists);
     expect(values()[BOARD_STORAGE_KEYS.lists]).toEqual(lists);
     page.stop();
+  });
+
+  it('keeps hidden task preferences independent across tabs and reopened boards', async () => {
+    const { values } = mockStorage({ [BOARD_STORAGE_KEYS.search]: { hideEmpty: false } });
+    const page = new BoardStore(vi.fn());
+    const other = new BoardStore(vi.fn());
+    expect(page.getSettings('search').showHiddenTasks).toBe(true);
+    await Promise.all([page.start(), other.start()]);
+    expect(page.getSettings('search').showHiddenTasks).toBe(true);
+    for (const id of ['native', 'lists', 'search'] as const) {
+      const showHiddenTasks = id !== 'search';
+      await page.apply(id, { ...page.getSettings(id), showHiddenTasks });
+      expect(other.getSettings(id).showHiddenTasks).toBe(showHiddenTasks);
+      expect(values()[BOARD_STORAGE_KEYS[id]]).toMatchObject({ showHiddenTasks });
+    }
+    const reopened = new BoardStore(vi.fn());
+    await reopened.start();
+    expect(reopened.getSettings('search')).toMatchObject({ showHiddenTasks: false, hideEmpty: false });
+    expect(reopened.getSettings('native').showHiddenTasks).toBe(true);
+    expect(reopened.getSettings('lists').showHiddenTasks).toBe(true);
+    expect(reopened.getSettings('tags').showHiddenTasks).toBe(false);
+    expect(reopened.getSettings('starred').showHiddenTasks).toBe(false);
+    await reopened.apply('search', defaultBoardSettings('search'));
+    expect(page.getSettings('search').showHiddenTasks).toBe(true);
+    for (const board of [page, other, reopened]) board.stop();
   });
 
   it('syncs tag sorting and grouping per board, remembering grouping after removing the last rule', async () => {
@@ -160,7 +185,7 @@ describe('board preferences', () => {
     const other = new BoardStore(vi.fn());
     await page.start();
     await other.start();
-    expect(values()[BOARD_STORAGE_KEYS.native]).toEqual({ filters: defaultBoardSettings().filters, hideEmpty: false });
+    expect(values()[BOARD_STORAGE_KEYS.native]).toEqual({ filters: defaultBoardSettings().filters, hideEmpty: false, showHiddenTasks: false });
     const settings = defaultBoardSettings();
     settings.sorting.push({ field: 'tags', direction: 'desc' });
     settings.groupBySort = true;
@@ -169,7 +194,7 @@ describe('board preferences', () => {
     expect(other.getSettings('lists').groupBySort).toBe(false);
     await page.apply('native', settings);
     expect(other.getSettings('native')).toEqual(defaultBoardSettings());
-    expect(values()[BOARD_STORAGE_KEYS.native]).toEqual({ filters: settings.filters, hideEmpty: true });
+    expect(values()[BOARD_STORAGE_KEYS.native]).toEqual({ filters: settings.filters, hideEmpty: true, showHiddenTasks: false });
     await page.apply('tags', { ...settings, sorting: [] });
     expect(other.getSettings('tags')).toEqual({ ...settings, sorting: [] });
     await other.apply('tags', defaultBoardSettings());

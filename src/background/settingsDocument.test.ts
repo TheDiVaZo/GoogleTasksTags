@@ -31,7 +31,7 @@ function edit(doc: SettingsDocument, device: string, key: string, value: unknown
 
 describe('settings snapshots', () => {
   it('round-trips preferences and all five boards without caching tasks, search or navigation history', () => {
-    const board = { filters, sorting, groupBySort: true, hideEmpty: false };
+    const board = { filters, sorting, groupBySort: true, hideEmpty: false, showHiddenTasks: true };
     const doc = initialDocument({
       [settings]: {
         language: 'ru', defaultListId: 'target', startupTab: 'last', persistHiddenTags: true,
@@ -41,7 +41,7 @@ describe('settings snapshots', () => {
       [hidden]: ['Дом'], [order]: ['work', 'Дом'],
       [metadata]: [color('Дом', '#0102AB'), color('work', '#abcdef')],
       [boards.lists]: { ...board, query: 'private-value' }, [boards.native]: board,
-      [boards.tags]: { hideEmpty: false }, [boards.search]: { sorting },
+      [boards.tags]: { hideEmpty: false }, [boards.search]: { sorting, showHiddenTasks: false },
       [boards.starred]: { filters, sorting: [{ field: 'starred', direction: 'asc' }] },
       [LAST_TAB_STORAGE_KEY]: 'private-value', [TAG_NAMES_KEY]: ['private-value'],
       tasks: [{ notes: 'private-value' }], token: 'private-value',
@@ -55,12 +55,27 @@ describe('settings snapshots', () => {
     expect(restored[hidden]).toEqual(['Дом']);
     expect(restored[order]).toEqual(['work', 'Дом']);
     expect(restored[metadata]).toEqual([color('Дом', '#0102AB'), color('work', '#abcdef')]);
-    expect(restored[boards.native]).toEqual({ filters, hideEmpty: false });
+    expect(restored[boards.native]).toEqual({ filters, hideEmpty: false, showHiddenTasks: true });
     expect(restored[boards.lists]).toEqual(board);
     expect(restored[boards.tags]).toEqual({ ...defaultBoardSettings(), hideEmpty: false });
-    expect(restored[boards.search]).toEqual({ ...defaultBoardSettings(), sorting });
+    expect(restored[boards.search]).toEqual({ ...defaultBoardSettings('search'), sorting, showHiddenTasks: false });
     expect(restored[boards.starred]).toEqual({ ...defaultBoardSettings(), filters });
     expect(() => edit(doc, 'pc', LAST_TAB_STORAGE_KEY, 'tags')).toThrow();
+  });
+
+  it('accepts earlier snapshots without assigning revisions to implicit visibility defaults', () => {
+    const old = initialDocument({ [boards.search]: { filters }, [boards.lists]: { sorting } }, 'old');
+    expect(Object.keys(old.fields).some(key => key.endsWith('/showHiddenTasks'))).toBe(false);
+    const doc = roundTrip(old);
+    const result = preferences(doc);
+    expect(result[boards.search]).toEqual({ ...defaultBoardSettings('search'), filters, showHiddenTasks: true });
+    expect(result[boards.native]).toMatchObject({ showHiddenTasks: false });
+    expect(result[boards.tags]).toMatchObject({ showHiddenTasks: false });
+    expect(result[boards.lists]).toMatchObject({ showHiddenTasks: false, sorting });
+    expect(result[boards.starred]).toMatchObject({ showHiddenTasks: false });
+    expect(sameDocument(doc, mergeDocuments(doc))).toBe(true);
+    const after = edit(doc, 'new', boards.search, { ...defaultBoardSettings('search'), filters, sorting });
+    expect(after.fields['board/search/showHiddenTasks']).toBeUndefined();
   });
 
   it('ignores object property order across Chrome storage and Drive but preserves array priority', () => {
@@ -107,6 +122,7 @@ describe('settings snapshots', () => {
     for (const [key, value] of Object.entries({
       'setting/unknown': true, 'color/ok': '#fff', 'color/bad tag': null,
       'board/native/sorting': [], 'board/starred/sorting': [{ field: 'starred', direction: 'asc' }],
+      'board/native/showHiddenTasks': 1, 'board/search/showHiddenTasks': 'false',
       'board/lists/filters': { operator: 'and', children: [{ field: 'search', operator: 'contains', value: 'q' }] },
       hidden: ['unexpected'],
     })) {
@@ -116,6 +132,21 @@ describe('settings snapshots', () => {
 });
 
 describe('field-level synchronization', () => {
+  it('merges visibility independently from board rules and preserves explicit resets', () => {
+    const original = initialDocument({}, 'old');
+    const changed = edit(original, 'a', boards.search, { showHiddenTasks: false });
+    const other = edit(edit(original, 'b', boards.search, { filters, sorting }), 'b', boards.starred, { showHiddenTasks: true });
+    const merged = roundTrip(mergeDocuments(other, changed, original));
+    expect(preferences(merged)[boards.search]).toMatchObject({ showHiddenTasks: false, filters, sorting });
+    expect(preferences(merged)[boards.starred]).toMatchObject({ showHiddenTasks: true });
+    expect(preferences(merged)[boards.tags]).toMatchObject({ showHiddenTasks: false });
+    const reset = edit(merged, 'b', boards.search, { filters, sorting, showHiddenTasks: true });
+    const key = 'board/search/showHiddenTasks';
+    expect(reset.fields[key]!.revision).toBeGreaterThan(changed.fields[key]!.revision);
+    expect(preferences(roundTrip(mergeDocuments(reset, changed)))[boards.search])
+      .toMatchObject({ showHiddenTasks: true, filters, sorting });
+  });
+
   it('advances only changed settings and merges independent actions on the same tab', () => {
     const doc = initialDocument({}, 'origin');
     const left = edit(doc, 'a', settings, { language: 'ru', tabActions: { lists: { showQuickDelete: false } } });
@@ -139,7 +170,9 @@ describe('field-level synchronization', () => {
     const left = edit(doc, 'a', boards.tags, { filters, hideEmpty: false });
     const right = edit(doc, 'b', boards.tags, { sorting, groupBySort: true });
     const merged = mergeDocuments(left, right);
-    expect(preferences(roundTrip(merged))[boards.tags]).toEqual({ filters, hideEmpty: false, sorting, groupBySort: true });
+    expect(preferences(roundTrip(merged))[boards.tags]).toEqual({
+      filters, hideEmpty: false, sorting, groupBySort: true, showHiddenTasks: false,
+    });
     expect(preferences(merged)[boards.lists]).toEqual(defaultBoardSettings());
     const stale = edit(left, 'b', boards.tags, { sorting, groupBySort: true }, defaultBoardSettings());
     expect(preferences(stale)).toEqual(preferences(merged));

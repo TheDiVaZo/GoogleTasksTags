@@ -42,11 +42,11 @@ export async function renameBoardFilterTags(storage: SettingsStorageAdapter, fro
 /** A separate storage key per view prevents an edit from overwriting another view's rules. */
 export class BoardStore {
   private readonly settings: Record<BoardId, BoardSettings> = {
-    native: defaultBoardSettings(),
-    lists: defaultBoardSettings(),
-    tags: defaultBoardSettings(),
-    search: defaultBoardSettings(),
-    starred: defaultBoardSettings(),
+    native: defaultBoardSettings('native'),
+    lists: defaultBoardSettings('lists'),
+    tags: defaultBoardSettings('tags'),
+    search: defaultBoardSettings('search'),
+    starred: defaultBoardSettings('starred'),
   };
   // Search belongs to the page session only. Never pass it to the storage adapter.
   private readonly queries: Record<BoardId, string> = { native: '', lists: '', tags: '', search: '', starred: '' };
@@ -113,8 +113,8 @@ export class BoardStore {
 
   private async save(id: BoardId, base?: BoardSettings): Promise<void> {
     const account = this.accountEpoch;
-    const { filters, hideEmpty } = this.settings[id];
-    const next = id === 'native' ? { filters, hideEmpty } : this.settings[id];
+    const { filters, hideEmpty, showHiddenTasks } = this.settings[id];
+    const next = id === 'native' ? { filters, hideEmpty, showHiddenTasks } : this.settings[id];
 
     // Preserve the order of successive Apply clicks across worker calls.
     const write = (this.writes.get(id) ?? Promise.resolve())

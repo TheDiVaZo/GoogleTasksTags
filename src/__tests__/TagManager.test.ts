@@ -408,7 +408,7 @@ describe('global tag changes', () => {
           },
         ],
       },
-      hideEmpty: false, groupBySort: true, sorting: [{ field: 'tags', direction: 'desc' }],
+      hideEmpty: false, showHiddenTasks: true, groupBySort: true, sorting: [{ field: 'tags', direction: 'desc' }],
     });
     for (const id of ids) await page.apply(id, rules('a'));
 

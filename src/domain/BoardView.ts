@@ -57,10 +57,14 @@ export interface BoardSettings {
   sorting: SortRule[];
   groupBySort: boolean;
   hideEmpty: boolean;
+  showHiddenTasks: boolean;
 }
 
-export function defaultBoardSettings(): BoardSettings {
-  return { filters: { operator: 'and', children: [] }, sorting: [], groupBySort: false, hideEmpty: true };
+export function defaultBoardSettings(board: BoardId = 'lists'): BoardSettings {
+  return {
+    filters: { operator: 'and', children: [] }, sorting: [], groupBySort: false,
+    hideEmpty: true, showHiddenTasks: board === 'search',
+  };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -134,10 +138,11 @@ function parseGroup(raw: unknown, board: BoardId, depth = 0): FilterGroup | null
 }
 
 export function parseBoardSettings(raw: unknown, board: BoardId = 'lists'): BoardSettings {
-  const result = defaultBoardSettings();
+  const result = defaultBoardSettings(board);
   if (!isRecord(raw)) return result;
   result.filters = parseGroup(raw.filters, board) ?? result.filters;
   if (typeof raw.hideEmpty === 'boolean') result.hideEmpty = raw.hideEmpty;
+  if (typeof raw.showHiddenTasks === 'boolean') result.showHiddenTasks = raw.showHiddenTasks;
   if (board === 'native') return result;
   result.groupBySort = raw.groupBySort === true;
   if (Array.isArray(raw.sorting)) {
