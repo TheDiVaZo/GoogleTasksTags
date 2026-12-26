@@ -90,13 +90,19 @@
         <section class="doc-card">
           <h2>How Google Data Is Used</h2>
           <p>
-            TaskTags Extension requests the
-            <span class="code-chip">https://www.googleapis.com/auth/tasks</span> OAuth scope solely
-            to read your Google Tasks lists, parse <span class="code-chip">:tags:...</span> labels
-            and attachment links from task descriptions, and apply actions you initiate (editing tags,
-            managing attachments, moving tasks
-            between lists, creating task lists, completing tasks, setting dates and deadlines, adding
-            subtasks, and deleting tasks).
+            TaskTags uses <span class="code-chip">openid</span> and
+            <span class="code-chip">https://www.googleapis.com/auth/userinfo.email</span> to check
+            that the Google account you authorize matches the one open in Google Tasks or Calendar.
+            It compares the verified email address and, when available, the account ID with the
+            details on the page. If it cannot verify a match, TaskTags blocks access to that
+            account’s tasks and settings.
+          </p>
+          <p>
+            With the <span class="code-chip">https://www.googleapis.com/auth/tasks</span> scope,
+            TaskTags reads lists, tasks, and subtasks, including <span class="code-chip">:tags:...</span>
+            labels and attachment links in descriptions. It saves changes you request, such as
+            editing tags, setting deadlines, moving tasks between lists, and creating or deleting
+            tasks, subtasks, and lists.
           </p>
           <p>
             For optional settings sync, TaskTags requests the
