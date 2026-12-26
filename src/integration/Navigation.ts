@@ -62,7 +62,11 @@ export class Navigation {
     if (this.observer) return;
     this.startup = { last };
     this.observer = new MutationObserver(records => {
-      if (records.some(record => !isEditorMutation(record))) this.scheduleSync();
+      // Pointer movement changes only the drag preview and insertion line.
+      if (records.some(record => !isEditorMutation(record) && !(
+        record.type === 'attributes' && record.target instanceof Element &&
+        record.target.matches('.gtt-column-preview, .gtt-reorder-line')
+      ))) this.scheduleSync();
     });
     this.observer.observe(document.body, {
       childList: true, subtree: true, attributes: true,

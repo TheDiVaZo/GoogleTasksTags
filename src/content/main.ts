@@ -134,6 +134,12 @@ class GoogleTasksTagsApp {
       onRemoveTag: (lookup, tag) => this.handleNativeTagMutation(lookup, 'remove', tag),
     });
 
+    const onTagMove = (from: string, to: string) => {
+      // Work against the full catalog, including tags hidden by board filters.
+      void this.tagOrder.move(from, to, this.getKnownTags()).catch(() => {
+        if (this.isRouteMounted) this.showToast(t('tags.error.order'), 'error');
+      });
+    };
     this.navigation = new Navigation(this.themeAdapter, {
       onTabChange: tab => this.handleTabChange(tab),
       onListVisibilityChange: entries => {
@@ -142,11 +148,7 @@ class GoogleTasksTagsApp {
       },
       onWorkspaceCheck: () => this.ensureCustomWorkspaceActive(),
       onTagToggle: tag => this.handleTagToggle(tag),
-      onTagMove: (from, to) => {
-        void this.tagOrder.move(from, to, this.getKnownTags()).catch(() => {
-          if (this.isRouteMounted) this.showToast(t('tags.error.order'), 'error');
-        });
-      },
+      onTagMove,
       onError: message => this.showToast(message, 'error'),
       onReorder: tabs => { void this.settingsStore.update({ tabs }); },
       onRemember: id => { void this.settingsStore.saveLastTab(id); },
@@ -174,7 +176,7 @@ class GoogleTasksTagsApp {
 
     const onEdit: TaskEditHandler = (task, trigger) => this.editor.open(task, trigger);
     const shared = {
-      onEdit,
+      onEdit, onTagMove,
       onColumnChange: (target: ColumnTarget, title: string | null) => this.columns.change(target, title),
       onCreate: (context: TaskCreationContext, trigger: HTMLButtonElement) => this.openCreator(context, trigger),
       store: this.store,

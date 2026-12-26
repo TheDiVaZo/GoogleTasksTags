@@ -16,6 +16,17 @@ describe('shared tag order', () => {
     expect(parseTagOrder({})).toEqual([]);
   });
 
+  it('moves a filtered column in the full order without moving hidden tags relative to each other', () => {
+    const all = ['A', 'B', 'C', 'D', 'E'];
+    const visible = ['A', 'C', 'E'];
+    const left = moveTag([], 'E', 'A', all);
+    expect(left).toEqual(['E', 'A', 'B', 'C', 'D']);
+    expect(orderedTags(visible, left)).toEqual(['E', 'A', 'C']);
+    const right = moveTag(left, 'E', 'C', visible);
+    expect(right).toEqual(['A', 'B', 'C', 'E', 'D']);
+    expect(orderedTags(visible, right)).toEqual(visible);
+  });
+
   it('moves both ways and restores temporarily absent tags in their original slots', () => {
     const order = moveTag([], 'work', 'home', ['study', 'home', 'work']);
     expect(order).toEqual(['work', 'home', 'study']);

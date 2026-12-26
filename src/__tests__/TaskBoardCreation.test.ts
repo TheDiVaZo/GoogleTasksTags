@@ -25,6 +25,8 @@ function renderBoard(
 ) {
   const buttons: EventTarget[] = [];
   const actions: EventTarget[] = [];
+  const movable: string[] = [];
+  const grips: EventTarget[] = [];
   function createElement() {
     return Object.assign(new EventTarget(), {
       className: '', classList: { add() {} }, querySelector: () => null,
@@ -34,7 +36,11 @@ function renderBoard(
           if (node?.className === 'gtt-create-task' && node instanceof EventTarget) buttons.push(node);
         }
       },
-      appendChild() {}, replaceChildren() {}, setAttribute() {},
+      appendChild() {}, replaceChildren() {},
+      setAttribute(name: string, value: string) {
+        if (name === 'data-gtt-tag-column') movable.push(value);
+        if (name === 'data-gtt-column-grip' && this instanceof EventTarget) grips.push(this);
+      },
     });
   }
   vi.stubGlobal('document', { createElement, createElementNS: createElement, createDocumentFragment: createElement });
@@ -50,7 +56,7 @@ function renderBoard(
   const onColumnChange = vi.fn();
   const view = new TaskBoardView({
     store, taskService: {} as TaskService, onNotify: vi.fn(), onRefresh: vi.fn(), onEdit: vi.fn(),
-    onColumnChange,
+    onColumnChange, onTagMove: vi.fn(),
     onCreate: (context, trigger) => {
       expect(trigger).toBe(buttons[contexts.length]);
       contexts.push(context);
@@ -66,7 +72,7 @@ function renderBoard(
     showColumnActions, showQuickDelete: true,
   });
   view.update();
-  return { buttons, contexts, actions, onColumnChange, view, store, settings };
+  return { buttons, contexts, actions, movable, grips, onColumnChange, view, store, settings };
 }
 
 function clickCreateButtons(id: BoardId, grouping: BoardGrouping, hideEmpty = true, query = '') {
@@ -140,6 +146,22 @@ describe('board column actions', () => {
     expect(actions).toHaveLength(2);
     actions[1]!.dispatchEvent(new Event('click'));
     expect(onColumnChange).toHaveBeenCalledExactlyOnceWith({ kind: 'tag', title: 'Project' }, null);
+  });
+
+  it.each(['tags', 'starred'] as const)('offers grips on visible tag columns only on %s, independently of edit actions', id => {
+    const { movable, grips, actions } = renderBoard(id, 'tags', true, '', false,
+      ['alpha', 'beta'], ['beta', 'hidden', 'alpha']);
+    expect(movable).toEqual(['beta', 'alpha']);
+    expect(grips).toHaveLength(2);
+    expect(actions).toHaveLength(0);
+  });
+
+  it('keeps list columns, single columns and a lone tag next to Untagged fixed', () => {
+    expect(renderBoard('lists', 'lists', false).grips).toEqual([]);
+    expect(renderBoard('starred', 'lists', false).grips).toEqual([]);
+    expect(renderBoard('starred', 'single').grips).toEqual([]);
+    expect(renderBoard('tags', 'tags').grips).toEqual([]);
+    expect(renderBoard('starred', 'tags').grips).toEqual([]);
   });
 
   it('omits disabled and synthetic column controls', () => {

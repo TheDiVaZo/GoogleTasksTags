@@ -13,6 +13,7 @@ import { Icons } from './icons';
 import type { ColumnTarget } from './ColumnManager';
 import type { TaskEditHandler } from './TaskCard';
 import { TaskColumn } from './TaskColumn';
+import { bindTagColumnReorder } from './tabReorder';
 
 interface BoardDisplay {
   showListBadge: boolean;
@@ -29,6 +30,7 @@ interface TaskBoardProps {
   taskService: TaskService;
   onCreate: (context: TaskCreationContext, trigger: HTMLButtonElement) => void;
   onEdit: TaskEditHandler;
+  onTagMove: (from: string, to: string) => void;
   onColumnChange: (target: ColumnTarget, title: string | null) => void;
   onRefresh: () => void;
   onNotify: (message: string, tone?: 'info' | 'error') => void;
@@ -63,6 +65,9 @@ export class TaskBoardView {
       showListBadge: true, showListBadgeIcon: true, showTags: true,
       showQuickDelete: true, showColumnActions: true,
     };
+    if (props.board.id === 'tags' || props.board.id === 'starred') {
+      bindTagColumnReorder(this.boardHost, props.onTagMove);
+    }
     this.refreshBtn.type = 'button';
     this.refreshBtn.className = 'gtt-icon-btn';
     this.refreshBtn.append(Icons.refresh(18));
@@ -186,11 +191,13 @@ export class TaskBoardView {
     const availableLists = store.getSnapshot().lists;
     const fragment = document.createDocumentFragment();
     const bodies = new Map<string, HTMLElement>();
+    const reorderTags = (board.id === 'tags' || board.id === 'starred') &&
+      columns.filter(column => column.tag !== undefined).length > 1;
     for (const group of columns) {
       const { key, title, tag, nodes } = group;
       const column = new TaskColumn({
         columnKey: board.id + ':' + this.display.grouping + ':' + key,
-        title, tag,
+        title, tag, reorderTags,
         target: this.display.showColumnActions ? group.target : undefined,
         onColumnChange: this.props.onColumnChange,
         createButton: this.createTaskButton(group),

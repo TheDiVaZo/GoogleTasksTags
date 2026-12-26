@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { t } from '../i18n/i18n';
-import { bindSubtaskReorder, bindTabReorder, bindTagReorder, createGrip, createTagGrip } from '../ui/tabReorder';
+import { bindSubtaskReorder, bindTabReorder, bindTagColumnReorder, bindTagReorder, createGrip, createTagGrip } from '../ui/tabReorder';
 
 class Part extends EventTarget {
   static readonly DOCUMENT_POSITION_FOLLOWING = 4;
@@ -11,6 +11,7 @@ class Part extends EventTarget {
   parent?: Part;
   position = 0;
   focus = vi.fn();
+  scrollIntoView = vi.fn();
   append() {}
   appendChild() {}
   setAttribute(name: string, value: string) { this.attributes.set(name, value); }
@@ -31,28 +32,31 @@ class Part extends EventTarget {
   }
 }
 
-function setup(kind: 'tag' | 'subtask' = 'tag') {
+function setup(kind: 'tag' | 'subtask' | 'column' = 'tag') {
+  vi.stubGlobal('getComputedStyle', () => ({ direction: 'ltr' }));
   vi.stubGlobal('Element', Part);
   vi.stubGlobal('Node', Part);
   vi.stubGlobal('CSS', { escape: (name: string) => name });
   vi.stubGlobal('document', { createElement: () => new Part(), createElementNS: () => new Part() });
   const rows = ['Работа', 'a', 'tags'].map((tag, index) => {
     const row = new Part();
-    row.setAttribute('data-gtt-' + kind, tag);
+    row.setAttribute(kind === 'column' ? 'data-gtt-tag-column' : 'data-gtt-' + kind, tag);
     row.position = index;
-    const grip = (kind === 'tag' ? createTagGrip(tag) : createGrip('subtask', tag)) as unknown as Part;
+    const grip = (kind === 'tag' ? createTagGrip(tag) : createGrip(kind, tag)) as unknown as Part;
     grip.parent = row;
     return { row, grip };
   });
   const refocused = new Part();
+  refocused.parent = rows[0]!.row;
   const container = Object.assign(new EventTarget(), {
+    dataset: {} as Record<string, string>,
     contains: (part: Part) => rows.some(({ row }) => row === part),
     querySelectorAll: (selector: string) => rows.map(item => item.row).filter(row => row.matches(selector)),
     querySelector: vi.fn(() => refocused),
   });
   const onMove = vi.fn();
   const onTabMove = vi.fn();
-  const bind = kind === 'tag' ? bindTagReorder : bindSubtaskReorder;
+  const bind = { tag: bindTagReorder, subtask: bindSubtaskReorder, column: bindTagColumnReorder }[kind];
   bind(container as unknown as HTMLElement, onMove);
   bindTabReorder(container as unknown as HTMLElement, onTabMove);
   const dataTransfer = { setData: vi.fn(), setDragImage: vi.fn() };
@@ -66,6 +70,36 @@ function setup(kind: 'tag' | 'subtask' = 'tag') {
 }
 
 afterEach(() => vi.unstubAllGlobals());
+
+describe('tag column reordering', () => {
+  it('moves only via the horizontal grip, skips hidden columns and restores focus after rendering', () => {
+    const { first, middle, last, container, send, onMove, onTabMove, refocused } = setup('column');
+    expect(first.grip.getAttribute('aria-keyshortcuts')).toBe('ArrowLeft ArrowRight');
+    expect(send('keydown', first.row, 'ArrowRight').defaultPrevented).toBe(false);
+    expect(send('keydown', first.grip, 'ArrowDown').defaultPrevented).toBe(false);
+    send('keydown', first.grip, 'ArrowLeft');
+    send('keydown', last.grip, 'ArrowRight');
+    expect(onMove).not.toHaveBeenCalled();
+    middle.row.hidden = true;
+    expect(send('keydown', first.grip, 'ArrowRight').defaultPrevented).toBe(true);
+    expect(onMove).toHaveBeenCalledExactlyOnceWith('Работа', 'tags');
+    expect(container.querySelector).toHaveBeenCalledWith('[data-gtt-tag-column="Работа"] [data-gtt-column-grip]');
+    expect(refocused.focus).toHaveBeenCalledWith({ preventScroll: true });
+    expect(first.row.scrollIntoView).toHaveBeenCalledWith({ block: 'nearest', inline: 'nearest' });
+    expect(onTabMove).not.toHaveBeenCalled();
+  });
+
+  it('ignores keyboard moves during pointer dragging and follows the visual direction in RTL', () => {
+    const { first, middle, container, send, onMove } = setup('column');
+    container.dataset.gttReordering = '';
+    send('keydown', middle.grip, 'ArrowRight');
+    expect(onMove).not.toHaveBeenCalled();
+    delete container.dataset.gttReordering;
+    vi.stubGlobal('getComputedStyle', () => ({ direction: 'rtl' }));
+    send('keydown', first.grip, 'ArrowLeft');
+    expect(onMove).toHaveBeenCalledExactlyOnceWith('Работа', 'a');
+  });
+});
 
 describe('subtask reordering', () => {
   it('only accepts drops within the same status group and clears the insertion line on invalid targets', () => {

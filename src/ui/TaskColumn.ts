@@ -1,7 +1,9 @@
 import type { TaskService } from '../data/TaskService';
 import type { SortGroup } from '../domain/BoardSorting';
+import { t } from '../i18n/i18n';
 import type { GoogleTaskList, TaskActionCapabilities, TaskTreeNode } from '../shared/types';
 import { TaskCard, type TaskEditHandler } from './TaskCard';
+import { createGrip } from './tabReorder';
 import { columnActions } from './ColumnActions';
 import type { ColumnTarget } from './ColumnManager';
 import { bindTagColor } from './tagColors';
@@ -25,6 +27,7 @@ export interface TaskColumnProps {
   emptyMessage: string;
   singleColumn: boolean;
   tag?: string;
+  reorderTags: boolean;
   taskService: TaskService;
   onEdit: TaskEditHandler;
   onNotify: (message: string, tone?: 'info' | 'error') => void;
@@ -72,6 +75,11 @@ export class TaskColumn {
 
     const titleWrap = document.createElement('div');
     titleWrap.className = 'gtt-column-title-wrap';
+
+    if (tag && this.props.reorderTags) {
+      section.setAttribute('data-gtt-tag-column', tag);
+      titleWrap.appendChild(createGrip('column', t('column.moveTag', { tag })));
+    }
 
     const heading = document.createElement('h2');
     heading.className = 'gtt-column-title';
