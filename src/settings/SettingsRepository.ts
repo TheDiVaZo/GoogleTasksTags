@@ -1,4 +1,5 @@
-import type { BackgroundRequest, BackgroundResponse } from '../shared/messages';
+import { accountSender, currentAccountId, scopedKey } from '../shared/account';
+import type { BackgroundRequest } from '../shared/messages';
 import { HIDDEN_TAGS_STORAGE_KEY, SETTINGS_STORAGE_KEY } from './settingsSchema';
 
 export const CACHE_KEY = 'gtt_preferences_v2';
@@ -31,6 +32,7 @@ export interface StorageReadOptions {
 export type StorageAreaName = 'local' | 'memory';
 export type SettingsChanges = Record<string, { newValue?: unknown; restored?: boolean; switched?: boolean }>;
 export interface SettingsStorageAdapter {
+  readonly accountId?: string;
   get(key: string, options?: StorageReadOptions): Promise<unknown>;
   set(key: string, value: unknown, base?: unknown): Promise<void>;
   remove(key: string): Promise<void>;
@@ -40,6 +42,8 @@ export interface SettingsStorageAdapter {
 
 /** All contexts read the same local view. Only the worker commits preferences and their revisions. */
 export class SettingsRepository implements SettingsStorageAdapter {
+  private readonly send = accountSender();
+  private readonly cacheKey: string;
   private area: StorageAreaName = 'local';
   private owner: string | null | undefined;
   private readonly bases = new Map<string, { owner: string | null; value: unknown }>();
@@ -47,27 +51,30 @@ export class SettingsRepository implements SettingsStorageAdapter {
   constructor(
     private readonly watchedKeys: readonly string[] = [SETTINGS_STORAGE_KEY, HIDDEN_TAGS_STORAGE_KEY],
     private readonly backend?: SettingsBackend,
-  ) {}
+    readonly accountId = currentAccountId(),
+  ) {
+    this.cacheKey = scopedKey(CACHE_KEY, accountId);
+  }
 
   areaFor(_key: string): StorageAreaName {
     return this.area;
   }
 
   private async request(message: BackgroundRequest): Promise<void> {
-    const response: BackgroundResponse = await chrome.runtime.sendMessage(message);
+    const response = await this.send(message);
     if (!response?.ok) throw new Error('Settings storage unavailable');
   }
 
   async get(key: string, options?: StorageReadOptions): Promise<unknown> {
     try {
-      const read = async () => (await chrome.storage.local.get(CACHE_KEY))[CACHE_KEY] as SettingsCache | undefined;
+      const read = async () => (await chrome.storage.local.get(this.cacheKey))[this.cacheKey] as SettingsCache | undefined;
       let cache = await read().catch(() => read());
       if (!cache) {
         if (this.backend) await this.backend.ready();
         else await this.request({ type: 'SETTINGS_INIT' });
         cache = await read();
       }
-      if (!cache) throw new Error('Settings storage unavailable');
+      if (!cache || (this.accountId && cache.owner !== this.accountId)) throw new Error('Settings storage unavailable');
       this.owner = cache.owner;
       this.area = 'local';
       const value = cache.values[key];
@@ -103,9 +110,10 @@ export class SettingsRepository implements SettingsStorageAdapter {
     const events = globalThis.chrome?.storage?.onChanged;
     if (!events) return () => {};
     const handler = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
-      const event = changes[CACHE_KEY];
+      const event = changes[this.cacheKey];
       if (area !== 'local' || !event?.newValue) return;
       const next = event.newValue as SettingsCache;
+      if (this.accountId && next.owner !== this.accountId) return;
       const old = event.oldValue as SettingsCache | undefined;
       this.owner = next.owner;
       this.area = 'local';

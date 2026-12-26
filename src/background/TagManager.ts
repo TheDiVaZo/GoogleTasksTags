@@ -1,3 +1,4 @@
+import { scopedKey } from '../shared/account';
 import { TagParser } from '../domain/TagParser';
 import { t } from '../i18n/i18n';
 import { renameBoardFilterTags } from '../settings/BoardStore';
@@ -73,11 +74,17 @@ export class TagManager {
   private accountEpoch = 0;
   private index?: TagIndex;
 
+  private readonly namesKey: string;
+  private readonly scanKey: string;
+
   constructor(
     private readonly api: Pick<GoogleTasksApiClient, 'fetchAllTasks' | 'patchTask'>,
     private readonly notify: (event: TagChangeEvent) => void,
     private readonly storage = new SettingsRepository(),
-  ) {}
+  ) {
+    this.namesKey = scopedKey(TAG_NAMES_KEY, storage.accountId);
+    this.scanKey = scopedKey(LAST_SCAN_KEY, storage.accountId);
+  }
 
   invalidateVisible(): void {
     this.revision++;
@@ -141,10 +148,10 @@ export class TagManager {
   private remember(tags: Iterable<string>, revision?: number): Promise<void> {
     return this.catalog.run(async () => {
       if (revision !== undefined && revision !== this.revision) return;
-      const old = await cachedTagNames();
+      const old = await cachedTagNames(this.storage.accountId);
       const names = new Set([...old, ...tags]);
       if (names.size !== old.length) {
-        await chrome.storage.local.set({ [TAG_NAMES_KEY]: [...names] });
+        await chrome.storage.local.set({ [this.namesKey]: [...names] });
       }
       await this.updateOrder(names);
     });
@@ -162,17 +169,17 @@ export class TagManager {
   }
 
   async list(refresh = false): Promise<string[]> {
-    const lastScan = this.index?.scannedAt ?? (await chrome.storage.local.get(LAST_SCAN_KEY))[LAST_SCAN_KEY];
+    const lastScan = this.index?.scannedAt ?? (await chrome.storage.local.get(this.scanKey))[this.scanKey];
     const scan = refresh || !fresh(lastScan);
     if (scan) await this.scan();
 
     return this.catalog.run(async () => {
-      const [old, metadata] = await Promise.all([cachedTagNames(), loadMetadata(this.storage)]);
+      const [old, metadata] = await Promise.all([cachedTagNames(this.storage.accountId), loadMetadata(this.storage)]);
       const names = new Set([...old, ...(this.index?.names() ?? []), ...metadata.keys()]);
       if (scan || names.size !== old.length) {
         await chrome.storage.local.set({
-          [TAG_NAMES_KEY]: [...names],
-          ...(scan && this.index && { [LAST_SCAN_KEY]: this.index.scannedAt }),
+          [this.namesKey]: [...names],
+          ...(scan && this.index && { [this.scanKey]: this.index.scannedAt }),
         });
       }
       // An unavailable order must not prevent the popup from reading its catalog.
@@ -213,7 +220,7 @@ export class TagManager {
         throw new Error(t('tag_picker.hint.invalid'));
       }
       const [old, metadata, order] = await Promise.all([
-        cachedTagNames(), loadMetadata(this.storage, { forUpdate: true }), this.readOrder(),
+        cachedTagNames(this.storage.accountId), loadMetadata(this.storage, { forUpdate: true }), this.readOrder(),
       ]);
       const all = new Set([...old, ...(this.index?.names() ?? []), ...metadata.keys(), ...parseTagOrder(names)]);
       if (!all.has(from) || !all.has(to)) throw new Error(t('tags.error.missing'));
@@ -259,7 +266,7 @@ export class TagManager {
     return this.catalog.run(async () => {
       // A color may be the only indication that the destination already exists and needs merge confirmation.
       const [old, metadata] = await Promise.all([
-        cachedTagNames(), loadMetadata(this.storage, { forUpdate: true }),
+        cachedTagNames(this.storage.accountId), loadMetadata(this.storage, { forUpdate: true }),
       ]);
       const names = new Set([...old, ...index.names(), ...metadata.keys()]);
       await this.updateOrder(names);
@@ -355,7 +362,7 @@ export class TagManager {
       this.checkAccount(epoch);
       // Colors and new task names may have changed while Google processed PATCHes.
       const [current, metadata] = await Promise.all([
-        cachedTagNames(), loadMetadata(this.storage, { forUpdate: true }),
+        cachedTagNames(this.storage.accountId), loadMetadata(this.storage, { forUpdate: true }),
       ]);
       this.checkAccount(epoch);
       for (const name of current) names.add(name);
@@ -372,8 +379,8 @@ export class TagManager {
       if (source) await this.saveMetadata(metadata);
       this.checkAccount(epoch);
       await chrome.storage.local.set({
-        [TAG_NAMES_KEY]: [...names],
-        ...(this.index && { [LAST_SCAN_KEY]: this.index.scannedAt }),
+        [this.namesKey]: [...names],
+        ...(this.index && { [this.scanKey]: this.index.scannedAt }),
       });
       try {
         this.checkAccount(epoch);

@@ -1,3 +1,4 @@
+import { currentAccountId, scopedKey } from '../shared/account';
 import {
   areSettingsEqual,
   DEFAULT_SETTINGS,
@@ -37,11 +38,14 @@ export class SettingsStore {
   private accountEpoch = 0;
   private pendingWrite: Promise<void> | null = null;
   private lastTabWrite: Promise<void> = Promise.resolve();
+  private readonly lastTabKey: string;
   private readonly listeners = new Set<SettingsListener>();
   private readonly hiddenTagsListeners = new Set<HiddenTagsListener>();
   private stopExternalListener: (() => void) | null = null;
 
-  constructor(private readonly storage: SettingsStorageAdapter = new SettingsRepository()) {}
+  constructor(private readonly storage: SettingsStorageAdapter = new SettingsRepository()) {
+    this.lastTabKey = scopedKey(LAST_TAB_STORAGE_KEY, storage.accountId ?? currentAccountId());
+  }
 
   get(): ExtensionSettings {
     return { ...this.current, tabs: this.current.tabs.map(tab => ({ ...tab })) };
@@ -95,8 +99,8 @@ export class SettingsStore {
   async loadLastTab(): Promise<TabId | null> {
     if (this.current.startupTab !== 'last') return null;
     await this.lastTabWrite;
-    const local = await readArea(globalThis.chrome?.storage?.local, LAST_TAB_STORAGE_KEY);
-    const id = local?.[LAST_TAB_STORAGE_KEY];
+    const local = await readArea(globalThis.chrome?.storage?.local, this.lastTabKey);
+    const id = local?.[this.lastTabKey];
     return this.current.startupTab === 'last' && isTabId(id) ? id : null;
   }
 
@@ -109,8 +113,8 @@ export class SettingsStore {
   private writeLastTab(id: TabId | null): Promise<void> {
     this.lastTabWrite = this.lastTabWrite.then(async () => {
       const local = globalThis.chrome?.storage?.local;
-      if (id === null) await local?.remove(LAST_TAB_STORAGE_KEY);
-      else await local?.set({ [LAST_TAB_STORAGE_KEY]: id });
+      if (id === null) await local?.remove(this.lastTabKey);
+      else await local?.set({ [this.lastTabKey]: id });
     }).catch(() => { /* Navigation still works without local storage. */ });
     return this.lastTabWrite;
   }

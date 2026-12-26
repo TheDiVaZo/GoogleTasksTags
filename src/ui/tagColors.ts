@@ -66,7 +66,7 @@ export function changedTagColors(previous: Map<string, TagMetadata>, next: Map<s
 
 // Repaint only matching chips. Avoid a large selector list on the initial load.
 export function watchTagColors(onChange?: () => void): () => void {
-  return watchTagMetadata(next => {
+  const stop = watchTagMetadata(next => {
     const changed = changedTagColors(colors, next);
     colors = next;
     if (!changed.length) return;
@@ -80,4 +80,8 @@ export function watchTagColors(onChange?: () => void): () => void {
       if (names.has(tag)) paintTagColor(element, tag);
     });
   });
+  return () => {
+    stop();
+    colors.clear();
+  };
 }

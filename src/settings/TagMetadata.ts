@@ -1,3 +1,4 @@
+import { currentAccountId, scopedKey } from '../shared/account';
 import { TagParser } from '../domain/TagParser';
 import { SettingsRepository, type StorageReadOptions } from './SettingsRepository';
 
@@ -59,9 +60,10 @@ export async function loadMetadata(
   return parseMetadata(await storage.get(TAG_METADATA_KEY, options));
 }
 
-export async function cachedTagNames(): Promise<string[]> {
-  const data = await chrome.storage.local.get(TAG_NAMES_KEY);
-  const names = data[TAG_NAMES_KEY];
+export async function cachedTagNames(accountId = currentAccountId()): Promise<string[]> {
+  const key = scopedKey(TAG_NAMES_KEY, accountId);
+  const data = await chrome.storage.local.get(key);
+  const names = data[key];
   return Array.isArray(names)
     ? names.filter(name => typeof name === 'string' && TagParser.isValidTag(name))
     : [];

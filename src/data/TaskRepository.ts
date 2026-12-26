@@ -1,3 +1,4 @@
+import { accountSender } from '../shared/account';
 import { mapRawTask, mergeTaskUpdates } from './taskUpdates';
 import { t } from '../i18n/i18n';
 import { validSubtaskMove } from '../shared/messages';
@@ -289,7 +290,7 @@ export class TaskRepository {
     this.store.replaceAll(lists, this.pendingTransform?.(tasks) ?? tasks);
   }
 
-  private sendMessage<T>(request: BackgroundRequest): Promise<BackgroundResponse<T>> {
+  private readonly sendMessage = accountSender(<T>(request: BackgroundRequest): Promise<BackgroundResponse<T>> => {
     return new Promise((resolve) => {
       chrome.runtime.sendMessage(request, (response: BackgroundResponse<T> | undefined) => {
         if (chrome.runtime.lastError) {
@@ -311,5 +312,5 @@ export class TaskRepository {
         resolve(response);
       });
     });
-  }
+  });
 }

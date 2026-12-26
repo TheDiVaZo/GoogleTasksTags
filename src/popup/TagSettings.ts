@@ -2,7 +2,8 @@ import { TagParser } from '../domain/TagParser';
 import { i18n, t } from '../i18n/i18n';
 import { cachedTagNames, isTagColor, TAG_NAMES_KEY, TagProperty, TagMetadata } from '../settings/TagMetadata';
 import { TagOrderStore } from '../settings/TagOrderStore';
-import type { BackgroundRequest, BackgroundResponse, TagChangeResult } from '../shared/messages';
+import { accountSender, currentAccountId, scopedKey } from '../shared/account';
+import type { BackgroundRequest, TagChangeResult } from '../shared/messages';
 import { Icons } from '../ui/icons';
 import { bindTagReorder, createTagGrip } from '../ui/tabReorder';
 import { changedTagColors, tagForeground, watchTagMetadata } from '../ui/tagColors';
@@ -29,6 +30,8 @@ function button(title: string, action: () => void, icon?: SVGSVGElement): HTMLBu
 }
 
 export class TagSettings {
+  private readonly send = accountSender();
+  private readonly catalogKey = scopedKey(TAG_NAMES_KEY, currentAccountId());
   private readonly rows = document.getElementById('tagRows')!;
   private readonly count = document.getElementById('tagCount')!;
   private readonly notice = document.getElementById('tagNotice')!;
@@ -126,8 +129,8 @@ export class TagSettings {
     this.render();
   }
 
-  private readonly onStorageChange = (changes: Record<string, chrome.storage.StorageChange>): void => {
-    if (changes[TAG_NAMES_KEY]) {
+  private readonly onStorageChange = (changes: Record<string, chrome.storage.StorageChange>, area: string): void => {
+    if (area === 'local' && changes[this.catalogKey]) {
       void this.readCatalog().catch(() => this.message(t('tags.error.storage'), true));
     }
   };
@@ -150,7 +153,7 @@ export class TagSettings {
   }
 
   private async request<T>(message: BackgroundRequest): Promise<T> {
-    const response: BackgroundResponse<T> = await chrome.runtime.sendMessage(message);
+    const response = await this.send<T>(message);
     if (!response.ok) {
       if (message.type !== 'SET_TAG_COLOR') this.signIn.hidden = response.code !== 'AUTH_REQUIRED';
       throw new Error(response.error);

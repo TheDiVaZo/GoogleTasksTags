@@ -1,3 +1,4 @@
+import { accountSender } from '../shared/account';
 import { t } from '../i18n/i18n';
 import type { BackgroundRequest, BackgroundResponse } from '../shared/messages';
 import { SettingsRepository } from './SettingsRepository';
@@ -7,6 +8,7 @@ type OrderRequest = Extract<BackgroundRequest, { type: 'MOVE_TAG' | 'RESET_TAG_O
 
 /** One projection per page or popup. The worker serializes changes with catalog edits. */
 export class TagOrderStore {
+  private readonly send = accountSender();
   private readonly storage = new SettingsRepository([TAG_ORDER_KEY]);
   private order: string[] = [];
   private confirmed: string[] = [];
@@ -72,7 +74,7 @@ export class TagOrderStore {
     this.replace(next);
     try {
       // Send immediately so closing the popup does not discard queued moves.
-      const response: BackgroundResponse<string[]> = await chrome.runtime.sendMessage(request);
+      const response: BackgroundResponse<string[]> = await this.send<string[]>(request);
       if (!response?.ok) throw new Error(t('tags.error.order'));
       if (revision === this.revision) this.confirmed = parseTagOrder(response.data);
     } finally {

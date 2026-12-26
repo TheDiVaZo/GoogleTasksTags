@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { bindAccount, scopedKey } from '../shared/account';
 import { defaultBoardSettings } from '../domain/BoardView';
 import { BOARD_STORAGE_KEYS, BoardStore, renameBoardFilterTags } from '../settings/BoardStore';
 import {
@@ -65,6 +66,53 @@ function mockStorage(initial: SettingsValues = {}) {
 }
 
 afterEach(() => vi.unstubAllGlobals());
+
+describe('settings scoped to one page account', () => {
+  it('watches only its cache, validates ownership and keeps last tabs on the correct profile', async () => {
+    const { local, data, listeners } = mockStorage({ [SETTINGS_STORAGE_KEY]: { language: 'ru' } });
+    const keyA = scopedKey(CACHE_KEY, 'a');
+    const keyB = scopedKey(CACHE_KEY, 'b');
+    const cache = (owner: string, language: string) => ({
+      owner, source: 'restore', values: { [SETTINGS_STORAGE_KEY]: { language, startupTab: 'last' } },
+    });
+    await local.set({ [keyA]: cache('a', 'en'), [keyB]: cache('b', 'ru') });
+    const pageA = new SettingsStore(new SettingsRepository(undefined, undefined, 'a'));
+    const pageB = new SettingsStore(new SettingsRepository(undefined, undefined, 'b'));
+    expect((await pageA.load()).language).toBe('en');
+    expect((await pageB.load()).language).toBe('ru');
+    pageA.startSyncListener();
+    await local.set({ [keyB]: cache('b', 'auto'), [CACHE_KEY]: cache('b', 'auto') });
+    expect(pageA.get().language).toBe('en');
+    await local.set({ [keyA]: cache('b', 'ru') });
+    expect(pageA.get().language).toBe('en');
+    await expect(new SettingsRepository([], undefined, 'a').get(SETTINGS_STORAGE_KEY)).rejects.toThrow();
+    await local.set({ [keyA]: cache('a', 'auto') });
+    expect(pageA.get().language).toBe('auto');
+    await Promise.all([pageA.saveLastTab('tags'), pageB.saveLastTab('lists')]);
+    expect(await pageA.loadLastTab()).toBe('tags');
+    expect(await pageB.loadLastTab()).toBe('lists');
+    expect(data[LAST_TAB_STORAGE_KEY]).toBeUndefined();
+    pageA.stopSyncListener();
+    expect(listeners.size).toBe(0);
+  });
+
+  it('cannot send a delayed edit from the previous page after a new session is bound', async () => {
+    const { local, sendMessage } = mockStorage();
+    const old = bindAccount({ accountId: 'old', sessionId: 'first' }, () => true, vi.fn());
+    await local.set({ [scopedKey(CACHE_KEY, 'old')]: { owner: 'old', source: 'local', values: {} } });
+    const repository = new SettingsRepository();
+    await repository.get(SETTINGS_STORAGE_KEY, { forUpdate: true });
+    old();
+    const unbind = bindAccount({ accountId: 'new', sessionId: 'second' }, () => true, vi.fn());
+    try {
+      sendMessage.mockClear();
+      await expect(repository.set(SETTINGS_STORAGE_KEY, { language: 'en' })).rejects.toThrow();
+      expect(sendMessage).not.toHaveBeenCalled();
+    } finally {
+      unbind();
+    }
+  });
+});
 
 describe('board preferences', () => {
   it('preserves saved date rules and restores distinct deadline rules without enabling native sorting', async () => {

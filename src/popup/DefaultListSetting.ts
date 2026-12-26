@@ -1,5 +1,5 @@
 import { t } from '../i18n/i18n';
-import type { BackgroundRequest, BackgroundResponse } from '../shared/messages';
+import { accountSender } from '../shared/account';
 import type { GoogleTaskList } from '../shared/types';
 
 type ListState =
@@ -8,6 +8,7 @@ type ListState =
   | { kind: 'error'; signIn: boolean };
 
 export class DefaultListSetting {
+  private readonly send = accountSender();
   private readonly select = document.getElementById('defaultListSelect') as HTMLSelectElement;
   private readonly hint = document.getElementById('defaultListHint')!;
   private readonly retry = document.getElementById('retryDefaultList') as HTMLButtonElement;
@@ -28,17 +29,13 @@ export class DefaultListSetting {
     this.render(this.selectedId);
     try {
       if (signIn) {
-        const auth: BackgroundResponse = await chrome.runtime.sendMessage(
-          { type: 'AUTH_SIGN_IN' } satisfies BackgroundRequest,
-        );
+        const auth = await this.send({ type: 'AUTH_SIGN_IN' });
         if (!auth.ok) {
           this.state = { kind: 'error', signIn: auth.code === 'AUTH_REQUIRED' };
           return;
         }
       }
-      const response: BackgroundResponse<GoogleTaskList[]> = await chrome.runtime.sendMessage(
-        { type: 'FETCH_TASK_LISTS' } satisfies BackgroundRequest,
-      );
+      const response = await this.send<GoogleTaskList[]>({ type: 'FETCH_TASK_LISTS' });
       this.state = response.ok
         ? { kind: 'ready', lists: response.data }
         : { kind: 'error', signIn: response.code === 'AUTH_REQUIRED' };
