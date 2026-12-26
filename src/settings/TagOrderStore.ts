@@ -1,13 +1,13 @@
 import { t } from '../i18n/i18n';
 import type { BackgroundRequest, BackgroundResponse } from '../shared/messages';
-import { ChromeSyncStorageAdapter } from './SettingsStore';
+import { SettingsRepository } from './SettingsRepository';
 import { moveTag, orderedTags, parseTagOrder, TAG_ORDER_KEY } from './tagOrder';
 
 type OrderRequest = Extract<BackgroundRequest, { type: 'MOVE_TAG' | 'RESET_TAG_ORDER' }>;
 
 /** One projection per page or popup. The worker serializes changes with catalog edits. */
 export class TagOrderStore {
-  private readonly storage = new ChromeSyncStorageAdapter([TAG_ORDER_KEY]);
+  private readonly storage = new SettingsRepository([TAG_ORDER_KEY]);
   private order: string[] = [];
   private confirmed: string[] = [];
   private unsubscribe?: () => void;

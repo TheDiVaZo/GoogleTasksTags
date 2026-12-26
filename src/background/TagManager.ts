@@ -1,7 +1,7 @@
 import { TagParser } from '../domain/TagParser';
 import { t } from '../i18n/i18n';
 import { renameBoardFilterTags } from '../settings/BoardStore';
-import { ChromeSyncStorageAdapter } from '../settings/SettingsStore';
+import { SettingsRepository } from '../settings/SettingsRepository';
 import {
   HIDDEN_TAGS_STORAGE_KEY, sanitizeHiddenTags, sanitizeSettings, SETTINGS_STORAGE_KEY,
 } from '../settings/settingsSchema';
@@ -65,24 +65,33 @@ async function confirmationFor(from: string, to: string | null, ids: string[]): 
 type Scan = ReturnType<typeof TagIndex.scan> & { revision: number };
 
 export class TagManager {
-  private readonly storage = new ChromeSyncStorageAdapter();
   private readonly catalog = new SerialQueue();
   private readonly mutations = new SerialQueue();
   private readonly visible = new SharedRead<AllTasksPayload>();
   private readonly archived = new SharedRead<Scan>();
   private revision = 0;
+  private accountEpoch = 0;
   private index?: TagIndex;
-  private lastOrderWrite?: number;
 
   constructor(
     private readonly api: Pick<GoogleTasksApiClient, 'fetchAllTasks' | 'patchTask'>,
     private readonly notify: (event: TagChangeEvent) => void,
+    private readonly storage = new SettingsRepository(),
   ) {}
 
   invalidateVisible(): void {
     this.revision++;
     this.visible.invalidate();
     this.archived.invalidate();
+  }
+
+  invalidateAccount(): void {
+    this.accountEpoch++;
+    this.invalidateListMembership();
+  }
+
+  private checkAccount(epoch: number): void {
+    if (this.accountEpoch !== epoch) throw new Error(t('auth.error.required'));
   }
 
   invalidateListMembership(): void {
@@ -177,7 +186,6 @@ export class TagManager {
   }
 
   private async saveOrder(order: string[]): Promise<void> {
-    this.lastOrderWrite = Date.now();
     if (order.length) await this.storage.set(TAG_ORDER_KEY, order);
     else await this.storage.remove(TAG_ORDER_KEY);
     if (this.storage.areaFor(TAG_ORDER_KEY) === 'memory') throw new Error(t('tags.error.storage'));
@@ -188,16 +196,12 @@ export class TagManager {
     names: Iterable<string>, change?: { from: string; to: string | null; merged: boolean },
   ): Promise<string[]> {
     const old = await this.readOrder();
-    // Retry pending local moves and resets on the next worker start or catalog
-    // refresh, without spending sync quota on every task edit while offline.
-    const retry = chrome.storage.sync && this.storage.areaFor(TAG_ORDER_KEY) === 'local' &&
-      !fresh(this.lastOrderWrite);
     let next = old;
     if (old.length) {
       const order = change ? changeTagOrder(old, change.from, change.to, change.merged) : old;
       next = orderedTags([...order, ...names], order);
     }
-    if (retry || next.length !== old.length || next.some((tag, i) => tag !== old[i])) {
+    if (next.length !== old.length || next.some((tag, i) => tag !== old[i])) {
       await this.saveOrder(next);
     }
     return next;
@@ -221,6 +225,7 @@ export class TagManager {
 
   resetOrder(): Promise<string[]> {
     return this.catalog.run(async () => {
+      await this.readOrder();
       await this.saveOrder([]);
       return [];
     });
@@ -263,7 +268,9 @@ export class TagManager {
   }
 
   change(from: string, to: string | null, confirmation?: string): Promise<TagChangeResult> {
+    const epoch = this.accountEpoch;
     return this.mutations.run(async () => {
+      this.checkAccount(epoch);
       if (!TagParser.isValidTag(from) || from === to || (to !== null && !TagParser.isValidTag(to))) {
         throw new Error(t('tag_picker.hint.invalid'));
       }
@@ -283,6 +290,7 @@ export class TagManager {
       // the count stayed equal, and current notes/ETags are needed for writes.
       for (;;) {
         const { index, targets, revision } = await this.scan(!!confirmation);
+        this.checkAccount(epoch);
         const rows = targets.get(from) ?? [];
         const names = await this.readNames(index);
         if (revision !== this.revision) continue;
@@ -295,6 +303,7 @@ export class TagManager {
             return { kind: 'confirm', count: rows.length, confirmation: expected };
           }
         }
+        this.checkAccount(epoch);
         return this.applyChange(index, rows, names, from, to, merged);
       }
     });
@@ -303,10 +312,11 @@ export class TagManager {
   private async applyChange(
     index: TagIndex, rows: TagTarget[], names: Set<string>, from: string, to: string | null, merged: boolean,
   ): Promise<TagChangeResult> {
+    const epoch = this.accountEpoch;
     const changed: TagChangeEvent['changed'] = [];
     let cursor = 0;
     const patchNext = async (): Promise<void> => {
-      while (cursor < rows.length) {
+      while (cursor < rows.length && this.accountEpoch === epoch) {
         const { listId, task } = rows[cursor++]!;
         const notes = TagParser.replaceTag(task.notes ?? '', from, to);
         try {
@@ -322,6 +332,7 @@ export class TagManager {
       }
     };
     await Promise.all(Array.from({ length: Math.min(4, rows.length) }, patchNext));
+    this.checkAccount(epoch);
     // An independent edit may have added the source tag to another task in the meantime.
     const failed = Math.max(rows.length - changed.length, index.keysFor(from).length);
     this.invalidateVisible();
@@ -331,7 +342,7 @@ export class TagManager {
         await this.commitCatalog(names, from, to, merged, !failed);
       }
     } finally {
-      this.notify({ type: 'TAGS_CHANGED', from, to, merged, complete: !failed, changed });
+      if (this.accountEpoch === epoch) this.notify({ type: 'TAGS_CHANGED', from, to, merged, complete: !failed, changed });
     }
     return { kind: 'done', count: changed.length, failed };
   }
@@ -339,11 +350,14 @@ export class TagManager {
   private commitCatalog(
     names: Set<string>, from: string, to: string | null, merged: boolean, complete: boolean,
   ): Promise<void> {
+    const epoch = this.accountEpoch;
     return this.catalog.run(async () => {
+      this.checkAccount(epoch);
       // Colors and new task names may have changed while Google processed PATCHes.
       const [current, metadata] = await Promise.all([
         cachedTagNames(), loadMetadata(this.storage, { forUpdate: true }),
       ]);
+      this.checkAccount(epoch);
       for (const name of current) names.add(name);
       const source = metadata.get(from);
       if (to) {
@@ -356,15 +370,17 @@ export class TagManager {
         await this.updateFilter(from, to, merged);
       }
       if (source) await this.saveMetadata(metadata);
+      this.checkAccount(epoch);
       await chrome.storage.local.set({
         [TAG_NAMES_KEY]: [...names],
         ...(this.index && { [LAST_SCAN_KEY]: this.index.scannedAt }),
       });
       try {
+        this.checkAccount(epoch);
         await this.updateOrder(names, complete ? { from, to, merged } : undefined);
       } finally {
         // Google has already accepted the rename even if saving the display order failed.
-        if (complete && to) await renameBoardFilterTags(this.storage, from, to);
+        if (this.accountEpoch === epoch && complete && to) await renameBoardFilterTags(this.storage, from, to);
       }
     });
   }

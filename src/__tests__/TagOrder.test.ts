@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { changeTagOrder, moveTag, orderedTags, parseTagOrder, TAG_ORDER_KEY } from '../settings/tagOrder';
+import { CACHE_KEY } from '../settings/SettingsRepository';
 import { TagOrderStore } from '../settings/TagOrderStore';
 import type { BackgroundRequest, BackgroundResponse } from '../shared/messages';
 
@@ -36,11 +37,12 @@ function setup(initial: string[] = []) {
   const replies: ((value: BackgroundResponse<string[]>) => void)[] = [];
   const send = vi.fn((_request: BackgroundRequest) =>
     new Promise<BackgroundResponse<string[]>>(resolve => replies.push(resolve)));
-  const get = vi.fn(async () => ({ [TAG_ORDER_KEY]: initial }));
+  const cache = (order?: string[]) => ({ owner: null, source: 'restore', values: { [TAG_ORDER_KEY]: order } });
+  const get = vi.fn(async () => ({ [CACHE_KEY]: cache(initial) }));
   vi.stubGlobal('chrome', {
     runtime: { sendMessage: send },
     storage: {
-      sync: { get }, local: { get: async () => ({}) },
+      local: { get },
       onChanged: {
         addListener: (listener: Listener) => listeners.add(listener),
         removeListener: (listener: Listener) => listeners.delete(listener),
@@ -48,7 +50,7 @@ function setup(initial: string[] = []) {
     },
   });
   const publish = (next?: string[]) => {
-    for (const listener of listeners) listener({ [TAG_ORDER_KEY]: { newValue: next } }, 'sync');
+    for (const listener of listeners) listener({ [CACHE_KEY]: { newValue: cache(next) } }, 'local');
   };
   const changed = vi.fn();
   return { store: new TagOrderStore(changed), changed, listeners, replies, send, publish, get };

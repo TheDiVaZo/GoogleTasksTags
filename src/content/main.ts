@@ -19,7 +19,7 @@ import type { ExtensionSettings } from '../settings/settingsSchema';
 import { SettingsStore } from '../settings/SettingsStore';
 import { TagOrderStore } from '../settings/TagOrderStore';
 import type { ExtensionTab, TagFilterItem } from '../shared/types';
-import type { BoardChangeEvent } from '../shared/messages';
+import type { BackgroundRequest, BoardChangeEvent } from '../shared/messages';
 import { watchTagColors } from '../ui/tagColors';
 import { createAuthBanner } from '../ui/AuthBanner';
 import type { BoardToolbarOptions } from '../ui/BoardToolbar';
@@ -239,6 +239,7 @@ class GoogleTasksTagsApp {
       return;
     }
     this.isRouteMounted = true;
+    this.refreshSettings();
     this.deletions.start();
     this.stopTagColors = watchTagColors(() => { this.lastTagSettingsChange = Date.now(); });
     chrome.runtime.onMessage.addListener(this.handleTaskChange);
@@ -246,8 +247,8 @@ class GoogleTasksTagsApp {
     this.settingsLoaded = false;
     this.applySettings(this.settingsStore.get(), false);
     this.settingsStore.startSyncListener();
-    this.unsubscribeSettings = this.settingsStore.subscribe((settings) => {
-      this.applySettings(settings, this.settingsLoaded);
+    this.unsubscribeSettings = this.settingsStore.subscribe((settings, restored) => {
+      this.applySettings(settings, this.settingsLoaded && !restored);
     });
     this.unsubscribeHiddenTags = this.settingsStore.subscribeHiddenTags((tags) => {
       this.applyExternalHiddenTags(tags);
@@ -637,8 +638,12 @@ class GoogleTasksTagsApp {
 
   private readonly flushChanges = (): void => this.mutations.flushAll();
 
+  private refreshSettings(): void {
+    void chrome.runtime.sendMessage({ type: 'SYNC_SETTINGS' } satisfies BackgroundRequest).catch(() => {});
+  }
+
   private readonly handleVisibilityChange = (): void => {
-    if (!document.hidden) return;
+    if (!document.hidden) return this.refreshSettings();
     this.wasHidden = true;
     this.flushChanges();
   };

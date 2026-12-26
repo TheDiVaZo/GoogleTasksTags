@@ -1,6 +1,6 @@
 import { defaultBoardSettings, parseBoardSettings, type BoardSettings, type FilterGroup } from '../domain/BoardView';
 import type { BoardId } from '../domain/BoardDefinitions';
-import { ChromeSyncStorageAdapter, type SettingsStorageAdapter } from './SettingsStore';
+import { SettingsRepository, type SettingsStorageAdapter } from './SettingsRepository';
 
 export const BOARD_STORAGE_KEYS = {
   native: 'gtt_board_lists_v1', // All Tasks owns its existing filters.
@@ -50,12 +50,13 @@ export class BoardStore {
   };
   // Search belongs to the page session only. Never pass it to the storage adapter.
   private readonly queries: Record<BoardId, string> = { native: '', lists: '', tags: '', search: '', starred: '' };
+  private accountEpoch = 0;
   private readonly writes = new Map<BoardId, Promise<void>>();
   private unsubscribe?: () => void;
 
   constructor(
     private readonly onChange: (id: BoardId) => void,
-    private readonly storage: SettingsStorageAdapter = new ChromeSyncStorageAdapter(Object.values(BOARD_STORAGE_KEYS)),
+    private readonly storage: SettingsStorageAdapter = new SettingsRepository(Object.values(BOARD_STORAGE_KEYS)),
   ) {}
 
   getSettings(id: BoardId): BoardSettings {
@@ -75,9 +76,10 @@ export class BoardStore {
   async start(): Promise<void> {
     if (this.unsubscribe) return;
     const unsubscribe = this.storage.onChange?.((changes) => {
+      if (Object.values(changes).some(change => change.switched)) this.accountEpoch++;
       for (const id of BOARD_IDS) {
         const change = changes[BOARD_STORAGE_KEYS[id]];
-        if (change && !this.writes.has(id)) this.replace(id, change.newValue);
+        if (change && (!this.writes.has(id) || change.restored)) this.replace(id, change.newValue);
       }
     }) ?? (() => {});
     this.unsubscribe = unsubscribe;
@@ -104,19 +106,21 @@ export class BoardStore {
   }
 
   async apply(id: BoardId, settings: BoardSettings): Promise<void> {
+    const base = this.settings[id];
     const changed = this.replace(id, settings);
-    // Reapplying unchanged local rules also lets the user retry a previously rejected sync.
-    if (!changed && this.storage.areaFor?.(BOARD_STORAGE_KEYS[id]) === 'sync') return;
-    await this.save(id);
+    if (changed) await this.save(id, base);
   }
 
-  private async save(id: BoardId): Promise<void> {
+  private async save(id: BoardId, base?: BoardSettings): Promise<void> {
+    const account = this.accountEpoch;
     const { filters, hideEmpty } = this.settings[id];
     const next = id === 'native' ? { filters, hideEmpty } : this.settings[id];
 
-    // Preserve the order of successive Apply clicks even when a sync write falls back to local.
+    // Preserve the order of successive Apply clicks across worker calls.
     const write = (this.writes.get(id) ?? Promise.resolve())
-      .then(() => this.storage.set(BOARD_STORAGE_KEYS[id], next))
+      .then(() => {
+        if (account === this.accountEpoch) return this.storage.set(BOARD_STORAGE_KEYS[id], next, base);
+      })
       .catch(() => { /* Keep the applied settings in this tab. */ });
     this.writes.set(id, write);
     await write;

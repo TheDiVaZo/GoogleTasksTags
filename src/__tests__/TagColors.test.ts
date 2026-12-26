@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TagSettings } from '../popup/TagSettings';
+import { CACHE_KEY, type SettingsCache } from '../settings/SettingsRepository';
 import { TAG_METADATA_KEY as key, TAG_NAMES_KEY } from '../settings/TagMetadata';
 import { TAG_ORDER_KEY } from '../settings/tagOrder';
 import type { BackgroundRequest, BackgroundResponse } from '../shared/messages';
@@ -11,29 +12,26 @@ const metadata = (color: string) => [['a', { color }], ['b', { color: '#EEEEEE' 
 
 function storage() {
   const listeners = new Set<Listener>();
-  const local: Record<string, unknown> = { [TAG_NAMES_KEY]: ['a', 'b'] };
-  const sync: Record<string, unknown> = { [key]: metadata('#AAAAAA') };
-  const area = (data: Record<string, unknown>) => ({
-    get: vi.fn(async () => ({ ...data })),
-  });
+  let cache: SettingsCache = { values: { [key]: metadata('#AAAAAA') }, owner: null, source: 'local' };
+  const local: Record<string, unknown> = { [TAG_NAMES_KEY]: ['a', 'b'], [CACHE_KEY]: cache };
   const store = {
-    local: area(local), sync: area(sync),
+    local: { get: vi.fn(async () => structuredClone(local)) },
     onChanged: {
       addListener: (fn: Listener) => listeners.add(fn),
       removeListener: (fn: Listener) => listeners.delete(fn),
     },
   };
-  function publish(color: string, target = 'sync') {
-    const value = metadata(color);
-    const changes: Record<string, chrome.storage.StorageChange> = { [key]: { newValue: value } };
-    if (target === 'local') {
-      local[key] = value;
-      local[key + '_pending'] = 'set';
-      changes[key + '_pending'] = { newValue: 'set' };
-    } else sync[key] = value;
-    for (const fn of listeners) fn(changes, target);
+  function update(patch: Record<string, unknown>, owner = cache.owner) {
+    const oldValue = cache;
+    cache = owner !== cache.owner
+      ? { owner, source: 'restore', values: patch }
+      : { ...cache, values: { ...cache.values, ...patch } };
+    local[CACHE_KEY] = cache;
+    for (const fn of listeners) fn({ [CACHE_KEY]: { oldValue, newValue: cache } }, 'local');
   }
-  return { store, listeners, local, publish };
+  const publish = (color: string) => update({ [key]: metadata(color) });
+  const publishOrder = (order: string[]) => update({ [TAG_ORDER_KEY]: order });
+  return { store, listeners, local, publish, publishOrder, update };
 }
 
 class ElementStub extends EventTarget {
@@ -79,7 +77,7 @@ class ElementStub extends EventTarget {
 }
 
 async function popup() {
-  const { store, publish, listeners, local } = storage();
+  const { store, publish, publishOrder, local } = storage();
   // Tag b is available through synced metadata before discovery adds it to the catalog.
   local[TAG_NAMES_KEY] = ['a'];
   const elements = new Map<string, ElementStub>();
@@ -113,9 +111,6 @@ async function popup() {
     expect(dialog.open).toBe(true);
     if (color) dialog.children[1]!.children[1]!.children[0]!.value = color;
     dialog.children[2]!.children[color ? 2 : 0]!.click();
-  };
-  const publishOrder = (order: string[]) => {
-    for (const fn of listeners) fn({ [TAG_ORDER_KEY]: { newValue: order } }, 'sync');
   };
   return {
     rows, dialog, settings, send, select, swatch, replies, publish, notice: element('tagNotice'),
@@ -234,11 +229,12 @@ describe('tag color changes', () => {
     settings.stop();
   });
 
-  it('updates only changed chips from sync or local fallback and follows sync recovery', async () => {
-    const { store, listeners, local, publish } = storage();
+  it('repaints changed chips from the active cache and ignores old Chrome Sync events', async () => {
+    const { store, listeners, publish, publishOrder, update } = storage();
     vi.stubGlobal('chrome', { storage: store });
     const chips = ['a', 'b'].map(tag => ({
-      dataset: { gttColorTag: tag }, classList: { toggle: vi.fn() }, style: { setProperty: vi.fn() },
+      dataset: { gttColorTag: tag }, classList: { toggle: vi.fn() },
+      style: { setProperty: vi.fn(), removeProperty: vi.fn() },
     }));
     const query = vi.fn(() => chips);
     vi.stubGlobal('document', { querySelectorAll: query });
@@ -249,17 +245,21 @@ describe('tag color changes', () => {
     publish('#112233');
     expect(query).toHaveBeenLastCalledWith('[data-gtt-color-tag="a"]');
     expect(a).toHaveBeenCalledWith('--gtt-tag-bg', '#112233');
-    expect(store.sync.get).toHaveBeenCalledOnce();
-    publish('#FF0000', 'local');
-    publish('#0000FF');
-    await new Promise(resolve => setTimeout(resolve, 0));
+    publish('#FF0000');
     expect(a).toHaveBeenCalledWith('--gtt-tag-bg', '#FF0000');
+    const calls = query.mock.calls.length;
+    publishOrder(['b', 'a']);
+    for (const fn of listeners) fn({ [key]: { newValue: metadata('#0000FF') } }, 'sync');
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(query).toHaveBeenCalledTimes(calls);
     expect(a).not.toHaveBeenCalledWith('--gtt-tag-bg', '#0000FF');
-    delete local[key];
-    delete local[key + '_pending'];
-    for (const fn of listeners) fn({ [key + '_pending']: { oldValue: 'set' } }, 'local');
-    await vi.waitFor(() => expect(a).toHaveBeenCalledWith('--gtt-tag-bg', '#0000FF'));
+    publish('#0000FF');
+    expect(a).toHaveBeenCalledWith('--gtt-tag-bg', '#0000FF');
+    expect(store.local.get).toHaveBeenCalledOnce();
     expect(b).not.toHaveBeenCalled();
+    update({ [key]: [['b', { color: '#AABBCC' }]] }, 'different-account');
+    expect(chips[0]!.style.removeProperty).toHaveBeenCalledWith('--gtt-tag-bg');
+    expect(b).toHaveBeenCalledWith('--gtt-tag-bg', '#AABBCC');
     stop();
     expect(listeners.size).toBe(0);
   });

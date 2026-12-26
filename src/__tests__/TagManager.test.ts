@@ -1,10 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { LocalSettingsBackend } from '../background/SettingsBackend';
+import { editDocument, initialDocument } from '../background/settingsDocument';
 import { TagManager } from '../background/TagManager';
 import { GoogleTasksApiClient } from '../background/googleTasksApi';
 import { mapRawTask } from '../data/taskUpdates';
 import { BOARDS } from '../domain/BoardDefinitions';
 import { compileBoardView, defaultBoardSettings, type BoardSettings } from '../domain/BoardView';
 import { BoardStore } from '../settings/BoardStore';
+import { CACHE_KEY, SettingsRepository, type SettingsCache, type SettingsWrite } from '../settings/SettingsRepository';
 import { HIDDEN_TAGS_STORAGE_KEY, SETTINGS_STORAGE_KEY } from '../settings/settingsSchema';
 import {
   changeHiddenTags, loadMetadata, TagMetadata, TagProperty, TAG_METADATA_KEY, TAG_NAMES_KEY,
@@ -17,9 +20,9 @@ import { tagForeground } from '../ui/tagColors';
 function area(data: Record<string, unknown> = {}) {
   return {
     data,
-    get: async (keys: string | string[]) => Object.fromEntries(
+    get: async (keys?: string | string[] | null) => structuredClone(keys ? Object.fromEntries(
       [keys].flat().filter(key => key in data).map(key => [key, data[key]]),
-    ),
+    ) : data),
     set: vi.fn(async (changes: Record<string, unknown>) => { Object.assign(data, changes); }),
     remove: async (keys: string | string[]) => {
       for (const key of [keys].flat()) delete data[key];
@@ -33,16 +36,27 @@ function signal() {
   return { promise, resolve };
 }
 
-function fixture() {
-  const local = area({ [TAG_NAMES_KEY]: ['unused'] });
-  const sync = area({
+function initialValues(): Record<string, unknown> {
+  return {
     [SETTINGS_STORAGE_KEY]: { persistHiddenTags: true },
     [HIDDEN_TAGS_STORAGE_KEY]: ['a', 'hidden'],
     [TAG_METADATA_KEY]: [['a', { color: '#000000' }], ['b', { color: '#FFFFFF' }]],
+  };
+}
+
+function fixture() {
+  const values = initialValues();
+  const cache: SettingsCache = { values, owner: null, source: 'local' };
+  const local = area({ [TAG_NAMES_KEY]: ['unused'], [CACHE_KEY]: cache });
+  const write = vi.fn(async ({ type, key, value, owner }: SettingsWrite & { type: 'SETTINGS_WRITE' }) => {
+    if (type !== 'SETTINGS_WRITE' || owner !== cache.owner) throw new Error('Unexpected settings request');
+    if (value === undefined) delete values[key];
+    else values[key] = structuredClone(value);
+    return { ok: true, data: null };
   });
   vi.stubGlobal('chrome', {
-    storage: { sync, local },
-    runtime: { getManifest: () => ({ oauth2: { client_id: 'test' } }) },
+    storage: { local },
+    runtime: { getManifest: () => ({ oauth2: { client_id: 'test' } }), sendMessage: write },
     identity: { getAuthToken: async () => ({ token: 'test' }) },
   });
   const tasksByList: Record<string, GoogleTaskRaw[]> = {
@@ -63,15 +77,18 @@ function fixture() {
     return task;
   });
   const notify = vi.fn();
-  const manager = new TagManager({ fetchAllTasks, patchTask }, notify);
-  return { manager, local, sync, fetchAllTasks, patchTask, notify, tasksByList };
+  const storage = new SettingsRepository();
+  const manager = new TagManager({ fetchAllTasks, patchTask }, notify, storage);
+  return { manager, local, values, write, storage, fetchAllTasks, patchTask, notify, tasksByList };
 }
 
 afterEach(() => vi.unstubAllGlobals());
 
 describe('shared tag order', () => {
   it('handles move and reset messages without Google access and includes names outside the current view', async () => {
-    const { sync, local } = fixture();
+    const sync = area(initialValues());
+    const local = area({ [TAG_NAMES_KEY]: ['unused'] });
+    const saved = () => (local.data[CACHE_KEY] as SettingsCache).values;
     type Listener = (message: BackgroundRequest, sender: object, reply: (data: BackgroundResponse) => void) => boolean;
     let receive!: Listener;
     vi.stubGlobal('chrome', {
@@ -85,118 +102,111 @@ describe('shared tag order', () => {
     const move: BackgroundRequest = { type: 'MOVE_TAG', from: 'visible', to: 'a', names: ['a', 'visible', 'bad tag'] };
     const order = ['visible', 'a', 'b', 'unused'];
     expect(await send(move)).toEqual({ ok: true, data: order });
-    expect(sync.data[TAG_ORDER_KEY]).toEqual(order);
+    expect(saved()[TAG_ORDER_KEY]).toEqual(order);
     expect(await send({ type: 'MOVE_TAG', from: 'missing', to: 'a', names: [] })).toMatchObject({ ok: false });
-    expect(sync.data[TAG_ORDER_KEY]).toEqual(order);
+    expect(saved()[TAG_ORDER_KEY]).toEqual(order);
     expect(await send({ type: 'RESET_TAG_ORDER' })).toEqual({ ok: true, data: [] });
-    expect(sync.data[TAG_ORDER_KEY]).toBeUndefined();
-    expect(sync.data[HIDDEN_TAGS_STORAGE_KEY]).toEqual(['a', 'hidden']);
+    expect(saved()[TAG_ORDER_KEY]).toBeUndefined();
+    expect(saved()[HIDDEN_TAGS_STORAGE_KEY]).toEqual(['a', 'hidden']);
+    expect(sync.data).toEqual(initialValues());
+    expect(sync.set).not.toHaveBeenCalled();
     expect(local.data[TAG_NAMES_KEY]).toEqual(['unused']);
   });
 
   it('uses the alphabet until a manual move and after reset, including newly discovered names', async () => {
-    const { manager, sync } = fixture();
+    const { manager, values, write } = fixture();
     expect(await manager.list()).toEqual(['a', 'archived', 'b', 'unused']);
     await manager.recordTask('first', { id: 'new', status: 'needsAction', notes: ':tags:aa' });
-    expect(sync.set).not.toHaveBeenCalled();
+    expect(write).not.toHaveBeenCalled();
     await manager.move('unused', 'a', ['unused', 'a']);
     expect(await manager.list()).toEqual(['unused', 'a', 'aa', 'archived', 'b']);
     await manager.resetOrder();
     await manager.recordTask('first', { id: 'next', status: 'needsAction', notes: ':tags:ab' });
     expect(await manager.list(true)).toEqual(['a', 'aa', 'ab', 'archived', 'b', 'unused']);
-    expect(sync.set).toHaveBeenCalledOnce();
-    expect(sync.data[TAG_ORDER_KEY]).toBeUndefined();
+    expect(write.mock.calls.map(([message]) => message.key)).toEqual([TAG_ORDER_KEY, TAG_ORDER_KEY]);
+    expect(values[TAG_ORDER_KEY]).toBeUndefined();
   });
 
   it('appends discoveries once, preserving hidden, unused and other-device positions across scans', async () => {
-    const { manager, sync, fetchAllTasks } = fixture();
+    const { manager, values, write, fetchAllTasks } = fixture();
     const start = ['unused', 'elsewhere', 'b', 'a'];
-    sync.data[TAG_ORDER_KEY] = start;
+    values[TAG_ORDER_KEY] = start;
     fetchAllTasks.mockResolvedValueOnce({ lists: [], tasksByList: {
       first: [{ id: 'visible', status: 'needsAction', notes: ':tags:visible,a' }],
     } });
     await manager.fetchVisibleTasks();
     await manager.recordTask('first', { id: '2', status: 'needsAction', notes: ':tags:aa' });
     expect(await manager.list()).toEqual(['unused', 'b', 'a', 'visible', 'aa', 'archived']);
-    expect(sync.data[TAG_ORDER_KEY]).toEqual([...start, 'visible', 'aa', 'archived']);
+    expect(values[TAG_ORDER_KEY]).toEqual([...start, 'visible', 'aa', 'archived']);
     await manager.list(true);
     await manager.fetchVisibleTasks();
-    expect(sync.set).toHaveBeenCalledTimes(3);
+    expect(write).toHaveBeenCalledTimes(3);
   });
 
-  it('serializes moves against the pending local order, including a failed reset on sync', async () => {
-    const { manager, local, sync } = fixture();
+  it('serializes moves against the latest cached order and retains it on a failed reset', async () => {
+    const { manager, values, write } = fixture();
     await manager.list();
-    sync.data[TAG_ORDER_KEY] = ['unused', 'archived', 'b', 'a'];
-    sync.set.mockRejectedValueOnce(new Error('quota'));
+    values[TAG_ORDER_KEY] = ['unused', 'archived', 'b', 'a'];
     const first = await manager.move('a', 'b', ['a', 'b']);
     expect(first).toEqual(['unused', 'archived', 'a', 'b']);
-    expect(local.data[TAG_ORDER_KEY]).toEqual(first);
+    expect(values[TAG_ORDER_KEY]).toEqual(first);
     expect(await manager.list()).toEqual(first);
-    expect(sync.set).toHaveBeenCalledOnce();
+    expect(write).toHaveBeenCalledOnce();
     await Promise.all([manager.move('b', 'unused', []), manager.move('a', 'unused', [])]);
-    expect(sync.data[TAG_ORDER_KEY]).toEqual(['b', 'a', 'unused', 'archived']);
-    expect(local.data[TAG_ORDER_KEY]).toBeUndefined();
-    vi.spyOn(sync, 'remove').mockRejectedValueOnce(new Error('offline'));
+    const moved = ['b', 'a', 'unused', 'archived'];
+    expect(values[TAG_ORDER_KEY]).toEqual(moved);
+    write.mockRejectedValueOnce(new Error('worker unavailable'));
+    await expect(manager.resetOrder()).rejects.toThrow();
+    expect(await manager.list()).toEqual(moved);
     await manager.resetOrder();
     expect(await manager.list()).toEqual(['a', 'archived', 'b', 'unused']);
-    expect(local.data[TAG_ORDER_KEY + '_pending']).toBe('remove');
+    expect(values[TAG_ORDER_KEY]).toBeUndefined();
   });
 
-  it('retries a pending local move and reset after restart without requiring another edit', async () => {
-    const { manager, sync, local, fetchAllTasks, patchTask } = fixture();
+  it('reads the saved order and reset across restarts without issuing duplicate writes', async () => {
+    const { manager, write, fetchAllTasks, patchTask } = fixture();
     const restart = () => new TagManager({ fetchAllTasks, patchTask }, vi.fn());
     await manager.list();
-    sync.set.mockRejectedValueOnce(new Error('quota'));
     const order = await manager.move('unused', 'a', []);
-    expect(sync.data[TAG_ORDER_KEY]).toBeUndefined();
-    expect(local.data[TAG_ORDER_KEY]).toEqual(order);
-
     const recovered = restart();
     expect(await recovered.list()).toEqual(order);
-    expect(sync.data[TAG_ORDER_KEY]).toEqual(order);
-    expect(local.data[TAG_ORDER_KEY]).toBeUndefined();
-    expect(local.data[TAG_ORDER_KEY + '_pending']).toBeUndefined();
-
-    vi.spyOn(sync, 'remove').mockRejectedValueOnce(new Error('offline'));
+    expect(write).toHaveBeenCalledOnce();
     await recovered.resetOrder();
-    expect(sync.data[TAG_ORDER_KEY]).toEqual(order);
     expect(await restart().list()).toEqual(['a', 'archived', 'b', 'unused']);
-    expect(sync.data[TAG_ORDER_KEY]).toBeUndefined();
-    expect(local.data[TAG_ORDER_KEY + '_pending']).toBeUndefined();
+    expect(write).toHaveBeenCalledTimes(2);
   });
 
   it('does not overwrite an unreadable order when moving or refreshing tags', async () => {
-    const { manager, sync } = fixture();
+    const { manager, storage, values, write } = fixture();
     const saved = ['otherDevice', 'b', 'a'];
-    sync.data[TAG_ORDER_KEY] = saved;
-    const get = sync.get;
-    vi.spyOn(sync, 'get').mockImplementation(async keys => {
-      if (keys === TAG_ORDER_KEY) throw new Error('offline');
-      return get(keys);
+    values[TAG_ORDER_KEY] = saved;
+    const get = storage.get.bind(storage);
+    vi.spyOn(storage, 'get').mockImplementation(async (key, options) => {
+      if (key === TAG_ORDER_KEY) throw new Error('unavailable');
+      return get(key, options);
     });
     await expect(manager.move('b', 'a', [])).rejects.toThrow();
     expect(await manager.list()).toContain('archived');
-    expect(sync.set).not.toHaveBeenCalled();
-    expect(sync.data[TAG_ORDER_KEY]).toEqual(saved);
+    expect(write).not.toHaveBeenCalled();
+    expect(values[TAG_ORDER_KEY]).toEqual(saved);
   });
 
   it('can move, extend and reset a local-only order after restarting the worker', async () => {
-    const { manager, local, fetchAllTasks, patchTask } = fixture();
-    vi.stubGlobal('chrome', { storage: { local } });
+    const { manager, values, fetchAllTasks, patchTask } = fixture();
+    delete values[TAG_METADATA_KEY];
     await manager.move('unused', 'a', ['a', 'unused']);
     const restarted = new TagManager({ fetchAllTasks, patchTask }, vi.fn());
     await restarted.setColor('colorOnly', '#ABCDEF');
     expect(await restarted.list()).toEqual(['unused', 'a', 'colorOnly', 'archived', 'b']);
-    expect(local.data[TAG_ORDER_KEY]).toEqual(['unused', 'a', 'colorOnly', 'archived', 'b']);
+    expect(values[TAG_ORDER_KEY]).toEqual(['unused', 'a', 'colorOnly', 'archived', 'b']);
     await restarted.resetOrder();
     expect(await restarted.list()).toEqual(['a', 'archived', 'b', 'colorOnly', 'unused']);
-    expect(local.data[TAG_ORDER_KEY]).toBeUndefined();
+    expect(values[TAG_ORDER_KEY]).toBeUndefined();
   });
 
   it('applies rename, merge and deletion to the most recent order, even during a slow PATCH', async () => {
-    const { manager, sync, patchTask, tasksByList } = fixture();
-    sync.data[TAG_ORDER_KEY] = ['a', 'unused', 'archived', 'b', 'elsewhere'];
+    const { manager, values, patchTask, tasksByList } = fixture();
+    values[TAG_ORDER_KEY] = ['a', 'unused', 'archived', 'b', 'elsewhere'];
     const started = signal();
     const release = signal();
     patchTask.mockImplementationOnce(async (_list, _id, patch) => {
@@ -209,85 +219,113 @@ describe('shared tag order', () => {
     await manager.move('unused', 'a', []);
     release.resolve();
     await rename;
-    expect(sync.data[TAG_ORDER_KEY]).toEqual(['unused', 'office', 'archived', 'b', 'elsewhere']);
+    expect(values[TAG_ORDER_KEY]).toEqual(['unused', 'office', 'archived', 'b', 'elsewhere']);
     const merge = await manager.change('office', 'b');
     if (merge.kind !== 'confirm') throw new Error('Missing merge confirmation');
     await manager.change('office', 'b', merge.confirmation);
-    expect(sync.data[TAG_ORDER_KEY]).toEqual(['unused', 'archived', 'b', 'elsewhere']);
+    expect(values[TAG_ORDER_KEY]).toEqual(['unused', 'archived', 'b', 'elsewhere']);
     const deletion = await manager.change('b', null);
     if (deletion.kind !== 'confirm') throw new Error('Missing deletion confirmation');
     await manager.change('b', null, deletion.confirmation);
-    expect(sync.data[TAG_ORDER_KEY]).toEqual(['unused', 'archived', 'elsewhere']);
+    expect(values[TAG_ORDER_KEY]).toEqual(['unused', 'archived', 'elsewhere']);
+  });
+
+  it('discards the catalog commit when the account changes during a bulk rename', async () => {
+    const { manager, notify, values, patchTask, tasksByList } = fixture();
+    const started = signal();
+    const release = signal();
+    patchTask.mockImplementationOnce(async (_list, _id, patch) => {
+      started.resolve();
+      await release.promise;
+      return Object.assign(tasksByList.first![0]!, patch);
+    });
+    const rename = manager.change('a', 'office');
+    await started.promise;
+    manager.invalidateAccount();
+    release.resolve();
+    await expect(rename).rejects.toThrow();
+    expect(notify).not.toHaveBeenCalled();
+    expect(values).toEqual(initialValues());
   });
 
   it('retains the source position after a partial rename and appends the newly used target', async () => {
-    const { manager, sync, patchTask } = fixture();
+    const { manager, values, patchTask } = fixture();
     const start = ['b', 'a', 'unused', 'archived'];
-    sync.data[TAG_ORDER_KEY] = start;
+    values[TAG_ORDER_KEY] = start;
     patchTask.mockRejectedValueOnce(new Error('412'));
     expect(await manager.change('a', 'office')).toMatchObject({ kind: 'done', failed: 1 });
-    expect(sync.data[TAG_ORDER_KEY]).toEqual([...start, 'office']);
+    expect(values[TAG_ORDER_KEY]).toEqual([...start, 'office']);
   });
 });
 
 describe('tag catalog and metadata', () => {
-  it('uses the recovered sync colors when the first read fails with an empty local fallback', async () => {
-    const { manager, sync, local } = fixture();
-    vi.spyOn(sync, 'get').mockRejectedValueOnce(new Error('temporarily unavailable'));
+  it('submits the exact metadata baseline when adding a color to a restored cache', async () => {
+    const { manager, local, values, write } = fixture();
+    (local.data[CACHE_KEY] as SettingsCache).source = 'restore';
+    const original = values[TAG_METADATA_KEY];
     await manager.setColor('new', '#abcdef');
-    expect(sync.data[TAG_METADATA_KEY]).toEqual([
+    expect(values[TAG_METADATA_KEY]).toEqual([
       ['a', { color: '#000000' }], ['b', { color: '#FFFFFF' }], ['new', { color: '#ABCDEF' }],
     ]);
+    expect(write).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'SETTINGS_WRITE', key: TAG_METADATA_KEY, base: original, value: values[TAG_METADATA_KEY],
+    }));
     expect(local.set).not.toHaveBeenCalled();
   });
 
-  it('does not save a partial color map when sync remains unreadable and no edits are pending', async () => {
-    const { manager, sync, local } = fixture();
-    const read = vi.spyOn(sync, 'get').mockRejectedValue(new Error('unavailable'));
+  it('does not save a partial color map when the cache is unreadable', async () => {
+    const { manager, local, values, write } = fixture();
+    const read = vi.spyOn(local, 'get').mockRejectedValue(new Error('unavailable'));
     await expect(manager.setColor('a', null)).rejects.toThrow();
-    expect(sync.set).not.toHaveBeenCalled();
+    expect(write).not.toHaveBeenCalled();
     expect(local.set).not.toHaveBeenCalled();
-
     read.mockRestore();
     await manager.setColor('a', null);
-    expect(sync.data[TAG_METADATA_KEY]).toEqual([['b', { color: '#FFFFFF' }]]);
+    expect(values[TAG_METADATA_KEY]).toEqual([['b', { color: '#FFFFFF' }]]);
   });
 
-  it('preserves pending color edits through failed sync reads and recovery', async () => {
-    const { manager, sync, local } = fixture();
-    sync.set.mockRejectedValueOnce(new Error('quota'));
+  it('retains the last confirmed state after a failed color change and allows retries', async () => {
+    const { manager, values, write } = fixture();
     await manager.setColor('a', '#112233');
-    const read = vi.spyOn(sync, 'get').mockRejectedValue(new Error('unavailable'));
+    write.mockResolvedValueOnce({ ok: false, data: null });
+    await expect(manager.setColor('b', '#445566')).rejects.toThrow();
+    expect(values[TAG_METADATA_KEY]).toEqual([
+      ['a', { color: '#112233' }], ['b', { color: '#FFFFFF' }],
+    ]);
     await manager.setColor('b', '#445566');
-    expect(local.data[TAG_METADATA_KEY]).toEqual([
+    expect(values[TAG_METADATA_KEY]).toEqual([
       ['a', { color: '#112233' }], ['b', { color: '#445566' }],
     ]);
-
-    read.mockRestore();
-    await manager.setColor('new', '#778899');
-    expect(sync.data[TAG_METADATA_KEY]).toEqual([
-      ['a', { color: '#112233' }], ['b', { color: '#445566' }], ['new', { color: '#778899' }],
-    ]);
-    expect(local.data[TAG_METADATA_KEY]).toBeUndefined();
   });
 
   it('can set the first color in a local-only profile', async () => {
-    const { manager, local } = fixture();
-    vi.stubGlobal('chrome', { storage: { local } });
+    const { manager, values } = fixture();
+    delete values[TAG_METADATA_KEY];
     await manager.setColor('a', '#112233');
-    expect(local.data[TAG_METADATA_KEY]).toEqual([['a', { color: '#112233' }]]);
+    expect(values[TAG_METADATA_KEY]).toEqual([['a', { color: '#112233' }]]);
   });
 
-  it('does not replace a pending local color with stale sync data after a failed local read', async () => {
-    const { manager, sync, local } = fixture();
-    sync.set.mockRejectedValueOnce(new Error('quota'));
-    await manager.setColor('a', '#112233');
-    vi.spyOn(local, 'get').mockRejectedValueOnce(new Error('temporarily unavailable'));
-    await manager.setColor('b', '#445566');
-    expect(sync.data[TAG_METADATA_KEY]).toEqual([
-      ['a', { color: '#112233' }], ['b', { color: '#445566' }],
-    ]);
-    expect(local.data[TAG_METADATA_KEY]).toBeUndefined();
+  it('preserves a concurrent Drive color edit arriving between a local read and write', async () => {
+    const { fetchAllTasks, patchTask } = fixture();
+    const backend = new LocalSettingsBackend(vi.fn(), vi.fn());
+    const manager = new TagManager({ fetchAllTasks, patchTask }, vi.fn(), new SettingsRepository([], backend));
+    const original = initialDocument(initialValues(), 'other-device');
+    await backend.selectAccount('account');
+    await backend.prepare('account', [original]);
+    const changed = editDocument(original, {
+      owner: 'account', key: TAG_METADATA_KEY,
+      value: [['a', { color: '#112233' }], ['b', { color: '#FFFFFF' }], ['new', { color: '#778899' }]],
+    }, 'other-device');
+    const write = backend.write.bind(backend);
+    vi.spyOn(backend, 'write').mockImplementationOnce(async change => {
+      await backend.prepare('account', [changed]);
+      return write(change);
+    });
+    await manager.setColor('b', '#AABBCC');
+    const colors = await loadMetadata();
+    expect(colors.get('a')?.getProperty(TagProperty.COLOR)).toBe('#112233');
+    expect(colors.get('b')?.getProperty(TagProperty.COLOR)).toBe('#AABBCC');
+    expect(colors.get('new')?.getProperty(TagProperty.COLOR)).toBe('#778899');
   });
 
   it('saves colors in order during a full scan and shares concurrent scans', async () => {
@@ -328,7 +366,7 @@ describe('tag catalog and metadata', () => {
     expect((await manager.list()).sort()).toEqual(['a', 'archived', 'b', 'unused']);
     await manager.list();
     expect(fetchAllTasks).toHaveBeenCalledExactlyOnceWith(true);
-    expect(local.data).toEqual({
+    expect(local.data).toMatchObject({
       [TAG_NAMES_KEY]: expect.arrayContaining(['a', 'archived', 'b', 'unused']),
       gtt_tag_scan_v1: expect.any(Number),
     });
@@ -336,17 +374,15 @@ describe('tag catalog and metadata', () => {
     expect(fetchAllTasks).toHaveBeenCalledTimes(2);
   });
 
-  it('validates colors, handles arbitrary valid names and falls back on quota errors', async () => {
-    const { manager, sync, local, patchTask } = fixture();
+  it('validates colors and handles arbitrary valid names without modifying tasks', async () => {
+    const { manager, values, patchTask } = fixture();
     const metadata = new TagMetadata();
     expect(() => metadata.setProperty(TagProperty.COLOR, 'url(test)')).toThrow();
-    sync.set.mockRejectedValueOnce(new Error('quota'));
     await manager.setColor('__proto__', '#12abef');
     expect((await loadMetadata()).get('__proto__')?.getProperty(TagProperty.COLOR)).toBe('#12ABEF');
-    expect(local.data[TAG_METADATA_KEY]).toBeDefined();
     await manager.setColor('__proto__', null);
     expect((await loadMetadata()).has('__proto__')).toBe(false);
-    expect(local.data[TAG_METADATA_KEY]).toBeUndefined();
+    expect(values[TAG_METADATA_KEY]).toEqual(initialValues()[TAG_METADATA_KEY]);
     expect(patchTask).not.toHaveBeenCalled();
     expect(tagForeground('#102040')).toBe('#ffffff');
     expect(tagForeground('#FFEB3B')).toBe('#000000');
@@ -355,8 +391,8 @@ describe('tag catalog and metadata', () => {
 
 describe('global tag changes', () => {
   it('keeps matching tasks on all five boards after renaming a tag and reopening the page', async () => {
-    const { manager, sync, tasksByList } = fixture();
-    sync.data[SETTINGS_STORAGE_KEY] = { persistHiddenTags: false };
+    const { manager, values, tasksByList } = fixture();
+    values[SETTINGS_STORAGE_KEY] = { persistHiddenTags: false };
     const page = new BoardStore(vi.fn());
     const ids = ['native', 'lists', 'tags', 'search', 'starred'] as const;
     const rules = (tag: string): BoardSettings => ({
@@ -390,29 +426,31 @@ describe('global tag changes', () => {
   });
 
   it('rechecks colors before changing tasks if the merge destination only exists in metadata', async () => {
-    const { manager, sync, patchTask } = fixture();
-    sync.data[TAG_METADATA_KEY] = [['office', { color: '#123456' }]];
-    vi.spyOn(sync, 'get').mockRejectedValueOnce(new Error('temporarily unavailable'));
+    const { manager, storage, values, patchTask } = fixture();
+    values[TAG_METADATA_KEY] = [['office', { color: '#123456' }]];
+    vi.spyOn(storage, 'get').mockRejectedValueOnce(new Error('temporarily unavailable'));
+    await expect(manager.change('a', 'office')).rejects.toThrow();
+    expect(patchTask).not.toHaveBeenCalled();
     expect(await manager.change('a', 'office')).toMatchObject({ kind: 'confirm', count: 3 });
     expect(patchTask).not.toHaveBeenCalled();
   });
 
   it('deduplicates merged tags only after confirmation and leaves partial changes alone', async () => {
-    const { manager, sync, patchTask } = fixture();
+    const { manager, values, patchTask } = fixture();
     const settings = defaultBoardSettings();
     settings.filters.children.push({ field: 'tags', operator: 'all', value: ['a', 'b', 'c'] });
     await new BoardStore(vi.fn()).apply('tags', settings);
     const preview = await manager.change('a', 'b');
     if (preview.kind !== 'confirm') throw new Error('Missing confirmation');
-    expect(sync.data.gtt_board_tags_v1).toEqual(settings);
+    expect(values.gtt_board_tags_v1).toEqual(settings);
 
     patchTask.mockRejectedValueOnce(new Error('412'));
     expect(await manager.change('a', 'b', preview.confirmation)).toEqual({ kind: 'done', count: 2, failed: 1 });
-    expect(sync.data.gtt_board_tags_v1).toEqual(settings);
+    expect(values.gtt_board_tags_v1).toEqual(settings);
     const retry = await manager.change('a', 'b');
     if (retry.kind !== 'confirm') throw new Error('Missing confirmation');
     expect(await manager.change('a', 'b', retry.confirmation)).toEqual({ kind: 'done', count: 1, failed: 0 });
-    expect(sync.data.gtt_board_tags_v1).toMatchObject({
+    expect(values.gtt_board_tags_v1).toMatchObject({
       filters: { children: [{ field: 'tags', operator: 'all', value: ['b', 'c'] }] },
     });
   });
@@ -433,7 +471,7 @@ describe('global tag changes', () => {
       listId: 'first', taskId: '1', task: tasksByList.first![0],
     });
     expect(notify.mock.calls[0]?.[0].changed).toContainEqual({ listId: 'second', taskId: '4' });
-    expect(Object.keys(local.data).sort()).toEqual([TAG_NAMES_KEY, 'gtt_tag_scan_v1'].sort());
+    expect(Object.keys(local.data).sort()).toEqual([CACHE_KEY, TAG_NAMES_KEY, 'gtt_tag_scan_v1'].sort());
     expect(await manager.change('b', null)).toMatchObject({ kind: 'confirm', count: 1 });
     expect(fetchAllTasks).toHaveBeenCalledTimes(2);
   });
@@ -576,12 +614,12 @@ describe('global tag changes', () => {
   });
 
   it('renames immediately across lists, transferring metadata and visibility', async () => {
-    const { manager, patchTask, local, sync, notify } = fixture();
+    const { manager, patchTask, local, values, notify } = fixture();
     expect(await manager.change('a', 'Учёба')).toEqual({ kind: 'done', count: 3, failed: 0 });
     expect(patchTask).toHaveBeenCalledTimes(3);
     expect(patchTask).toHaveBeenCalledWith('first', '1', { notes: 'a\n:tags:Учёба,b' }, '"v1"');
     expect(patchTask).toHaveBeenCalledWith('second', '4', { notes: ':tags:Учёба,archived' }, undefined);
-    expect(sync.data[HIDDEN_TAGS_STORAGE_KEY]).toEqual(['hidden', 'Учёба']);
+    expect(values[HIDDEN_TAGS_STORAGE_KEY]).toEqual(['hidden', 'Учёба']);
     const map = await loadMetadata();
     expect(map.get('Учёба')?.getProperty(TagProperty.COLOR)).toBe('#000000');
     expect(map.has('a')).toBe(false);
@@ -590,20 +628,20 @@ describe('global tag changes', () => {
   });
 
   it('requires merge confirmation and retains the destination color and filter', async () => {
-    const { manager, patchTask, sync } = fixture();
+    const { manager, patchTask, values } = fixture();
     const preview = await manager.change('a', 'b');
     if (preview.kind !== 'confirm') throw new Error('Missing confirmation');
     expect(preview.count).toBe(3);
     expect(patchTask).not.toHaveBeenCalled();
     await manager.change('a', 'b', preview.confirmation);
     expect(patchTask).toHaveBeenCalledWith('first', '1', { notes: 'a\n:tags:b' }, '"v1"');
-    expect(sync.data[TAG_METADATA_KEY]).toEqual([['b', { color: '#FFFFFF' }]]);
+    expect(values[TAG_METADATA_KEY]).toEqual([['b', { color: '#FFFFFF' }]]);
     expect(changeHiddenTags(['a', 'b'], 'a', 'b', true)).toEqual(['b']);
-    expect(sync.data[HIDDEN_TAGS_STORAGE_KEY]).toEqual(['hidden']);
+    expect(values[HIDDEN_TAGS_STORAGE_KEY]).toEqual(['hidden']);
   });
 
   it('rechecks the actual set of targets before deletion even if the count is unchanged', async () => {
-    const { manager, tasksByList, patchTask, sync, local } = fixture();
+    const { manager, tasksByList, patchTask, values, local } = fixture();
     const preview = await manager.change('a', null);
     if (preview.kind !== 'confirm') throw new Error('Missing confirmation');
     expect(preview.count).toBe(3);
@@ -617,7 +655,7 @@ describe('global tag changes', () => {
     expect(tasksByList.first!.map(task => task.notes)).toEqual(['a\n:tags:b', ':tags:a,child', ':tags:a,gone']);
     expect(tasksByList.second!.map(task => task.notes)).toEqual([':tags:archived', '']);
     expect(local.data[TAG_NAMES_KEY]).not.toContain('a');
-    expect(sync.data[HIDDEN_TAGS_STORAGE_KEY]).toEqual(['hidden']);
+    expect(values[HIDDEN_TAGS_STORAGE_KEY]).toEqual(['hidden']);
     expect((await loadMetadata()).has('a')).toBe(false);
   });
 
@@ -632,14 +670,14 @@ describe('global tag changes', () => {
   });
 
   it('keeps the source on conflicts and retries only unfinished deletions', async () => {
-    const { manager, patchTask, local, sync, notify } = fixture();
+    const { manager, patchTask, local, values, notify } = fixture();
     const preview = await manager.change('a', null);
     if (preview.kind !== 'confirm') throw new Error('Missing confirmation');
     patchTask.mockRejectedValueOnce(new Error('412'));
     const result = await manager.change('a', null, preview.confirmation);
     expect(result).toEqual({ kind: 'done', count: 2, failed: 1 });
     expect(local.data[TAG_NAMES_KEY]).toContain('a');
-    expect(sync.data[HIDDEN_TAGS_STORAGE_KEY]).toContain('a');
+    expect(values[HIDDEN_TAGS_STORAGE_KEY]).toContain('a');
     expect((await loadMetadata()).has('a')).toBe(true);
     expect(notify.mock.calls[0]?.[0].changed).toHaveLength(2);
     const retry = await manager.change('a', null);

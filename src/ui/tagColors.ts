@@ -1,4 +1,4 @@
-import { ChromeSyncStorageAdapter } from '../settings/SettingsStore';
+import { SettingsRepository } from '../settings/SettingsRepository';
 import { loadMetadata, parseMetadata, TAG_METADATA_KEY, TagProperty, type TagMetadata } from '../settings/TagMetadata';
 
 let colors = new Map<string, TagMetadata>();
@@ -29,12 +29,12 @@ function paintTagColor(element: HTMLElement, name: string): void {
   }
 }
 
-// Use the same sync/local selection for the first read and subsequent storage events.
+// Observe the local settings cache for the first read and subsequent storage events.
 export function watchTagMetadata(
   update: (metadata: Map<string, TagMetadata>) => void,
   onError?: () => void,
 ): () => void {
-  const storage = new ChromeSyncStorageAdapter([TAG_METADATA_KEY]);
+  const storage = new SettingsRepository([TAG_METADATA_KEY]);
   let revision = 0;
   let initialized = false;
   async function initialize(): Promise<void> {

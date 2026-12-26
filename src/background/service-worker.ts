@@ -1,10 +1,12 @@
 import { i18n, t } from '../i18n/i18n';
+import { SettingsSync } from './SettingsSync';
+import { SettingsRepository } from '../settings/SettingsRepository';
 import { SettingsStore } from '../settings/SettingsStore';
 import {
   validSubtaskMove, type BackgroundRequest, type BackgroundResponse, type BoardChangeEvent, type TaskUpdate,
 } from '../shared/messages';
 import type { GoogleTaskRaw } from '../shared/types';
-import { AuthError, getAuthToken } from './auth';
+import { AuthError, getAuthToken, signInWithSync } from './auth';
 import { GoogleTasksApiClient, GoogleTasksApiError } from './googleTasksApi';
 import { TagManager } from './TagManager';
 import { TaskDeleteQueue } from './TaskDeleteQueue';
@@ -13,8 +15,9 @@ import { TaskListService } from './TaskListService';
 const apiClient = new GoogleTasksApiClient();
 const taskLists = new TaskListService(apiClient);
 const deletions = new TaskDeleteQueue();
-const tagManager = new TagManager(apiClient, broadcastChanges);
-const settingsStore = new SettingsStore();
+const sync = new SettingsSync(() => tagManager.invalidateAccount());
+const tagManager = new TagManager(apiClient, broadcastChanges, new SettingsRepository([], sync.store));
+const settingsStore = new SettingsStore(new SettingsRepository(undefined, sync.store));
 
 // Only this extension's Tasks content scripts receive the update. The caller
 // already gets its own confirmed task in the response.
@@ -71,17 +74,28 @@ function ensureLocaleReady(): Promise<void> {
 }
 
 async function handleRequest(message: BackgroundRequest, senderTabId?: number): Promise<BackgroundResponse> {
-  await ensureLocaleReady();
   try {
+    // Preserve user activation for chrome.permissions.request, including clicks from a content script.
+    if (message.type === 'AUTH_SIGN_IN') {
+      const { drive } = await signInWithSync();
+      void sync.sync(true);
+      return { ok: true, data: { authenticated: true, drive } };
+    }
+    await ensureLocaleReady();
     switch (message.type) {
       case 'AUTH_CHECK': {
         await getAuthToken(false);
         return { ok: true, data: { authenticated: true } };
       }
-      case 'AUTH_SIGN_IN': {
-        await getAuthToken(true);
-        return { ok: true, data: { authenticated: true } };
-      }
+      case 'SETTINGS_INIT':
+        await sync.store.ready();
+        return { ok: true, data: null };
+      case 'SETTINGS_WRITE':
+        await sync.store.write(message);
+        return { ok: true, data: null };
+      case 'SYNC_SETTINGS':
+        void sync.sync(message.force);
+        return { ok: true, data: null };
       case 'FETCH_TASK_LISTS':
         return { ok: true, data: await apiClient.listTaskLists() };
       case 'FETCH_ALL_TASKS': {
@@ -197,6 +211,8 @@ async function handleRequest(message: BackgroundRequest, senderTabId?: number): 
     return { ok: false, error: detail, code: 'API_ERROR' };
   }
 }
+
+if (chrome.alarms) sync.install();
 
 chrome.runtime.onMessage.addListener((message: BackgroundRequest, sender, sendResponse) => {
   handleRequest(message, sender.tab?.id).then(sendResponse);
