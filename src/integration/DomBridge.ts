@@ -3,7 +3,9 @@ import type { TaskItem } from '../shared/types';
 
 const STAR_LABEL_PATTERN = /зв[её]зд|помеч|помет|избран|star/i;
 const DATE_TIME_DIALOG_PATTERN =
-  /дат|срок|врем|календар|запланир|просроч|повтор|date|time|calendar|schedul|overdue|repeat|recurr/i;
+  /дат|врем|календар|запланир|просроч|повтор|date|time|calendar|schedul|overdue|repeat|recurr/i;
+// The target icon edits a separate deadline and cannot schedule a time.
+const DEADLINE_LABEL_PATTERN = /(?:^|[^а-яё])срок|deadline/i;
 const CLEAR_DATE_LABEL_PATTERN = /удал|очист|убрать|сброс|clear|remove|delete/i;
 const QUICK_DATE_PRESET_PATTERN = /^(сегодня|завтра|today|tomorrow)$/i;
 const NON_DATE_BUTTON_JSNAMES = new Set(['vR0ALe', 'uMAeE', 'pzCKEc']);
@@ -17,7 +19,7 @@ export function isDateTimeDialogButtonLabel(ariaLabel: string, text: string): bo
   if (!combined) {
     return false;
   }
-  if (STAR_LABEL_PATTERN.test(combined) || CLEAR_DATE_LABEL_PATTERN.test(combined)) {
+  if (STAR_LABEL_PATTERN.test(combined) || CLEAR_DATE_LABEL_PATTERN.test(combined) || DEADLINE_LABEL_PATTERN.test(combined)) {
     return false;
   }
   if (QUICK_DATE_PRESET_PATTERN.test(trimmedText) && !DATE_TIME_DIALOG_PATTERN.test(trimmedAria)) {
@@ -714,14 +716,7 @@ export class DomBridge {
       '[jsname="LM4p8e"] [role="button"], [jsname="LM4p8e"] button, [jsaction*="vCaJwf"], [data-first-date-el="true"]',
     );
     for (const chip of existingDateChips) {
-      if (chip.closest('.gtt-native-tags')) {
-        continue;
-      }
-      const label = this.getButtonLabelInfo(chip).combined;
-      if (CLEAR_DATE_LABEL_PATTERN.test(label) || STAR_LABEL_PATTERN.test(label)) {
-        continue;
-      }
-      return chip;
+      if (!this.shouldSkipAsDateTimeDialogButton(chip)) return chip;
     }
 
     // 2. Explicit Date & Time button (mounted when the task card enters edit mode)
@@ -781,7 +776,8 @@ export class DomBridge {
   }
 
   private shouldSkipAsDateTimeDialogButton(btn: HTMLElement): boolean {
-    if (btn.closest('.gtt-native-tags, [data-gtt-native-edit], [data-gtt-native-delete]')) {
+    if (btn.closest('.gtt-native-tags, [data-gtt-native-edit], [data-gtt-native-delete], [data-has-deadline]') ||
+        btn.querySelector('[data-has-deadline]')) {
       return true;
     }
     const jsname = btn.getAttribute('jsname') ?? '';
@@ -789,7 +785,7 @@ export class DomBridge {
       return true;
     }
     const { combined } = this.getButtonLabelInfo(btn);
-    if (STAR_LABEL_PATTERN.test(combined) || CLEAR_DATE_LABEL_PATTERN.test(combined)) {
+    if (STAR_LABEL_PATTERN.test(combined) || CLEAR_DATE_LABEL_PATTERN.test(combined) || DEADLINE_LABEL_PATTERN.test(combined)) {
       return true;
     }
     return false;

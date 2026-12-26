@@ -63,5 +63,8 @@ describe('isDateTimeDialogButtonLabel', () => {
     expect(isDateTimeDialogButtonLabel('Clear date', '')).toBe(false);
     expect(isDateTimeDialogButtonLabel('Добавить в помеченные', '')).toBe(false);
     expect(isDateTimeDialogButtonLabel('Параметры задачи', '')).toBe(false);
+    expect(isDateTimeDialogButtonLabel('Добавить срок', '')).toBe(false);
+    expect(isDateTimeDialogButtonLabel('Срок выполнения', 'Сегодня')).toBe(false);
+    expect(isDateTimeDialogButtonLabel('Change deadline date', 'Tomorrow')).toBe(false);
   });
 });
