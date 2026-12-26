@@ -40,8 +40,14 @@
         <p>
           The <code>https://www.googleapis.com/auth/tasks</code> permission lets TaskTags read
           lists, tasks, and subtasks and apply changes you request. You can edit titles,
-          descriptions, tags, completion status, and dates, move tasks between lists, rename lists,
-          and create or delete lists, tasks, and subtasks.
+          descriptions, tags, completion status, scheduled dates, and deadlines, move tasks between
+          lists, rename lists, and create or delete lists, tasks, and subtasks.
+        </p>
+        <p>
+          TaskTags reads scheduled dates and deadlines separately. When you select or clear a date
+          on a TaskTags card, the extension sends the change to Google Tasks immediately. In the
+          editor, these changes stay in the draft until you create or save the task. TaskTags sends
+          deadlines as calendar dates without a time or time zone.
         </p>
         <p>
           The <code>https://www.googleapis.com/auth/drive.appdata</code> permission lets TaskTags
@@ -174,8 +180,8 @@
             immediately and briefly groups rapid tag changes to the same task before sending them to
             Google. Pending edits stay in tab memory and may be lost if the tab closes before
             sending. To keep boards in sync, the extension shares confirmed updates, including list
-            names and IDs, task IDs, descriptions, and version identifiers, with its own components
-            in other open Google Tasks views in this browser.
+            names and IDs, task IDs, descriptions, scheduled dates, deadlines, and version identifiers,
+            with its own components in other open Google Tasks views in this browser.
           </li>
           <li>
             <strong>Editor drafts.</strong> Unsaved edits stay in tab memory only. Subtask changes
@@ -313,15 +319,15 @@
             Tasks by List, Tasks by Tags, and Task Filter. Each TaskTags board also saves its
             sorting rules and the <strong>Group tasks</strong> preference. Google controls task
             order in its own All Tasks and Starred views. Rules include the filter logic, text you
-            enter in conditions, selected tag names and list IDs, dates, numbers, sort fields,
+            enter in conditions, selected tag names and list IDs, date and deadline conditions, numbers, sort fields,
             directions, order of priority, and the option to hide empty columns. These values may
             contain personal information. They remain until you change or reset them. Unapplied
             edits stay in memory.
           </li>
           <li>
             <strong>Groups within columns.</strong> TaskTags uses the selected sort fields, including
-            tags, to group tasks locally. Group headings can show task titles, list names, tags, dates,
-            star status, and counts. The extension keeps group values and your choice of which groups
+            tags, to group tasks locally. Group headings can show task titles, list names, tags,
+            scheduled dates, deadlines, star status, and counts. The extension keeps group values and your choice of which groups
             to collapse in tab memory until you reload or close the page. Filtering, sorting, and
             grouping change only the display. They do not change your tasks or their order in Google Tasks.
           </li>
