@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { defaultBoardSettings } from '../domain/BoardView';
 import { t } from '../i18n/i18n';
 import { NativeTagRenderer, type NativeTagRendererOptions } from '../integration/NativeTagRenderer';
 import { NATIVE_DELETE, NATIVE_EDIT, type NativeEditHandler } from '../integration/NativeTaskEditButton';
@@ -71,7 +72,7 @@ function setup(onEdit?: NativeEditHandler, tagOptions: NativeTagRendererOptions 
     parentId: '',
     getAttribute: (key: string) => key === 'data-task-id' ? card.dataset.taskId :
       key === 'data-parent-task-id' ? card.parentId : null,
-    classList: { contains: () => false, toggle: vi.fn() },
+    classList: { contains: (_key: string) => false, toggle: vi.fn() },
     closest: (selector: string) => selector.startsWith('.bRcSk') ? parent : null,
     querySelector(selector: string) {
       if (selector === '.NANCWd > .I85i7') return header;
@@ -107,6 +108,47 @@ function setup(onEdit?: NativeEditHandler, tagOptions: NativeTagRendererOptions 
 
 describe('native tag row recovery', () => {
   afterEach(() => vi.unstubAllGlobals());
+
+  it('shows hidden tags in All Tasks without revealing the same task in native Starred or pending deletions', () => {
+    vi.stubGlobal('CSS', {});
+    const settings = defaultBoardSettings();
+    const isDeleted = vi.fn(() => false);
+    const { card, renderer, query } = setup(undefined, {
+      isDeleted,
+      board: {
+        id: 'native', getSettings: () => settings, getQuery: () => '', getTags: () => [], getLists: () => [],
+        onQueryChange: vi.fn(), onApply: vi.fn(),
+      },
+    });
+    const classes = () => {
+      const active = new Set<string>();
+      return {
+        contains: (key: string) => active.has(key),
+        toggle: vi.fn((key: string, show: boolean) => show ? active.add(key) : active.delete(key)),
+      };
+    };
+    const task = { ...card, classList: classes() };
+    const child = {
+      ...card, dataset: { taskId: 'b' }, classList: classes(),
+      getAttribute: (key: string) => key === 'data-parent-task-id' ? 'a' : null,
+      querySelectorAll: () => [],
+    };
+    const starred = { ...card, closest: () => null, classList: classes() };
+    query.mockImplementation(selector => selector === '[data-task-id]' ? [task, child, starred] : []);
+    const hidden = () => [task, child, starred].map(row => row.classList.contains('gtt-native-task-hidden'));
+    renderer.setHiddenTags(new Set(['work']));
+    expect(hidden()).toEqual([true, true, true]);
+    settings.showHiddenTasks = true;
+    renderer.refreshLocale();
+    expect(hidden()).toEqual([false, false, true]);
+    settings.showHiddenTasks = false;
+    renderer.refreshLocale();
+    expect(hidden()).toEqual([true, true, true]);
+    settings.showHiddenTasks = true;
+    isDeleted.mockReturnValue(true);
+    renderer.refreshLocale();
+    expect(hidden()).toEqual([true, true, true]);
+  });
 
   it('rolls back the entire failed tag batch instead of restoring an intermediate override', async () => {
     const onRemoveTag = vi.fn(async () => false);

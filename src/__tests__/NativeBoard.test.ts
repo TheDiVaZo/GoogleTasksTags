@@ -95,10 +95,11 @@ describe('native board filters', () => {
     expect(board.counts.get(column)).toBe(2);
   });
 
-  it('keeps empty columns on request and always respects sidebar exclusions', () => {
+  it.each([false, true])('keeps search and list exclusions with showHiddenTasks=%s', showHiddenTasks => {
     const { state, settings, column, sync, board } = fixture();
     const task = row('Work');
     state.query = 'home';
+    settings.showHiddenTasks = showHiddenTasks;
     settings.hideEmpty = false;
     sync([task]);
     expect(task.element.hasAttribute(hidden)).toBe(true);

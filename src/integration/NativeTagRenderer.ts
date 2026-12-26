@@ -447,13 +447,16 @@ export class NativeTagRenderer {
       }
     }
 
+    // Google can keep Starred mounted alongside All Tasks. Only list columns opt out of tag hiding.
+    const showHiddenInLists = this.options.board?.getSettings().showHiddenTasks;
     const hiddenParentIds = new Set<string>();
     const domTagCounts = new Map<string, number>();
     const rows = new Map<HTMLElement, NativeRow[]>();
 
     for (const taskEl of parentTasks) {
       const taskId = taskEl.getAttribute('data-task-id')?.trim() ?? '';
-      if (this.options.isDeleted?.(taskId, taskEl.closest<HTMLElement>(NATIVE_COLUMN)?.dataset.taskListId)) {
+      const column = taskEl.closest<HTMLElement>(NATIVE_COLUMN);
+      if (this.options.isDeleted?.(taskId, column?.dataset.taskListId)) {
         this.setTaskHidden(taskEl, true);
         continue;
       }
@@ -475,13 +478,14 @@ export class NativeTagRenderer {
       }
 
       const shouldHide =
+        !(showHiddenInLists && column) &&
         this.hiddenTags.size > 0 &&
         tags.some((tag) => this.hiddenTags.has(tag)) &&
         !isEditing;
 
       this.setTaskHidden(taskEl, shouldHide);
-      if (this.board && taskId) {
-        this.collectBoardRow(rows, taskEl, {
+      if (this.board && column && taskId) {
+        this.collectBoardRow(rows, column, taskEl, {
           id: taskId,
           notes: rawNotes,
           tags,
@@ -499,15 +503,16 @@ export class NativeTagRenderer {
       this.removeTagsContainer(subtaskEl);
       const parentId = subtaskEl.getAttribute('data-parent-task-id')?.trim() ?? '';
       const id = subtaskEl.dataset.taskId;
-      const listId = subtaskEl.closest<HTMLElement>(NATIVE_COLUMN)?.dataset.taskListId;
+      const column = subtaskEl.closest<HTMLElement>(NATIVE_COLUMN);
+      const listId = column?.dataset.taskListId;
       if ((parentId && this.options.isDeleted?.(parentId, listId)) || (id && this.options.isDeleted?.(id, listId))) {
         this.setTaskHidden(subtaskEl, true);
         continue;
       }
-      const hidden = parentId.length > 0 && hiddenParentIds.has(parentId);
+      const hidden = !(showHiddenInLists && column) && parentId.length > 0 && hiddenParentIds.has(parentId);
       this.setTaskHidden(subtaskEl, hidden);
-      if (this.board && id && parentId) {
-        this.collectBoardRow(rows, subtaskEl, {
+      if (this.board && column && id && parentId) {
+        this.collectBoardRow(rows, column, subtaskEl, {
           id,
           parentId,
           notes: this.extractDescriptionText(subtaskEl),
@@ -540,11 +545,10 @@ export class NativeTagRenderer {
 
   private collectBoardRow(
     rows: Map<HTMLElement, NativeRow[]>,
+    column: HTMLElement,
     element: HTMLElement,
     fields: Omit<NativeRow, 'element' | 'title'>,
   ): void {
-    const column = element.closest<HTMLElement>(NATIVE_COLUMN);
-    if (!column) return;
     const group = rows.get(column) ?? [];
     group.push({
       ...fields,
