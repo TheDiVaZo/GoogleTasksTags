@@ -1,11 +1,7 @@
 export function isTasksRoute(url: URL = new URL(window.location.href)): boolean {
-  if (url.hostname !== 'tasks.google.com') {
-    return false;
-  }
-  if (url.pathname.startsWith('/embed/fullscreen')) {
-    return true;
-  }
-  return !url.pathname.startsWith('/embed');
+  if (url.origin !== 'https://tasks.google.com') return false;
+  const path = url.pathname.replace(/^\/u\/\d+(?=\/|$)/, '');
+  return /^\/embed\/fullscreen(?:\/|$)/.test(path) || !/^\/embed(?:\/|$)/.test(path);
 }
 
 /**
