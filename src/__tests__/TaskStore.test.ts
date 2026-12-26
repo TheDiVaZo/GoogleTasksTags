@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { TaskStore } from '../data/TaskStore';
+import { BOARDS } from '../domain/BoardDefinitions';
+import { defaultBoardSettings, filterBoardView } from '../domain/BoardView';
 import { TaskGroupingService } from '../domain/TaskGroupingService';
 import type { TaskItem } from '../shared/types';
 
@@ -119,6 +121,38 @@ describe('TaskStore', () => {
     expect(tree[0]?.subtasks.map((s) => s.id)).toEqual(['s1', 's2']);
   });
 
+  it('searches hidden lists, tags and subtasks without changing sidebar choices or revealing pending deletes', () => {
+    const store = new TaskStore();
+    const lists = [{ id: 'list-1', title: 'Visible' }, { id: 'list-2', title: 'Hidden' }];
+    store.replaceAll(lists, [
+      makeTask({ id: 'a', title: 'Visible' }),
+      makeTask({ id: 'b', title: 'Tagged', tags: ['private', 'work'] }),
+      makeTask({ id: 'c', title: 'In list', listId: 'list-2' }),
+      makeTask({ id: 'd', title: 'Both', listId: 'list-2', tags: ['private'], starred: true }),
+      makeTask({ id: 'sub', title: 'Deadline', parent: 'd', listId: 'list-2' }),
+    ]);
+    store.setHiddenTags(new Set(['private']));
+    store.setSidebarListVisibility(lists.map(({ id, title }) => ({ domListId: id, title, visible: id === 'list-1' })));
+    const settings = defaultBoardSettings('search');
+    const matches = (query: string) => filterBoardView(
+      store.getTaskTree(settings.showHiddenTasks), settings, BOARDS.search.systemFilters(query),
+    );
+    expect(matches('').map(m => m.node.task.id)).toEqual(['a', 'b', 'c', 'd']);
+    expect(matches('deadline')).toMatchObject([{ matchedInSubtask: true, node: { task: { id: 'd' } } }]);
+    expect(filterBoardView(store.getTaskTree(true), settings, BOARDS.starred.systemFilters(''))
+      .map(m => m.node.task.id)).toEqual(['d']);
+    settings.filters.children.push({ field: 'tags', operator: 'any', value: ['private'] });
+    expect(matches('').map(m => m.node.task.id)).toEqual(['b', 'd']);
+    expect(matches('in list')).toEqual([]);
+    store.setPendingDelete('list-2', 'd', true);
+    expect(matches('deadline')).toEqual([]);
+    store.setPendingDelete('list-2', 'd', false);
+    expect(matches('deadline')).toHaveLength(1);
+    expect(store.getHiddenTags()).toEqual(new Set(['private']));
+    expect(store.isListHiddenBySidebar('list-2')).toBe(true);
+    expect(store.getTaskTree().map(node => node.task.id)).toEqual(['a']);
+  });
+
   it('mirrors sidebar order and visibility without conflating identical names or reordering the picker', () => {
     const store = new TaskStore();
     const first = { id: 'first', title: 'Work' };
@@ -145,6 +179,7 @@ describe('TaskStore', () => {
     const created = { id: 'new', title: 'New list' };
     store.addList(created);
     expect(store.getVisibleLists()).toEqual([first, second, created]);
+    expect(store.getVisibleLists(true)).toEqual([first, third, second, created]);
     expect(store.getSnapshot().lists).toEqual([third, first, second, created]);
     store.setSidebarListVisibility(null);
     expect(store.getVisibleLists()).toEqual([third, first, second, created]);

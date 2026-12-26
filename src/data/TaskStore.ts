@@ -110,6 +110,7 @@ export class TaskStore {
   private readonly pendingDeletes = new Set<string>();
   private displayTasks?: TaskItem[];
   private sidebarListVisibility: SidebarListVisibilityEntry[] | null = null;
+  private orderedLists: GoogleTaskList[] = [];
   private visibleLists: GoogleTaskList[] = [];
   private readonly hiddenListIds = new Set<string>();
   private hiddenTags = new Set<string>();
@@ -272,13 +273,14 @@ export class TaskStore {
     return matches.length === 1 ? matches[0] : undefined;
   }
 
-  getTaskTree(): TaskTreeNode[] {
+  /** Bypass only sidebar visibility. Pending deletions stay masked even in global search. */
+  getTaskTree(showHiddenTasks = false): TaskTreeNode[] {
     const { tasks } = this.getDisplaySnapshot();
     const hiddenListIds = this.hiddenListIds;
     const hasHiddenLists = hiddenListIds.size > 0;
     const hasHiddenTags = this.hiddenTags.size > 0;
 
-    if (!hasHiddenLists && !hasHiddenTags) {
+    if (showHiddenTasks || (!hasHiddenLists && !hasHiddenTags)) {
       return buildTaskTree(tasks);
     }
 
@@ -295,8 +297,8 @@ export class TaskStore {
     return buildTaskTree(filtered);
   }
 
-  getVisibleLists(): readonly GoogleTaskList[] {
-    return this.visibleLists;
+  getVisibleLists(showHiddenTasks = false): readonly GoogleTaskList[] {
+    return showHiddenTasks ? this.orderedLists : this.visibleLists;
   }
 
   /** Use the same sidebar-to-API mapping for column order, empty lists and task visibility. */
@@ -304,6 +306,7 @@ export class TaskStore {
     this.hiddenListIds.clear();
     const entries = this.sidebarListVisibility;
     if (!entries) {
+      this.orderedLists = this.lists;
       this.visibleLists = this.lists;
       return;
     }
@@ -328,15 +331,16 @@ export class TaskStore {
     match(entry => this.lists.find(list => remaining.has(list.id) && list.title.trim() === entry.title.trim()));
     match(entry => entry.domListId === '~default' ? remaining.values().next().value : undefined);
 
-    this.visibleLists = [];
+    this.orderedLists = [];
     for (const entry of entries) {
       const list = matches.get(entry);
       if (!list) continue;
-      if (entry.visible) this.visibleLists.push(list);
-      else this.hiddenListIds.add(list.id);
+      this.orderedLists.push(list);
+      if (!entry.visible) this.hiddenListIds.add(list.id);
     }
     // Newly created lists can reach the store before Google renders their sidebar entries.
-    this.visibleLists.push(...remaining.values());
+    this.orderedLists.push(...remaining.values());
+    this.visibleLists = this.orderedLists.filter(list => !this.hiddenListIds.has(list.id));
   }
 
   getTaskById(listId: string, taskId: string): TaskItem | undefined {

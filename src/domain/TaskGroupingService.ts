@@ -38,7 +38,7 @@ export class TaskGroupingService {
   ): TagColumnGroup[] {
     const columns = new Map<string | null, { nodes: TaskTreeNode[]; seenTaskKeys: Set<string> }>();
     const keys = (tags: readonly string[]) => includeUntagged && !tags.length ? [null] : tags;
-    // Only the sidebar-visible tree may contribute empty columns. Counts reflect matches.
+    // Only tasks in this board's scope may contribute empty columns. Counts reflect matches.
     for (const { task } of includeEmptyFrom) {
       if (task.parent) continue;
       for (const tag of keys(task.tags)) {

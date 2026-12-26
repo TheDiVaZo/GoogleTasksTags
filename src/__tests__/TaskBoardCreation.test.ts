@@ -45,6 +45,7 @@ function renderBoard(
     tags, status: 'needsAction' as const, position: '1', starred: true,
   };
   store.replaceAll(lists, [task, { ...task, id: 'b', tags: [] }]);
+  const settings = { ...defaultBoardSettings(id), hideEmpty };
   const contexts: TaskCreationContext[] = [];
   const onColumnChange = vi.fn();
   const view = new TaskBoardView({
@@ -55,7 +56,7 @@ function renderBoard(
       contexts.push(context);
     },
     board: {
-      id, getSettings: () => ({ ...defaultBoardSettings(), hideEmpty }),
+      id, getSettings: () => settings,
       getQuery: () => query, getLists: () => lists, getTags: () => order,
       onApply: vi.fn(), onQueryChange: vi.fn(),
     },
@@ -65,7 +66,7 @@ function renderBoard(
     showColumnActions, showQuickDelete: true,
   });
   view.update();
-  return { buttons, contexts, actions, onColumnChange };
+  return { buttons, contexts, actions, onColumnChange, view, store, settings };
 }
 
 function clickCreateButtons(id: BoardId, grouping: BoardGrouping, hideEmpty = true, query = '') {
@@ -81,6 +82,21 @@ describe('task creation buttons', () => {
     expect(clickCreateButtons(boardId, 'lists', false)).toEqual([
       { boardId, listId: 'one' }, { boardId, listId: 'two' },
     ]);
+  });
+
+  it.each(['lists', 'starred'] as const)('restores a hidden column and its creation target on %s', id => {
+    const { buttons, contexts, view, store, settings } = renderBoard(id, 'lists', true, 'Project');
+    store.setHiddenTags(new Set(['Project']));
+    store.setSidebarListVisibility([{ domListId: 'two', title: 'Work', visible: false }]);
+    for (const showHiddenTasks of [false, true, false]) {
+      buttons.length = contexts.length = 0;
+      settings.showHiddenTasks = showHiddenTasks;
+      view.update();
+      expect(buttons).toHaveLength(1);
+      buttons[0]!.dispatchEvent(new Event('click'));
+      expect(contexts).toEqual([showHiddenTasks ? { boardId: id, listId: 'two' } : { boardId: id }]);
+    }
+    expect(store.getVisibleLists().map(list => list.id)).toEqual(['one']);
   });
 
   it('passes the actual tag and leaves the untagged Starred column empty', () => {

@@ -1,7 +1,7 @@
 import type { TaskService } from '../data/TaskService';
 import type { TaskStore } from '../data/TaskStore';
 import { BOARDS, type BoardGrouping } from '../domain/BoardDefinitions';
-import { countFilters, filterBoardView } from '../domain/BoardView';
+import { countFilters, filterBoardView, type BoardSettings } from '../domain/BoardView';
 import { sortColumn } from '../domain/BoardSorting';
 import type { TaskCreationContext } from '../domain/TaskCreation';
 import { TaskGroupingService } from '../domain/TaskGroupingService';
@@ -150,8 +150,8 @@ export class TaskBoardView {
     if (!mounting) this.scroll.capture();
     this.controls.update();
     const { board, store } = this.props;
-    const tree = store.getTaskTree();
     const settings = board.getSettings();
+    const tree = store.getTaskTree(settings.showHiddenTasks);
     const query = board.getQuery();
     const resetScroll = this.lastQuery !== query || this.lastGrouping !== this.display.grouping;
     this.lastQuery = query;
@@ -160,7 +160,7 @@ export class TaskBoardView {
     const expanded = new Set(matches.filter(m => m.matchedInSubtask).map(m => m.node));
     const filtered = !!query.trim() || countFilters(settings.filters) > 0;
     const nodes = matches.map(m => m.node);
-    const columns = this.columns(nodes, tree, settings.hideEmpty, filtered);
+    const columns = this.columns(nodes, tree, settings, filtered);
     const emptyMessage = this.emptyMessage(query.trim(), filtered, tree.length);
 
     if (this.display.grouping !== 'single') {
@@ -237,7 +237,8 @@ export class TaskBoardView {
     return button;
   }
 
-  private columns(nodes: TaskTreeNode[], tree: TaskTreeNode[], hideEmpty: boolean, filtered: boolean): Column[] {
+  private columns(nodes: TaskTreeNode[], tree: TaskTreeNode[], settings: BoardSettings, filtered: boolean): Column[] {
+    const { hideEmpty, showHiddenTasks } = settings;
     const { board, store } = this.props;
     switch (this.display.grouping) {
       case 'single': {
@@ -246,7 +247,7 @@ export class TaskBoardView {
         return [{ key: 'single', title, nodes }];
       }
       case 'lists':
-        return this.groupingService.groupByLists(nodes, store.getVisibleLists(), hideEmpty)
+        return this.groupingService.groupByLists(nodes, store.getVisibleLists(showHiddenTasks), hideEmpty)
           .map(({ list, nodes }) => ({
             key: list.id, title: list.title || t('task.default_list'), nodes,
             target: { ...list, kind: 'list' },
