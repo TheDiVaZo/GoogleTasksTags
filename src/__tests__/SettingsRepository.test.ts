@@ -67,6 +67,28 @@ function mockStorage(initial: SettingsValues = {}) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('board preferences', () => {
+  it('preserves saved date rules and restores distinct deadline rules without enabling native sorting', async () => {
+    const existing = defaultBoardSettings('lists');
+    existing.filters.children.push({ field: 'due', operator: 'today' });
+    existing.sorting.push({ field: 'due', direction: 'desc' });
+    mockStorage({ [BOARD_STORAGE_KEYS.lists]: existing });
+    const page = new BoardStore(vi.fn());
+    await page.start();
+    expect(page.getSettings('lists')).toEqual(existing);
+    const prefs = structuredClone(existing);
+    prefs.filters.children.push({ field: 'deadline', operator: 'between', value: ['2026-12-25', '2027-01-01'] });
+    prefs.sorting.push({ field: 'deadline', direction: 'asc' });
+    prefs.groupBySort = true;
+    await page.apply('lists', prefs);
+    await page.apply('native', prefs);
+    page.stop();
+    const reopened = new BoardStore(vi.fn());
+    await reopened.start();
+    expect(reopened.getSettings('lists')).toEqual(prefs);
+    expect(reopened.getSettings('native')).toEqual({ ...prefs, sorting: [], groupBySort: false });
+    reopened.stop();
+  });
+
   it('renames tags in the latest local filter, updating open boards and skipping unrelated boards', async () => {
     const { values, sendMessage } = mockStorage();
     const page = new BoardStore(vi.fn());

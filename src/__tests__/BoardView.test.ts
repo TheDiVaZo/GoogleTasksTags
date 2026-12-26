@@ -203,10 +203,27 @@ describe('calendar filters', () => {
     }))).toBe(true);
   });
 
+  it('distinguishes scheduled dates and deadlines and excludes completed tasks from overdue', () => {
+    const now = new Date(2025, 11, 28);
+    const dates = { due: '2025-12-29T00:00:00Z', deadline: '2025-12-27' };
+    const late = node('Late', dates);
+    const finished = node('Done', { ...dates, status: 'completed' });
+    const overdue = { field: 'deadline', operator: 'overdue' } as const;
+    const prefs = settings({ field: 'due', operator: 'tomorrow' }, overdue);
+    const matches = compileBoardView(prefs, noSystemFilters, now).matches;
+    expect(matches(late)).toBe(true);
+    expect(matches(finished)).toBe(false);
+    expect(canMatchCompleted(prefs.filters)).toBe(false);
+    expect(canMatchCompleted({ ...overdue, negated: true })).toBe(true);
+    expect(compileBoardView(settings({ ...overdue, negated: true }), noSystemFilters, now).matches(finished)).toBe(true);
+  });
+});
+
+describe.each(['due', 'deadline'] as const)('calendar filters for %s', field => {
   const now = new Date(2025, 11, 28, 23, 30); // Sunday
-  const due = (day: string) => node(day, { due: day + 'T00:00:00.000Z' });
   const days = ['2025-12-22', '2025-12-27', '2025-12-28', '2025-12-29', '2026-01-04', '2026-01-05'];
-  const tasks = [...days.map(due), node('Undated')];
+  const dateField = (day: string) => field === 'due' ? { due: day + 'T00:00:00.000Z' } : { deadline: day };
+  const tasks = [...days.map(day => node(day, dateField(day))), node('Undated')];
   it.each<[FilterCondition['operator'], string[]]>([
     ['today', ['2025-12-28']],
     ['tomorrow', ['2025-12-29']],
@@ -216,25 +233,27 @@ describe('calendar filters', () => {
     ['nextWeek', days.slice(3, 5)],
     ['empty', ['Undated']],
   ])('supports %s by local calendar days with Monday as week start', (operator, expected) => {
-    const matches = applyBoardView(tasks, settings({ field: 'due', operator }), noSystemFilters, now);
+    const condition = { field, operator };
+    expect(isValidCondition(condition)).toBe(true);
+    const matches = applyBoardView(tasks, settings(condition), noSystemFilters, now);
     expect(matches.map(result => result.node.task.title)).toEqual(expected);
   });
 
   it('uses inclusive ranges and strict before/after, even across years', () => {
     const prefs = settings(
-      { field: 'due', operator: 'between', value: ['2025-12-28', '2026-01-04'] },
-      { field: 'due', operator: 'after', value: '2025-12-27' },
-      { field: 'due', operator: 'before', value: '2026-01-05' },
+      { field, operator: 'between', value: ['2025-12-28', '2026-01-04'] },
+      { field, operator: 'after', value: '2025-12-27' },
+      { field, operator: 'before', value: '2026-01-05' },
     );
     expect(applyBoardView(tasks, prefs, noSystemFilters, now).map(result => result.node.task.title)).toEqual(days.slice(2, 5));
   });
 
-  it('interprets update timestamps in the local timezone and due dates as date-only values', () => {
+  it('compares the calendar day to the local day of an update timestamp', () => {
     const prefs = settings(
       { field: 'updated', operator: 'on', value: '2025-12-28' },
-      { field: 'due', operator: 'on', value: '2025-12-28' },
+      { field, operator: 'on', value: '2025-12-28' },
     );
-    const task = node('Local', { due: '2025-12-28T00:00:00.000Z', updated: now.toISOString() });
+    const task = node('Local', { ...dateField('2025-12-28'), updated: now.toISOString() });
     expect(compileBoardView(prefs, noSystemFilters, now).matches(task)).toBe(true);
   });
 });

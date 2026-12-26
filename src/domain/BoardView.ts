@@ -5,11 +5,14 @@ import { compileBoardSort } from './BoardSorting';
 import { TaskSearchService } from './TaskSearchService';
 
 export const SORT_FIELDS = [
-  'title', 'due', 'updated', 'completed', 'list', 'tags', 'tagCount', 'subtaskCount', 'starred',
+  'title', 'due', 'deadline', 'updated', 'completed', 'list', 'tags', 'tagCount', 'subtaskCount', 'starred',
 ] as const;
 
 const TEXT_OPERATORS = ['contains', 'equals', 'startsWith', 'endsWith', 'empty'] as const;
 const DATE_OPERATORS = ['before', 'after', 'between', 'on'] as const;
+const CALENDAR_DAY_OPERATORS = [
+  'today', 'tomorrow', 'yesterday', 'overdue', 'thisWeek', 'nextWeek', ...DATE_OPERATORS, 'empty',
+] as const;
 const COUNT_OPERATORS = ['equals', 'gt', 'lt'] as const;
 
 export const FILTER_OPERATORS = {
@@ -17,7 +20,8 @@ export const FILTER_OPERATORS = {
   notes: TEXT_OPERATORS,
   tags: ['any', 'all', 'empty'],
   list: ['any'],
-  due: ['today', 'tomorrow', 'yesterday', 'overdue', 'thisWeek', 'nextWeek', ...DATE_OPERATORS, 'empty'],
+  due: CALENDAR_DAY_OPERATORS,
+  deadline: CALENDAR_DAY_OPERATORS,
   status: ['needsAction', 'completed'],
   starred: ['yes', 'no'],
   subtasks: ['any', 'empty', 'allCompleted', 'unfinished'],
@@ -163,8 +167,12 @@ export function countFilters(expr: FilterExpression): number {
   return expr.children.reduce((total, child) => total + countFilters(child), 0);
 }
 
+function isCalendarDayField(field: string) {
+  return field === 'due' || field === 'deadline';
+}
+
 export function usesTaskDates(settings: BoardSettings): boolean {
-  const isDate = (field: string) => field === 'due' || field === 'updated' || field === 'completed';
+  const isDate = (field: string) => isCalendarDayField(field) || field === 'updated' || field === 'completed';
   const usesDate = (expr: FilterExpression): boolean =>
     'field' in expr ? isDate(expr.field) : expr.children.some(usesDate);
   return settings.sorting.some(rule => isDate(rule.field)) || usesDate(settings.filters);
@@ -181,7 +189,7 @@ export function canMatchCompleted(expr: FilterExpression, inverted = false): boo
     return (expr.operator === 'and') !== negated ? expr.children.every(possible) : expr.children.some(possible);
   }
   if (expr.field === 'status') return (expr.operator === 'completed') !== negated;
-  if (expr.field === 'due' && expr.operator === 'overdue') return negated;
+  if (isCalendarDayField(expr.field) && expr.operator === 'overdue') return negated;
   return true;
 }
 
@@ -256,10 +264,11 @@ function compileCondition(
         return count === value;
       };
     case 'due':
+    case 'deadline':
     case 'completed':
     case 'updated':
       return ({ node: { task } }) => {
-        const date = field === 'due' ? extractYmdFromDue(task.due) : localDay(task[field]);
+        const date = isCalendarDayField(field) ? extractYmdFromDue(task[field]) : localDay(task[field]);
         if (operator === 'empty') return !date;
         if (!date) return false;
         switch (operator) {

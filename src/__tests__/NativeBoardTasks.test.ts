@@ -1,6 +1,6 @@
 import { BOARDS } from '../domain/BoardDefinitions';
 import { describe, expect, it } from 'vitest';
-import { compileBoardView, defaultBoardSettings } from '../domain/BoardView';
+import { compileBoardView, defaultBoardSettings, usesTaskDates } from '../domain/BoardView';
 import { NativeBoardTasks, type NativeRow } from '../integration/NativeBoardTasks';
 import type { TaskItem } from '../shared/types';
 
@@ -22,6 +22,21 @@ function task(id: string, fields: Partial<TaskItem> = {}): TaskItem {
 }
 
 describe('native board projection', () => {
+  it('checks nested deadline filters against the latest snapshot while honoring native completion', () => {
+    const prefs = defaultBoardSettings('native');
+    prefs.filters.children.push({ operator: 'and', children: [{ field: 'deadline', operator: 'overdue' }] });
+    expect(usesTaskDates(prefs)).toBe(true);
+    const view = compileBoardView(prefs, BOARDS.native.systemFilters(''), new Date(2026, 11, 25));
+    const index = new NativeBoardTasks();
+    const parent = task('item', { deadline: '2026-12-24', due: '2026-12-26' });
+    const matches = (completed: boolean) => view.matches(index.cards([row('item', { completed })], list)[0]!.node);
+    index.update({ tasks: [parent], lists: [list], lastSyncedAt: 1 });
+    expect(matches(false)).toBe(true);
+    expect(matches(true)).toBe(false);
+    index.update({ tasks: [{ ...parent, deadline: undefined }], lists: [list], lastSyncedAt: 2 });
+    expect(matches(false)).toBe(false);
+  });
+
   it('updates late star changes by API id and ignores unmounted or unchanged rows', () => {
     const index = new NativeBoardTasks();
     const parent = task('item', { starred: true });

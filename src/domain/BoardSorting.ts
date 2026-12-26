@@ -35,7 +35,8 @@ function sortValue(
       if (columnTag !== undefined) tags.delete(columnTag);
       return tags.size ? [...tags].sort(compareTags) : null;
     }
-    case 'due': return extractYmdFromDue(task.due);
+    case 'due':
+    case 'deadline': return extractYmdFromDue(task[field]);
     case 'updated':
     case 'completed': {
       if (grouped) return localDay(task[field]);

@@ -17,9 +17,11 @@ function groupLabel({ field, value }: SortGroupValue, columnTag?: string): Group
       if (Array.isArray(value) && value.length) return { text: value.join(', '), tags: value };
       return { text: t(columnTag ? 'group.noOtherTags' : 'starred.untagged'), icon: Icons.labelTag(16) };
     case 'due':
+    case 'deadline':
     case 'updated':
     case 'completed': {
       const date = typeof value === 'string' ? formatDueDate(value, 'long')?.label : undefined;
+      if (field === 'deadline') return { text: date ?? t('group.noDeadline'), icon: Icons.deadline(16) };
       if (field === 'updated') return { text: date ?? t('group.noUpdated'), icon: Icons.schedule(16) };
       if (field === 'completed') return { text: date ?? t('group.noCompleted'), icon: Icons.tasks(16) };
       return { text: date ?? t('group.noDue'), icon: Icons.calendar(16) };

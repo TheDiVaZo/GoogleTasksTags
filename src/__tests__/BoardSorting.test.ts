@@ -71,6 +71,21 @@ describe('sorting and grouping by tags', () => {
 });
 
 describe('column groups', () => {
+  it('groups equal deadlines, keeps undated tasks last in either direction and honors the scheduled date separately', () => {
+    const first = row('A', { deadline: '2026-12-31', due: '2026-12-03' });
+    const same = row('B', { deadline: '2026-12-31', due: '2026-12-02', status: 'completed' });
+    const next = row('C', { deadline: '2027-01-01', due: '2026-12-01' });
+    const missing = row('D', { due: '2026-12-01' });
+    const tasks = [missing, next, first, same];
+    const prefs = by('deadline');
+    const { groups } = sortColumn(tasks, prefs);
+    expect(groups?.map(group => group.nodes)).toEqual([[first, same], [next], [missing]]);
+    expect(groups?.map(group => group.values[0]?.value)).toEqual(['2026-12-31', '2027-01-01', null]);
+    prefs.sorting[0]!.direction = 'desc';
+    expect(sortColumn(tasks, prefs).nodes).toEqual([next, first, same, missing]);
+    expect(sortColumn(tasks, by('deadline', 'due')).nodes).toEqual([same, first, next, missing]);
+  });
+
   it('leaves the column flat without an enabled switch and at least one rule', () => {
     const tasks = [row('B'), row('A')];
     expect(sortColumn(tasks, by())).toEqual({ nodes: tasks });
