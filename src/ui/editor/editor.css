@@ -218,7 +218,18 @@ dialog.gtt-editor.gtt-editor-confirm {
   .gtt-editor .gtt-editor-error { flex-wrap: wrap; }
 }
 
-@media (max-width: 420px) {
-  .gtt-editor-row .gtt-due-chip { margin-inline: 2px; padding-inline: 5px; }
-  .gtt-editor-row .gtt-due-chip svg { display: none; }
+@media (max-width: 620px) {
+  /* Keep room for the subtask title, both dates and their identifying icons. */
+  .gtt-editor .gtt-editor-row:has(.gtt-due-chip) {
+    flex-wrap: wrap;
+    padding-block-end: 4px;
+    row-gap: 0;
+  }
+  .gtt-editor-row:has(.gtt-due-chip)::before {
+    content: "";
+    order: 1;
+    flex: 0 0 100%;
+  }
+  .gtt-editor-row .gtt-due-chip { order: 2; margin-inline: 2px; padding-inline: 5px; }
+  .gtt-editor-row .gtt-due-chip:first-of-type { margin-inline-start: 36px; }
 }

@@ -2,12 +2,14 @@ import { TagParser } from '../../domain/TagParser';
 import type { TaskDraft } from '../../domain/TaskEditorDraft';
 import { i18n, t } from '../../i18n/i18n';
 import type { GoogleTaskList } from '../../shared/types';
+import { formatDueDate } from '../dateUtils';
+import { taskDateIcons, type TaskDateField, updateDateHighlight } from '../DueDateChip';
 import { Icons } from '../icons';
 import { bindTagColor } from '../tagColors';
 import { button, element } from './ModalManager';
 
 interface Property {
-  key: 'status' | 'list' | 'tags' | 'due' | 'updated';
+  key: 'status' | 'list' | 'tags' | TaskDateField | 'updated';
   source: 'api' | 'description' | 'readonly';
   icon: (size: number) => SVGSVGElement;
   parentOnly?: boolean;
@@ -16,7 +18,7 @@ interface Property {
 
 export class TaskProperties {
   readonly element = element('dl', 'gtt-editor-properties');
-  private readonly date = element('input', 'gtt-editor-date');
+  private readonly dates: HTMLInputElement[] = [];
   private readonly tags?: TagField;
 
   constructor(
@@ -42,7 +44,8 @@ export class TaskProperties {
         key: 'tags', source: 'description', icon: Icons.labelTag, parentOnly: true,
         render: () => this.tags!.element,
       },
-      { key: 'due', source: 'api', icon: Icons.calendar, render: () => this.dateField() },
+      { key: 'due', source: 'api', icon: taskDateIcons.due, render: () => this.dateField('due') },
+      { key: 'deadline', source: 'api', icon: taskDateIcons.deadline, render: () => this.dateField('deadline') },
       { key: 'updated', source: 'readonly', icon: Icons.schedule, render: () => this.updatedField() },
     ];
     for (const field of properties) {
@@ -63,7 +66,7 @@ export class TaskProperties {
   get hasPendingTag(): boolean { return !!this.tags?.input.value.trim(); }
   refreshTags(): void { this.tags?.refresh(); }
   closePopup(): boolean { return this.tags?.closePopup() ?? false; }
-  flush(): boolean { return this.date.reportValidity() && (this.tags?.flush() ?? true); }
+  flush(): boolean { return this.dates.every(input => input.reportValidity()) && (this.tags?.flush() ?? true); }
 
   private select(key: 'list' | 'status', entries: readonly GoogleTaskList[]): HTMLElement {
     const wrap = element('div', 'gtt-editor-select');
@@ -81,6 +84,7 @@ export class TaskProperties {
       else {
         this.draft.status = select.value === 'completed' ? 'completed' : 'needsAction';
         wrap.classList.toggle('is-complete', this.draft.status === 'completed');
+        for (const input of this.dates) this.highlightDate(input);
       }
       this.onChange();
     });
@@ -88,26 +92,32 @@ export class TaskProperties {
     return wrap;
   }
 
-  private dateField(): HTMLElement {
+  private highlightDate(input: HTMLInputElement): void {
+    updateDateHighlight(input, formatDueDate(input.value), this.draft.status === 'completed');
+  }
+
+  private dateField(field: TaskDateField): HTMLElement {
     const wrap = element('div', 'gtt-editor-date-field');
-    const input = this.date;
+    const input = element('input', 'gtt-editor-date');
+    this.dates.push(input);
     input.type = 'date';
     input.min = '0001-01-01';
     input.max = '9999-12-31';
-    input.value = this.draft.due;
-    input.setAttribute('aria-label', t('board.field.due'));
-    const empty = element('span', 'gtt-editor-date-empty', t('editor.due.empty'));
+    input.value = this.draft[field];
+    input.setAttribute('aria-label', t('board.field.' + field));
+    const empty = element('span', 'gtt-editor-date-empty', t('editor.' + field + '.empty'));
     const refresh = () => {
       empty.hidden = !!input.value || input.validity.badInput;
       clear.hidden = !empty.hidden;
+      this.highlightDate(input);
     };
     const update = () => {
       refresh();
-      if (input.validity.valid) this.draft.due = input.value;
+      if (input.validity.valid) this.draft[field] = input.value;
       this.onChange();
     };
     input.addEventListener('input', update);
-    const clear = button('gtt-editor-clear', t('editor.due.clear'), () => {
+    const clear = button('gtt-editor-clear', t('editor.' + field + '.clear'), () => {
       input.value = '';
       update();
       input.focus();

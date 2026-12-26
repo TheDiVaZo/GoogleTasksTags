@@ -8,9 +8,9 @@ import type {
   TaskItem,
   TaskTreeNode,
 } from '../shared/types';
-import { createDueChip } from './DueDateChip';
+import { createTaskDateChip, TASK_DATE_FIELDS, taskDateIcons, type TaskDateField } from './DueDateChip';
 import { bindTagColor } from './tagColors';
-import { openDueDatePickerPopup } from './DueDatePicker';
+import { openTaskDatePicker } from './DueDatePicker';
 import { renderHighlightedText } from './highlight';
 import { Icons } from './icons';
 import { openListPickerPopup } from './ListPicker';
@@ -36,8 +36,8 @@ export interface TaskCardProps {
 
 /**
  * Task card shared by the search view and boards grouped by list or tag.
- * Renders parent task, interactive tag chips, clickable list badge, due date chip, action toolbar,
- * floating due-date/tag/list picker popups, inline subtask creation form, and nested subtasks.
+ * Renders parent task, interactive tag chips, list badge, date and deadline, action toolbar,
+ * floating date/tag/list pickers, inline subtask creation form, and nested subtasks.
  */
 export class TaskCard {
   constructor(private readonly props: TaskCardProps) {}
@@ -130,7 +130,7 @@ export class TaskCard {
       row.appendChild(checkBtn);
     }
 
-    // 2. Main content block (title, description, tags, due chip, list badge)
+    // 2. Main content block (title, description, tags, dates, list badge)
     const content = document.createElement('div');
     content.className = 'gtt-task-content';
 
@@ -152,18 +152,30 @@ export class TaskCard {
     const count = parseAttachmentNotes(task.notes).attachments.length;
     if (count) metaRow.appendChild(attachmentBadge(count, trigger => this.props.onEdit(task, trigger)));
 
-    // Due date pill
-    const dueBtn = createDueChip('button', task.due, isCompleted);
-    if (dueBtn) {
-      dueBtn.type = 'button';
-      dueBtn.title = t('task.due.edit_title');
-      if (capabilities.canSetDueDate) {
-        dueBtn.addEventListener('click', (event) => {
+    const actions = document.createElement('div');
+    actions.className = 'gtt-task-actions';
+    for (const field of TASK_DATE_FIELDS) {
+      const editable = field === 'due' ? capabilities.canSetDueDate : capabilities.canSetDeadline;
+      const chip = createTaskDateChip(editable ? 'button' : 'time', field, task[field], isCompleted);
+      if (chip) metaRow.appendChild(chip);
+      if (!editable) continue;
+
+      const action = document.createElement('button');
+      action.className = 'gtt-icon-btn';
+      action.dataset.dateField = field;
+      action.title = t('task.' + field + (chip ? '.edit_title' : '.set_title'));
+      action.setAttribute('aria-label', chip ? action.title : t('task.' + field + '.set_aria'));
+      action.appendChild(taskDateIcons[field](17));
+      actions.appendChild(action);
+      for (const trigger of [action, chip]) {
+        if (!trigger) continue;
+        trigger.setAttribute('type', 'button');
+        trigger.setAttribute('aria-haspopup', 'dialog');
+        trigger.addEventListener('click', event => {
           event.stopPropagation();
-          this.toggleDuePopover(row, dueBtn, task);
+          this.toggleDatePopover(row, trigger, task, field);
         });
       }
-      metaRow.appendChild(dueBtn);
     }
 
     // Source list badge (parent tasks only, always present before tag chips, opens ListPicker)
@@ -247,24 +259,7 @@ export class TaskCard {
 
     row.appendChild(content);
 
-    // 3. Actions toolbar
-    const actions = document.createElement('div');
-    actions.className = 'gtt-task-actions';
-
-    if (capabilities.canSetDueDate) {
-      const dueActionBtn = document.createElement('button');
-      dueActionBtn.type = 'button';
-      dueActionBtn.className = 'gtt-icon-btn';
-      dueActionBtn.title = t('task.due.set_title');
-      dueActionBtn.setAttribute('aria-label', t('task.due.set_aria'));
-      dueActionBtn.appendChild(Icons.calendar(17));
-      dueActionBtn.addEventListener('click', (event) => {
-        event.stopPropagation();
-        this.toggleDuePopover(row, dueActionBtn, task);
-      });
-      actions.appendChild(dueActionBtn);
-    }
-
+    // 3. Remaining actions
     if (!isSubtask && capabilities.canAddSubtask && onRequestAddSubtask) {
       const addSubBtn = document.createElement('button');
       addSubBtn.type = 'button';
@@ -335,29 +330,31 @@ export class TaskCard {
     return row;
   }
 
-  private toggleDuePopover(row: HTMLElement, anchor: HTMLElement, task: TaskItem): void {
+  private toggleDatePopover(row: HTMLElement, anchor: HTMLElement, task: TaskItem, field: TaskDateField): void {
     const { columnKey, capabilities, taskService, onNotify } = this.props;
     const card = row.closest<HTMLElement>('.gtt-task-card') ?? row;
     const isDark = card.closest('.gtt-theme-dark') !== null;
 
-    const handle = openDueDatePickerPopup({
-      anchorKey: `due:${columnKey}:${task.id}`,
+    const handle = openTaskDatePicker({
+      field,
+      anchorKey: `${field}:${columnKey}:${task.id}`,
       triggerEl: anchor,
-      currentDue: task.due,
-      canOpenNativeDateTime: capabilities.canOpenNativeDateTime,
+      currentDate: task[field],
       isDark,
-      onSelectDueDate: async (dateYmd) => {
-        const res = await taskService.setDueDate(task, dateYmd);
+      onSelect: async (dateYmd) => {
+        const res = field === 'deadline'
+          ? await taskService.setDeadline(task, dateYmd)
+          : await taskService.setDueDate(task, dateYmd);
         if (!res.ok && res.message) {
           onNotify(res.message, 'error');
         }
       },
-      onOpenNativeDateTime: async () => {
+      onOpenNativeDateTime: field === 'due' && capabilities.canOpenNativeDateTime ? async () => {
         const res = await taskService.openNativeDateTime(task);
         if (res.message) {
           onNotify(res.message, res.ok ? 'info' : 'error');
         }
-      },
+      } : undefined,
       onClose: () => {
         delete card.dataset.gttPickerOpen;
       },

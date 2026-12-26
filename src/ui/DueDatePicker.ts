@@ -1,5 +1,6 @@
 import { t } from '../i18n/i18n';
 import { addDaysYmd, extractYmdFromDue } from './dateUtils';
+import { taskDateIcons, type TaskDateField } from './DueDateChip';
 import { Icons } from './icons';
 import {
   closeOtherFloatingPopups,
@@ -7,75 +8,61 @@ import {
   registerFloatingPopup,
 } from './popupManager';
 
-export interface DueDatePickerOptions {
+interface TaskDatePickerOptions {
+  field: TaskDateField;
   anchorKey: string;
   triggerEl: HTMLElement;
-  currentDue?: string;
-  canOpenNativeDateTime: boolean;
+  currentDate?: string;
   isDark: boolean;
-  onSelectDueDate: (dateYmd: string | null) => void | Promise<void>;
-  onOpenNativeDateTime: () => void | Promise<void>;
+  onSelect: (dateYmd: string | null) => void | Promise<void>;
+  onOpenNativeDateTime?: () => void | Promise<void>;
   onClose?: () => void;
 }
 
-export interface DueDatePickerHandle {
+interface TaskDatePickerHandle {
   readonly element: HTMLElement;
   readonly anchorKey: string;
   close: () => void;
 }
 
-interface ActiveDuePickerState {
-  anchorKey: string;
-  element: HTMLElement;
-  close: () => void;
-}
+let activePicker: TaskDatePickerHandle | null = null;
 
-let activeDuePicker: ActiveDuePickerState | null = null;
-
-export function closeActiveDueDatePicker(): void {
-  activeDuePicker?.close();
-}
-
-export function syncActiveDueDatePickerTheme(isDark: boolean): void {
-  if (!activeDuePicker) {
-    return;
-  }
-  activeDuePicker.element.classList.toggle('gtt-theme-dark', isDark);
-  activeDuePicker.element.classList.toggle('gtt-theme-light', !isDark);
-}
-
-const duePopupController: FloatingPopupController = {
-  close: closeActiveDueDatePicker,
-  syncTheme: syncActiveDueDatePickerTheme,
+const datePopupController: FloatingPopupController = {
+  close: () => activePicker?.close(),
+  syncTheme: isDark => {
+    activePicker?.element.classList.toggle('gtt-theme-dark', isDark);
+    activePicker?.element.classList.toggle('gtt-theme-light', !isDark);
+  },
 };
 
-registerFloatingPopup(duePopupController);
+registerFloatingPopup(datePopupController);
 
 /**
- * Opens a floating Material 3 due-date picker popup mounted on `document.body` (`position: fixed`),
- * anchored to the clicked calendar button or due-date chip.
+ * The scheduled date and the deadline share one floating picker anchored to a button or chip.
  * Mounting on `document.body` prevents clipping inside scrollable `.gtt-column-body` containers
  * and automatically flips above the trigger near the bottom of the viewport.
  */
-export function openDueDatePickerPopup(options: DueDatePickerOptions): DueDatePickerHandle | null {
+export function openTaskDatePicker(options: TaskDatePickerOptions): TaskDatePickerHandle | null {
   const wasSameAnchor =
-    activeDuePicker !== null &&
-    activeDuePicker.element.isConnected &&
-    activeDuePicker.anchorKey === options.anchorKey;
+    activePicker?.element.isConnected && activePicker.anchorKey === options.anchorKey;
 
-  closeActiveDueDatePicker();
-  closeOtherFloatingPopups(duePopupController);
+  activePicker?.close();
+  closeOtherFloatingPopups(datePopupController);
   if (wasSameAnchor) {
     return null;
   }
 
   const popover = document.createElement('div');
+  const heading = options.field === 'deadline'
+    ? t(options.currentDate ? 'task.deadline.edit_title' : 'task.deadline.set_title')
+    : t('date.picker.title');
   popover.className = options.isDark
     ? 'gtt-due-popover gtt-theme-dark'
     : 'gtt-due-popover gtt-theme-light';
   popover.dataset.gttDuePicker = 'true';
+  popover.dataset.dateField = options.field;
   popover.setAttribute('role', 'dialog');
-  popover.setAttribute('aria-label', t('date.picker.title'));
+  popover.setAttribute('aria-label', heading);
 
   const stopBubble = (event: Event): void => {
     event.stopPropagation();
@@ -198,8 +185,8 @@ export function openDueDatePickerPopup(options: DueDatePickerOptions): DueDatePi
     }
     closed = true;
     cleanupListeners();
-    if (activeDuePicker?.element === popover) {
-      activeDuePicker = null;
+    if (activePicker?.element === popover) {
+      activePicker = null;
     }
     options.triggerEl.removeAttribute('aria-expanded');
     popover.remove();
@@ -212,7 +199,7 @@ export function openDueDatePickerPopup(options: DueDatePickerOptions): DueDatePi
 
   const title = document.createElement('div');
   title.className = 'gtt-popover-title';
-  title.textContent = t('date.picker.title');
+  title.append(taskDateIcons[options.field](16), heading);
   header.appendChild(title);
 
   const closeBtn = document.createElement('button');
@@ -246,7 +233,7 @@ export function openDueDatePickerPopup(options: DueDatePickerOptions): DueDatePi
     btn.textContent = preset.label;
     btn.addEventListener('click', () => {
       close();
-      void options.onSelectDueDate(preset.ymd);
+      void options.onSelect(preset.ymd);
     });
     quickRow.appendChild(btn);
   }
@@ -259,11 +246,15 @@ export function openDueDatePickerPopup(options: DueDatePickerOptions): DueDatePi
   const dateInput = document.createElement('input');
   dateInput.type = 'date';
   dateInput.className = 'gtt-date-input';
-  dateInput.value = extractYmdFromDue(options.currentDue) ?? '';
+  dateInput.setAttribute('aria-label', t('board.field.' + options.field));
+  dateInput.min = '0001-01-01';
+  dateInput.max = '9999-12-31';
+  dateInput.value = extractYmdFromDue(options.currentDate) ?? '';
   dateInput.addEventListener('change', () => {
+    if (!dateInput.reportValidity()) return;
     const value = dateInput.value || null;
     close();
-    void options.onSelectDueDate(value);
+    void options.onSelect(value);
   });
   dateInput.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') {
@@ -279,7 +270,8 @@ export function openDueDatePickerPopup(options: DueDatePickerOptions): DueDatePi
   const footer = document.createElement('div');
   footer.className = 'gtt-popover-footer';
 
-  if (options.canOpenNativeDateTime) {
+  const openNativeDateTime = options.onOpenNativeDateTime;
+  if (openNativeDateTime) {
     const nativeTimeBtn = document.createElement('button');
     nativeTimeBtn.type = 'button';
     nativeTimeBtn.className = 'gtt-btn gtt-btn-text';
@@ -289,19 +281,20 @@ export function openDueDatePickerPopup(options: DueDatePickerOptions): DueDatePi
     nativeTimeBtn.appendChild(span);
     nativeTimeBtn.addEventListener('click', () => {
       close();
-      void options.onOpenNativeDateTime();
+      void openNativeDateTime();
     });
     footer.appendChild(nativeTimeBtn);
   }
 
-  if (options.currentDue) {
+  if (options.currentDate) {
     const clearBtn = document.createElement('button');
     clearBtn.type = 'button';
     clearBtn.className = 'gtt-btn gtt-btn-text gtt-btn-danger-text';
     clearBtn.textContent = t('date.picker.clear');
+    clearBtn.setAttribute('aria-label', t('editor.' + options.field + '.clear'));
     clearBtn.addEventListener('click', () => {
       close();
-      void options.onSelectDueDate(null);
+      void options.onSelect(null);
     });
     footer.appendChild(clearBtn);
   }
@@ -314,7 +307,7 @@ export function openDueDatePickerPopup(options: DueDatePickerOptions): DueDatePi
   positionPopup();
   options.triggerEl.setAttribute('aria-expanded', 'true');
 
-  activeDuePicker = {
+  activePicker = {
     anchorKey: options.anchorKey,
     element: popover,
     close,
@@ -331,9 +324,5 @@ export function openDueDatePickerPopup(options: DueDatePickerOptions): DueDatePi
     }
   });
 
-  return {
-    element: popover,
-    anchorKey: options.anchorKey,
-    close,
-  };
+  return activePicker;
 }

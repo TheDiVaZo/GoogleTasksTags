@@ -832,6 +832,7 @@ button.gtt-attachment-badge:focus-visible { outline: 2px solid currentColor; out
 .gtt-due-chip {
   display: inline-flex;
   align-items: center;
+  white-space: nowrap;
   gap: 4px;
   padding: 2px 8px;
   border: 1px solid var(--gtt-border);
@@ -847,7 +848,8 @@ button.gtt-due-chip {
   transition: background-color 120ms ease, border-color 120ms ease;
 }
 
-button.gtt-due-chip:hover {
+button.gtt-due-chip:hover,
+button.gtt-due-chip:focus-visible {
   background-color: var(--gtt-hover-bg);
 }
 
@@ -1413,7 +1415,7 @@ button.gtt-due-chip:hover {
   color: var(--gtt-star-active);
 }
 
-/* Floating due date popover mounted on document.body */
+/* Floating calendar for scheduled dates and deadlines */
 .gtt-due-popover {
   position: fixed;
   top: 0;
@@ -1445,6 +1447,12 @@ button.gtt-due-chip:hover {
   font-size: 12px;
   font-weight: 600;
   color: var(--gtt-text-muted);
+}
+
+.gtt-due-popover .gtt-popover-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .gtt-popover-quick {

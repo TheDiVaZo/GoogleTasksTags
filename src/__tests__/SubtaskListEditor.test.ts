@@ -113,6 +113,27 @@ describe('subtask due dates in the parent editor', () => {
     expect(date()?.textContent).toBe(t('date.yesterday'));
     expect(date()?.className).not.toContain('gtt-due-overdue');
   });
+
+  it('distinguishes scheduled dates and deadlines, even when both fall on the same day', () => {
+    const { editor, child, row } = render(addDaysYmd(0));
+    const dates = () => row().filter(part => part.tag === 'time');
+    child.deadline = child.due;
+    editor.refresh();
+    expect(dates().map(part => part.attrs.get('data-date-field'))).toEqual(['due', 'deadline']);
+    expect(dates()[0]!.attrs.get('aria-label')).toContain(t('board.field.due'));
+    expect(dates()[1]!.attrs.get('aria-label')).toContain(t('board.field.deadline'));
+    expect(dates().every(part => part.className.includes('gtt-due-today'))).toBe(true);
+
+    child.deadline = addDaysYmd(-1);
+    editor.refresh();
+    expect(dates()[0]!.className).toContain('gtt-due-today');
+    expect(dates()[1]!.className).toContain('gtt-due-overdue');
+    row()[1]!.click();
+    expect(dates().map(part => part.className)).toEqual(['gtt-due-chip', 'gtt-due-chip']);
+    child.due = '';
+    editor.refresh();
+    expect(dates().map(part => part.dateTime)).toEqual([child.deadline]);
+  });
 });
 
 describe('subtask reordering in the parent editor', () => {

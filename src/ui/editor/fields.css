@@ -113,6 +113,32 @@
   position: absolute;
   inset-inline-start: 8px;
   pointer-events: none;
+  white-space: nowrap;
+}
+
+.gtt-editor .gtt-editor-date {
+  position: relative;
+  width: 152px;
+}
+
+.gtt-editor .gtt-editor-date:has(+ .gtt-editor-date-empty[hidden]) {
+  background-color: color-mix(in srgb, currentColor 6%, transparent);
+  border-radius: 16px;
+}
+
+.gtt-editor .gtt-editor-date.gtt-due-overdue { color: var(--gtt-danger); }
+.gtt-editor .gtt-editor-date.gtt-due-today { color: var(--gtt-accent); }
+
+/* The full empty prompt opens the native calendar, including its text. */
+.gtt-editor .gtt-editor-date:has(+ .gtt-editor-date-empty:not([hidden]))::-webkit-calendar-picker-indicator {
+  position: absolute;
+  inset: 0;
+  width: auto;
+  height: auto;
+  margin: 0;
+  background-position: right 8px center;
+  background-size: 15px;
+  background-repeat: no-repeat;
 }
 
 .gtt-editor .gtt-editor-date:focus + .gtt-editor-date-empty,

@@ -79,6 +79,14 @@ export const Icons = {
     );
   },
 
+  deadline(size = 18): SVGSVGElement {
+    return createSvg(
+      'M20.7 9.7a9 9 0 1 1-6.4-6.4M17.3 11a5.4 5.4 0 1 1-4.3-4.3' +
+      'M13.5 12a1.5 1.5 0 1 1-1.5-1.5M12 12l6.3-6.3M17.5 6.5V4.4L20 2v2h2l-2.4 2.5z',
+      size, { fill: 'none', stroke: 'currentColor', 'stroke-width': '1.8', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' },
+    );
+  },
+
   calendar(size = 18): SVGSVGElement {
     return createSvg(
       'M19 4h-1V2h-2v2H8V2H6v2H5c-1.11 0-1.99.9-1.99 2L3 20a2 2 0 0 0 2 2h14c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 16H5V10h14v10zm0-12H5V6h14v2z',

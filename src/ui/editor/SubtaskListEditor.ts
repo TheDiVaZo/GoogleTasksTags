@@ -1,7 +1,7 @@
 import { moveSubtask, newSubtask, type TaskDraft } from '../../domain/TaskEditorDraft';
 import { t } from '../../i18n/i18n';
 import { attachmentBadge } from '../AttachmentBadge';
-import { createDueChip } from '../DueDateChip';
+import { createTaskDateChip, TASK_DATE_FIELDS } from '../DueDateChip';
 import { Icons } from '../icons';
 import { bindSubtaskReorder, createGrip } from '../tabReorder';
 import { button, element } from './ModalManager';
@@ -146,8 +146,10 @@ export class SubtaskListEditor {
     } else {
       const count = item.attachments.length + item.pendingFiles.length;
       if (count) row.append(attachmentBadge(count, () => this.onEdit(item, true)));
-      const due = createDueChip('time', item.due, done);
-      if (due) row.append(due);
+      for (const field of TASK_DATE_FIELDS) {
+        const chip = createTaskDateChip('time', field, item[field], done);
+        if (chip) row.append(chip);
+      }
       row.append(
         button('gtt-editor-icon', t('editor.editSubtask'), () => this.onEdit(item), Icons.edit(16)),
         button('gtt-editor-icon gtt-editor-delete', t('task.delete.subtask'), () => {
