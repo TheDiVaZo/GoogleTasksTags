@@ -127,9 +127,9 @@
           <strong>Replace the original board</strong> under <strong>Tabs → Starred</strong> to use
           Google’s Starred view. The extension reads star status from the All Tasks page DOM and uses
           Google’s controls there when you add or remove a star. A task you create with a star can
-          appear on the TaskTags Starred board while Google is still loading its card. The same
-          list and tag visibility settings apply as on other TaskTags boards. This feature
-          requires no additional OAuth permissions.
+          appear on the TaskTags Starred board while Google is still loading its card. If Google
+          omits a hidden list from the page, TaskTags may be unable to detect stars on tasks in
+          that list. This feature requires no additional OAuth permissions.
         </p>
         <p>
           When the interface language is set to <strong>Auto</strong>, the extension
@@ -253,6 +253,15 @@
             control the separate catalog of tag names.
           </li>
           <li>
+            <strong>Showing hidden tasks.</strong> On TaskTags boards, <strong>Show hidden tasks</strong>
+            includes tasks from unchecked lists and tasks with unchecked tags, even when the search
+            box is empty. In Google’s All Tasks view, <strong>Show tasks with hidden tags</strong>
+            applies only to lists Google displays. These options leave the sidebar checkboxes
+            unchanged. Other filters still apply, and archived tasks stay excluded. TaskTags saves
+            this choice with each board’s filters and syncs it through Drive when authorized.
+            Only Task Filter has it on by default.
+          </li>
+          <li>
             <strong>Search box.</strong> Each view keeps its search text in page memory while you
             switch views. Reloading or closing the page clears that text. The extension evaluates
             searches locally and excludes the search box from saved settings.
@@ -317,10 +326,11 @@
         </p>
         <ol>
           <li>
-            To clear saved rules, choose <strong>Reset</strong> and then <strong>Apply</strong> in
-            each view’s filter menu. Repeat this in each available sort menu. On the TaskTags
-            Starred board, each reset applies to all three layouts. Other devices receive changes
-            after a successful sync.
+            To clear saved rules and restore the default for showing hidden tasks, choose
+            <strong>Reset</strong> and then <strong>Apply</strong> in each view’s filter menu.
+            Repeat this in each available sort menu to clear sorting rules. On the TaskTags Starred
+            board, each reset applies to all three layouts. Other devices receive changes after a
+            successful sync.
           </li>
           <li>
             <strong>Restore order</strong> under <strong>Tabs</strong> resets only the sidebar tab
