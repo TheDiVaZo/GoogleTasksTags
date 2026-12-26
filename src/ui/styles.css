@@ -1673,8 +1673,33 @@ button.gtt-due-chip:focus-visible {
   overflow: auto;
   margin: 0;
   padding: 18px;
+  border: 2px solid var(--gtt-accent);
+  box-shadow: var(--gtt-shadow-popover);
   font: 14px/1.5 "Google Sans", Roboto, sans-serif;
   overflow-wrap: anywhere;
+}
+
+.gtt-account-notice .gtt-auth-icon {
+  background-color: var(--gtt-accent);
+  color: var(--gtt-accent-text);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .gtt-account-notice {
+    animation: gtt-account-pulse 1.4s ease-out 3;
+  }
+
+  @keyframes gtt-account-pulse {
+    0% {
+      box-shadow: var(--gtt-shadow-popover), 0 0 0 0 transparent;
+    }
+    30% {
+      box-shadow: var(--gtt-shadow-popover), 0 0 0 6px color-mix(in srgb, var(--gtt-accent) 40%, transparent);
+    }
+    100% {
+      box-shadow: var(--gtt-shadow-popover), 0 0 0 12px transparent;
+    }
+  }
 }
 
 .gtt-account-notice .gtt-auth-desc {
