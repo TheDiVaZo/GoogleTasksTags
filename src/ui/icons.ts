@@ -17,6 +17,13 @@ function createSvg(pathD: string, size = 20, extraAttrs: Record<string, string> 
 }
 
 export const Icons = {
+  paperclip(size = 18): SVGSVGElement {
+    return createSvg(
+      'M20.5 11 11 20.5a6 6 0 0 1-8.5-8.5l10-10a4 4 0 0 1 5.7 5.7L8.7 17.2a2 2 0 0 1-2.8-2.8L15 5.3',
+      size, { fill: 'none', stroke: 'currentColor', 'stroke-width': '1.8', 'stroke-linecap': 'round' },
+    );
+  },
+
   tasks(size = 20): SVGSVGElement {
     return createSvg('M20 12a8 8 0 1 1-5.2-7.5l1.55-1.54A10 10 0 1 0 22 12c0-1.18-.2-2.26-.57-3.27l-1.61 1.61c.12.54.18 1.09.18 1.66zM6.4 10.8 5 12.2l5 5L22 5.3l-1.4-1.4L10 14.4z', size);
   },

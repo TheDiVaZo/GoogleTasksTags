@@ -795,6 +795,24 @@
   color: var(--gtt-text-muted);
 }
 
+button.gtt-attachment-badge,
+.gtt-editor button.gtt-attachment-badge {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 4px;
+  color: var(--gtt-accent, var(--gm3-sys-color-primary, #0b57d0));
+  background: color-mix(in srgb, currentColor 8%, transparent);
+  border: none;
+  border-radius: 12px;
+  padding: 3px 8px;
+  font: 500 12px/16px "Google Sans", Roboto, Arial, sans-serif;
+  cursor: pointer;
+}
+button.gtt-attachment-badge:hover,
+.gtt-editor button.gtt-attachment-badge:hover { background: color-mix(in srgb, currentColor 16%, transparent); }
+button.gtt-attachment-badge:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
+
 .gtt-task-notes {
   color: var(--gtt-text-muted);
   font-size: 12.5px;

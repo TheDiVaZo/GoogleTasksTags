@@ -1,12 +1,14 @@
 import type { NativeTaskLookup } from '../data/TaskStore';
 import { TagParser } from '../domain/TagParser';
+import { parseAttachmentNotes } from '../domain/AttachmentNotes';
+import { attachmentBadge } from '../ui/AttachmentBadge';
 import type { GoogleTaskList, TaskItem, TaskSnapshot } from '../shared/types';
 import { BoardToolbar, type BoardToolbarOptions } from '../ui/BoardToolbar';
 import { collectCandidateDomIds } from './DomBridge';
 import { isEditorMutation } from './editorMutations';
 import { NativeBoard, NATIVE_COLUMN, NATIVE_LISTS_SCROLLER } from './NativeBoard';
 import type { NativeRow } from './NativeBoardTasks';
-import { NATIVE_DELETE, NATIVE_EDIT, NativeTaskActionButtons, type NativeEditHandler } from './NativeTaskEditButton';
+import { NATIVE_DELETE, NATIVE_EDIT, NativeTaskActionButtons, nativeEditTarget, type NativeEditHandler } from './NativeTaskEditButton';
 import { isVisibleBoardPart } from './NativeVisibility';
 import { i18n, t } from '../i18n/i18n';
 import { Icons } from '../ui/icons';
@@ -472,7 +474,7 @@ export class NativeTagRenderer {
       }
 
       const { tags, rawNotes } = this.resolveTagsForElement(taskEl, taskId);
-      this.syncParentTaskElement(taskEl, taskId, tags);
+      this.syncCardDetails(taskEl, taskId, tags, rawNotes);
       const isCompleted = this.isCompletedTaskElement(taskEl);
 
       if (tags.length > 0) {
@@ -505,7 +507,6 @@ export class NativeTagRenderer {
     }
 
     for (const subtaskEl of subtasks) {
-      this.removeTagsContainer(subtaskEl);
       const parentId = subtaskEl.getAttribute('data-parent-task-id')?.trim() ?? '';
       const id = subtaskEl.dataset.taskId;
       const column = subtaskEl.closest<HTMLElement>(NATIVE_COLUMN);
@@ -516,11 +517,13 @@ export class NativeTagRenderer {
       }
       const hidden = !(showHiddenInLists && column) && parentId.length > 0 && hiddenParentIds.has(parentId);
       this.setTaskHidden(subtaskEl, hidden);
+      const rawNotes = this.extractDescriptionText(subtaskEl);
+      this.syncCardDetails(subtaskEl, id ?? '', [], rawNotes);
       if (this.board && column && id && parentId) {
         this.collectBoardRow(rows, column, subtaskEl, {
           id,
           parentId,
-          notes: this.extractDescriptionText(subtaskEl),
+          notes: rawNotes,
           tags: [],
           completed: this.isCompletedTaskElement(subtaskEl),
           editing: this.isActivelyEditingTask(subtaskEl),
@@ -614,23 +617,27 @@ export class NativeTagRenderer {
       this.scheduleSync();
       return;
     }
-    const { tags } = this.resolveTagsForElement(taskEl, taskId);
-    this.syncParentTaskElement(taskEl, taskId, tags, node);
+    const { tags, rawNotes } = this.resolveTagsForElement(taskEl, taskId);
+    this.syncCardDetails(taskEl, taskId, tags, rawNotes, node);
   }
 
-  private syncParentTaskElement(
-    taskEl: HTMLElement, taskId: string, tags: string[], detached?: HTMLElement,
+  private syncCardDetails(
+    taskEl: HTMLElement, taskId: string, tags: string[], rawNotes: string, detached?: HTMLElement,
   ): void {
-    const showTags = taskEl.closest(NATIVE_COLUMN) ? this.settings.showNativeTags : this.settings.showStarredTags;
+    const column = taskEl.closest(NATIVE_COLUMN);
+    const showTags = !this.isSubtaskElement(taskEl) &&
+      (column ? this.settings.showNativeTags : this.settings.showStarredTags);
+    // A confirmed API edit can reach the store before Google's own view repaints.
+    const count = column && taskId && this.settings.showNativeTaskEditor && this.options.onEdit
+      ? parseAttachmentNotes(this.board?.tasks.getNotes(taskId) ?? rawNotes).attachments.length : 0;
     if (!showTags) {
       if (getActiveTagPickerKey() === `native:${taskId}`) closeActiveTagPicker();
-      this.removeTagsContainer(taskEl);
-      return;
+      tags = [];
     }
 
-    const canEditTags = Boolean(taskId && (this.options.onAddTag || this.options.onRemoveTag));
+    const canEditTags = Boolean(showTags && taskId && (this.options.onAddTag || this.options.onRemoveTag));
 
-    if (tags.length === 0 && !canEditTags) {
+    if (!count && tags.length === 0 && !canEditTags) {
       this.removeTagsContainer(taskEl);
       return;
     }
@@ -641,16 +648,16 @@ export class NativeTagRenderer {
       return;
     }
 
-    const tagsKey = `${i18n.getLocale()}|${tags.join('\0')}|${canEditTags ? '1' : '0'}`;
+    const tagsKey = `${i18n.getLocale()}|${tags.join('\0')}|${canEditTags ? '1' : '0'}|${count}`;
     const container = taskEl.querySelector<HTMLElement>('[data-gtt-native-tags]') ?? detached ?? document.createElement('div');
     const owner = this.tagOwners.get(container);
     // Cloned and recycled cards need fresh listeners even if their tags match.
     if (owner?.taskEl === taskEl && owner.taskId === taskId && container.dataset.gttTagsKey === tagsKey) {
       container.classList.toggle('gtt-theme-dark', this.isDarkTheme);
       container.classList.toggle('gtt-theme-light', !this.isDarkTheme);
-      container.classList.toggle('gtt-native-tags-empty', tags.length === 0);
+      container.classList.toggle('gtt-native-tags-empty', tags.length === 0 && !count);
     } else {
-      this.renderTags(container, taskEl, taskId, tags, tagsKey);
+      this.renderTags(container, taskEl, canEditTags ? taskId : '', tags, tagsKey, count);
       this.tagOwners.set(container, { taskEl, taskId });
     }
 
@@ -661,12 +668,12 @@ export class NativeTagRenderer {
   }
 
   private renderTags(
-    container: HTMLElement, taskEl: HTMLElement, taskId: string, tags: string[], tagsKey: string,
+    container: HTMLElement, taskEl: HTMLElement, taskId: string, tags: string[], tagsKey: string, count: number,
   ): void {
     container.className = this.isDarkTheme
       ? 'gtt-native-tags gtt-theme-dark'
       : 'gtt-native-tags gtt-theme-light';
-    if (tags.length === 0) {
+    if (tags.length === 0 && !count) {
       container.classList.add('gtt-native-tags-empty');
     }
     container.dataset.gttNativeTags = 'true';
@@ -706,6 +713,13 @@ export class NativeTagRenderer {
       }
 
       fragment.appendChild(chip);
+    }
+
+    if (count) {
+      fragment.appendChild(attachmentBadge(count, trigger => {
+        const lookup = nativeEditTarget(trigger);
+        if (lookup) void this.options.onEdit?.(lookup, trigger);
+      }));
     }
 
     if (taskId && this.options.onAddTag) {

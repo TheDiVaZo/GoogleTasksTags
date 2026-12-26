@@ -1,5 +1,6 @@
 import { moveSubtask, newSubtask, type TaskDraft } from '../../domain/TaskEditorDraft';
 import { t } from '../../i18n/i18n';
+import { attachmentBadge } from '../AttachmentBadge';
 import { createDueChip } from '../DueDateChip';
 import { Icons } from '../icons';
 import { bindSubtaskReorder, createGrip } from '../tabReorder';
@@ -17,7 +18,7 @@ export class SubtaskListEditor {
   constructor(
     private readonly items: TaskDraft[],
     private readonly parent: TaskDraft,
-    private readonly onEdit: (item: TaskDraft) => void,
+    private readonly onEdit: (item: TaskDraft, focusAttachments?: boolean) => void,
     private readonly onChange: () => void,
   ) {
     bindSubtaskReorder(this.rows, (from, to) => {
@@ -143,6 +144,8 @@ export class SubtaskListEditor {
         update();
       }));
     } else {
+      const count = item.attachments.length + item.pendingFiles.length;
+      if (count) row.append(attachmentBadge(count, () => this.onEdit(item, true)));
       const due = createDueChip('time', item.due, done);
       if (due) row.append(due);
       row.append(

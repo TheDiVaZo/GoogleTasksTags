@@ -1,9 +1,10 @@
 import { EditorConflictError, TaskEditorService, type PreparedEdit } from '../../data/TaskEditorService';
+import { attachmentService, type UploadProgress } from '../../data/AttachmentService';
 import type { TaskMutationService } from '../../data/TaskMutationService';
 import type { TaskRepository } from '../../data/TaskRepository';
 import type { TaskStore } from '../../data/TaskStore';
 import {
-  copyDraft, editorChanged, importTagDirectives, sameDraft, validateDraft,
+  copyDraft, editorChanged, importAttachmentDirectives, importTagDirectives, sameDraft, taskNotes, validateDraft,
   type TaskDraft, type TaskEditorDraft,
 } from '../../domain/TaskEditorDraft';
 import { t } from '../../i18n/i18n';
@@ -13,6 +14,7 @@ import type { TaskItem } from '../../shared/types';
 import { Icons } from '../icons';
 import { closeAllFloatingPopups } from '../popupManager';
 import { button, element, ModalManager } from './ModalManager';
+import { AttachmentPanel } from './AttachmentPanel';
 import { SubtaskListEditor } from './SubtaskListEditor';
 import { TaskDescriptionEditor } from './TaskDescriptionEditor';
 import { TaskProperties } from './TaskProperties';
@@ -22,7 +24,7 @@ type RefreshTask = () => Promise<TaskItem | undefined>;
 type EditorMode =
   | { kind: 'edit'; source: PreparedEdit; refresh?: RefreshTask }
   | { kind: 'create'; onSaved: (task: TaskItem) => void }
-  | { kind: 'child'; apply: (task: TaskDraft) => void };
+  | { kind: 'child'; focusAttachments?: boolean; apply: (task: TaskDraft) => void };
 
 export class TaskEditor {
   private readonly modals: ModalManager;
@@ -104,17 +106,28 @@ export class TaskEditor {
     });
 
     const properties = new TaskProperties(task, this.store.getSnapshot().lists, this.availableTags, changed);
-    const importTags = () => {
-      if (importTagDirectives(task)) {
-        properties.refreshTags();
-        description.refresh();
-      }
+    const attachments = new AttachmentPanel(task, this.modals, changed);
+    const importDirectives = () => {
+      const linksAdded = importAttachmentDirectives(task);
+      const tagsAdded = importTagDirectives(task);
+      if (linksAdded) attachments.refresh();
+      if (tagsAdded) properties.refreshTags();
+      if (linksAdded || tagsAdded) description.refresh();
     };
-    const description = new TaskDescriptionEditor(task, changed, importTags);
+    const description = new TaskDescriptionEditor(task, changed, importDirectives);
+    // Intercept files only. Text drops and subtask reordering keep their normal behavior.
+    dialog.addEventListener('dragover', event => {
+      if (event.dataTransfer?.types.includes('Files')) event.preventDefault();
+    });
+    dialog.addEventListener('drop', event => {
+      if (event.defaultPrevented || !event.dataTransfer?.types.includes('Files')) return;
+      event.preventDefault();
+      if (!busy) attachments.addFiles(Array.from(event.dataTransfer.files));
+    });
     const children: SubtaskListEditor | null = task.isSubtask ? null : new SubtaskListEditor(
-      subtasks, task, child => {
+      subtasks, task, (child, focusAttachments) => {
         this.show({ task: copyDraft(child), subtasks: [] }, trigger, {
-          kind: 'child',
+          kind: 'child', focusAttachments,
           apply: updated => {
             Object.assign(child, updated);
             children?.refresh();
@@ -173,9 +186,12 @@ export class TaskEditor {
     const save = async () => {
       if (busy || submit.disabled || !properties.flush()) return;
       children?.flush();
-      importTags();
+      importDirectives();
       for (const row of [task, ...subtasks]) {
-        const problem = validateDraft(row);
+        const minimumLink = '\n:attachment:https://drive.google.com/file/d/x/view';
+        const problem = validateDraft(row) ?? (!row.deleted && row.pendingFiles.length &&
+          taskNotes(row).length + row.pendingFiles.length * minimumLink.length > 8192
+          ? 'attachment.error.limit' : null);
         if (!problem) continue;
         const reason = t(problem);
         showError(row === task ? reason : t('editor.invalidChild', {
@@ -195,18 +211,31 @@ export class TaskEditor {
       setBusy(true);
       error.hidden = true;
       try {
+        const pending = [task, ...subtasks].filter(row => !row.deleted).flatMap(row => row.pendingFiles);
+        if (pending.length) {
+          // Start the optional host request within the Save button's user gesture.
+          await attachmentService.authorize();
+          if (!dialog.isConnected) return;
+        }
         if (checkLatest && (!await checkLatest() || !dialog.isConnected)) return;
+        const progress: UploadProgress = (id, loaded, total) => {
+          attachments.progress(id, loaded, total);
+          const index = pending.findIndex(item => item.id === id);
+          const percent = Math.floor(100 * (index + (total ? loaded / total : 1)) / pending.length);
+          submit.textContent = t('attachment.uploading', { percent });
+        };
         if (mode.kind === 'create') {
-          const created = await this.service.create(draft);
+          const created = await this.service.create(draft, progress);
           if (dialog.isConnected) {
             dismiss();
             mode.onSaved(created);
           }
         } else {
-          await this.service.save(draft);
+          await this.service.save(draft, progress);
           if (dialog.isConnected) dismiss();
         }
       } catch (cause) {
+        attachments.refresh();
         children?.refresh();
         showError(cause instanceof Error ? cause.message : t('editor.saveFailed'), cause instanceof EditorConflictError);
       } finally {
@@ -223,7 +252,7 @@ export class TaskEditor {
       header.append(this.starButton(task, available, changed));
     }
     header.append(button('gtt-editor-icon', t('editor.close'), cancel, Icons.close(19)));
-    body.append(title, properties.element, description.element);
+    body.append(title, properties.element, description.element, attachments.element);
     if (children) body.append(children.element);
     footer.append(error, cancelBtn, submit);
     dialog.append(header, body, footer);
@@ -233,6 +262,8 @@ export class TaskEditor {
     fitTitle();
     title.setSelectionRange(title.value.length, title.value.length);
     description.refresh();
+    if ((mode.kind === 'edit' && trigger.hasAttribute('data-gtt-attachments')) ||
+        (mode.kind === 'child' && mode.focusAttachments)) attachments.focus();
 
     if (mode.kind === 'edit' && mode.refresh) {
       const original = task.original!;
@@ -251,7 +282,7 @@ export class TaskEditor {
 
         // Keep typing, uncommitted inputs and any nested dialog intact. Never rebase
         // a draft onto a newer ETag without the user's explicit reload.
-        if (edited || busy || document.activeElement !== title) {
+        if (edited || busy || (document.activeElement !== title && document.activeElement !== attachments.element)) {
           submit.disabled = true;
           showError(t('editor.conflict'), true);
           return false;

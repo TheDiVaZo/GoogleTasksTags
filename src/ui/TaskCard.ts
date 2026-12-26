@@ -1,4 +1,6 @@
 import type { TaskService } from '../data/TaskService';
+import { parseAttachmentNotes } from '../domain/AttachmentNotes';
+import { attachmentBadge } from './AttachmentBadge';
 import { t } from '../i18n/i18n';
 import type {
   GoogleTaskList,
@@ -137,7 +139,7 @@ export class TaskCard {
     titleEl.appendChild(renderHighlightedText(task.title || t('task.untitled'), highlightQuery));
     content.appendChild(titleEl);
 
-    const descriptionText = isSubtask ? task.notes : task.displayNotes;
+    const descriptionText = task.displayNotes;
     if (descriptionText) {
       const notesEl = document.createElement('div');
       notesEl.className = 'gtt-task-notes';
@@ -147,6 +149,8 @@ export class TaskCard {
 
     const metaRow = document.createElement('div');
     metaRow.className = 'gtt-task-meta';
+    const count = parseAttachmentNotes(task.notes).attachments.length;
+    if (count) metaRow.appendChild(attachmentBadge(count, trigger => this.props.onEdit(task, trigger)));
 
     // Due date pill
     const dueBtn = createDueChip('button', task.due, isCompleted);

@@ -1,0 +1,116 @@
+.gtt-editor .gtt-attachments {
+  border-top: 1px solid var(--gtt-editor-line);
+  margin-top: 18px;
+  padding-top: 14px;
+  scroll-margin-block: 16px;
+}
+.gtt-editor .gtt-attachments.is-dropping {
+  background: var(--gtt-surface-subtle);
+  outline: 2px dashed var(--gtt-accent);
+  outline-offset: 4px;
+  border-radius: 8px;
+}
+.gtt-attachments .gtt-attachment-add {
+  min-height: 32px;
+  padding: 5px 9px;
+  margin-inline-start: auto;
+  font-size: 13px;
+  color: var(--gtt-accent);
+}
+.gtt-attachment-hint,
+.gtt-attachment-note {
+  color: var(--gtt-editor-muted);
+  font-size: 13px;
+}
+.gtt-attachment-note { margin-top: 5px; font-size: 12px; }
+.gtt-attachment-row,
+.gtt-editor .gtt-attachment-open {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  min-height: 38px;
+  border-radius: 7px;
+}
+.gtt-attachment-row { padding-inline-start: 6px; margin-inline-start: -6px; }
+.gtt-attachment-row:hover { background: var(--gtt-hover-bg); }
+.gtt-editor .gtt-attachment-open {
+  flex: 1;
+  text-align: start;
+  font-weight: 400;
+  justify-content: flex-start;
+}
+.gtt-editor .gtt-attachment-open:enabled:hover {
+  background: transparent;
+  color: var(--gtt-accent);
+  text-decoration: underline;
+}
+.gtt-attachment-row > svg,
+.gtt-attachment-open > svg {
+  color: var(--gtt-accent);
+  flex-shrink: 0;
+}
+.gtt-attachment-name,
+.gtt-attachment-detail {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gtt-attachment-name { flex: 1; }
+.gtt-attachment-status,
+.gtt-attachment-detail { font-size: 12px; color: var(--gtt-editor-muted); }
+.gtt-attachment-detail { max-width: 36%; }
+.gtt-attachment-progress { width: min(20%, 130px); height: 6px; accent-color: var(--gtt-accent); }
+.gtt-attachment-progress:not([hidden]) + .gtt-attachment-status { display: none; }
+.gtt-attachment-menu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  border: 1px solid var(--gtt-editor-line);
+  background: var(--gtt-card-bg);
+  color: var(--gtt-text);
+  font: 400 14px/1.4 "Google Sans Text", "Google Sans", Roboto, Arial, sans-serif;
+  padding: 5px;
+  width: max-content;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100dvh - 16px);
+  overflow: auto;
+  border-radius: 12px;
+  box-shadow: var(--gtt-shadow-popover);
+  overscroll-behavior: contain;
+}
+@supports (position-area: bottom span-left) {
+  .gtt-attachment-menu {
+    position-area: bottom span-left;
+    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+    margin-block: 3px;
+  }
+}
+.gtt-attachment-menu:popover-open { display: grid; }
+.gtt-editor .gtt-attachment-menu > button {
+  justify-content: flex-start;
+  text-align: start;
+  gap: 12px;
+  min-height: 38px;
+  padding: 7px 12px;
+  font-weight: 400;
+}
+.gtt-attachment-menu svg { color: var(--gtt-editor-muted); }
+.gtt-editor .gtt-attachment-danger, .gtt-attachment-danger svg { color: var(--gtt-danger); }
+.gtt-attachment-dialog h2 { overflow-wrap: anywhere; }
+.gtt-attachment-form,
+.gtt-attachment-field { display: grid; gap: 12px; margin: 0; min-width: 0; }
+.gtt-attachment-field { gap: 5px; font-weight: 500; }
+.gtt-attachment-field input {
+  min-width: 0;
+  width: 100%;
+  font-weight: 400;
+  padding: 9px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--gtt-border);
+}
+.gtt-attachment-dialog[aria-busy=true] { cursor: progress; }
+@media (max-width: 540px) {
+  .gtt-attachment-status { display: none; }
+  .gtt-attachment-row, .gtt-editor .gtt-attachment-open { gap: 6px; }
+}
