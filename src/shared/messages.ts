@@ -1,3 +1,4 @@
+import type { SettingsWrite } from '../settings/SettingsRepository';
 import type { GoogleTaskList, GoogleTaskRaw, TaskStatus } from './types';
 
 export const TASK_DELETE_UNDO_MS = 5_000;
@@ -27,6 +28,9 @@ export interface TaskInsert {
 }
 
 export type BackgroundRequest =
+  | { type: 'SETTINGS_INIT' }
+  | ({ type: 'SETTINGS_WRITE' } & SettingsWrite)
+  | { type: 'SYNC_SETTINGS'; force?: boolean }
   | { type: 'AUTH_CHECK' }
   | { type: 'AUTH_SIGN_IN' }
   | { type: 'FETCH_TASK_LISTS' }

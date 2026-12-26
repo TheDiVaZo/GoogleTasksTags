@@ -2,14 +2,14 @@ import { defaultBoardSettings, parseBoardSettings, type BoardSettings, type Filt
 import type { BoardId } from '../domain/BoardDefinitions';
 import { ChromeSyncStorageAdapter, type SettingsStorageAdapter } from './SettingsStore';
 
-const STORAGE_KEYS = {
+export const BOARD_STORAGE_KEYS = {
   native: 'gtt_board_lists_v1', // All Tasks owns its existing filters.
   lists: 'gtt_board_by_list_v1',
   tags: 'gtt_board_tags_v1',
   search: 'gtt_board_search_v1',
   starred: 'gtt_board_starred_v1',
 } as const satisfies Record<BoardId, string>;
-const BOARD_IDS = Object.keys(STORAGE_KEYS) as BoardId[];
+const BOARD_IDS = Object.keys(BOARD_STORAGE_KEYS) as BoardId[];
 
 function renameFilterTag(group: FilterGroup, from: string, to: string): boolean {
   let changed = false;
@@ -27,7 +27,7 @@ function renameFilterTag(group: FilterGroup, from: string, to: string): boolean 
 /** Run once in the worker, even when no page is open. Active boards follow storage events. */
 export async function renameBoardFilterTags(storage: SettingsStorageAdapter, from: string, to: string): Promise<void> {
   const updates = await Promise.allSettled(BOARD_IDS.map(async id => {
-    const key = STORAGE_KEYS[id];
+    const key = BOARD_STORAGE_KEYS[id];
     const raw = await storage.get(key, { forUpdate: true });
     if (!raw || typeof raw !== 'object') return;
     // The parser builds a fresh tree. Preserve unrelated preferences and skip malformed trees.
@@ -55,7 +55,7 @@ export class BoardStore {
 
   constructor(
     private readonly onChange: (id: BoardId) => void,
-    private readonly storage: SettingsStorageAdapter = new ChromeSyncStorageAdapter(Object.values(STORAGE_KEYS)),
+    private readonly storage: SettingsStorageAdapter = new ChromeSyncStorageAdapter(Object.values(BOARD_STORAGE_KEYS)),
   ) {}
 
   getSettings(id: BoardId): BoardSettings {
@@ -76,7 +76,7 @@ export class BoardStore {
     if (this.unsubscribe) return;
     const unsubscribe = this.storage.onChange?.((changes) => {
       for (const id of BOARD_IDS) {
-        const change = changes[STORAGE_KEYS[id]];
+        const change = changes[BOARD_STORAGE_KEYS[id]];
         if (change && !this.writes.has(id)) this.replace(id, change.newValue);
       }
     }) ?? (() => {});
@@ -84,7 +84,7 @@ export class BoardStore {
     await Promise.all(BOARD_IDS.map(async (id) => {
       const initial = this.settings[id];
       try {
-        const raw = await this.storage.get(STORAGE_KEYS[id]);
+        const raw = await this.storage.get(BOARD_STORAGE_KEYS[id]);
         // A user edit or storage event may have won the race with the initial read.
         if (this.unsubscribe === unsubscribe && this.settings[id] === initial && !this.writes.has(id)) {
           this.replace(id, raw);
@@ -106,7 +106,7 @@ export class BoardStore {
   async apply(id: BoardId, settings: BoardSettings): Promise<void> {
     const changed = this.replace(id, settings);
     // Reapplying unchanged local rules also lets the user retry a previously rejected sync.
-    if (!changed && this.storage.areaFor?.(STORAGE_KEYS[id]) === 'sync') return;
+    if (!changed && this.storage.areaFor?.(BOARD_STORAGE_KEYS[id]) === 'sync') return;
     await this.save(id);
   }
 
@@ -116,7 +116,7 @@ export class BoardStore {
 
     // Preserve the order of successive Apply clicks even when a sync write falls back to local.
     const write = (this.writes.get(id) ?? Promise.resolve())
-      .then(() => this.storage.set(STORAGE_KEYS[id], next))
+      .then(() => this.storage.set(BOARD_STORAGE_KEYS[id], next))
       .catch(() => { /* Keep the applied settings in this tab. */ });
     this.writes.set(id, write);
     await write;
