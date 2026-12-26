@@ -23,7 +23,7 @@
 
       <main class="doc-card">
         <h1>Terms of Service</h1>
-        <p class="meta">Effective Date: December 14, 2026</p>
+        <p class="meta">Effective December 26, 2026</p>
 
         <p>
           By installing or using the <strong>TaskTags Extension</strong> Chrome extension
@@ -32,10 +32,10 @@
 
         <h2>1. Description of Service</h2>
         <p>
-          TaskTags Extension is a free, open-source Chrome extension that enhances the Google
-          Tasks web interface with tag management, tag-based grouping, task counters, and full-text
-          search. The Extension interacts directly with the official Google Tasks API on your behalf
-          using your Google account permissions.
+          TaskTags Extension is a free, open-source Chrome extension that enhances the Google Tasks
+          web interface with tag management, tag-based grouping, task counters, and full-text
+          search. The Extension uses the Google Tasks API to manage tasks on your behalf. With your
+          permission, it also uses the Google Drive API to sync settings across devices.
         </p>
 
         <h2>2. Independent Project</h2>
@@ -60,7 +60,13 @@
         <h2>4. Privacy</h2>
         <p>
           Your use of the Extension is also governed by our
-          <a href="./privacy.html">Privacy Policy</a>. The Extension stores a local catalog of tag names, interface preferences, chosen tag colors and optionally hidden-tag selections using Chrome storage. Task records and OAuth tokens are not persisted by the Extension. Renaming, merging or deleting a tag can update multiple Google Tasks descriptions, including those of completed and archived tasks.
+          <a href="./privacy.html">Privacy Policy</a>. The Extension stores a local tag catalog,
+          cached settings, and pending settings changes in Chrome. If you allow sync, it saves your
+          preferences, tag colors and order, saved board rules, and optional hidden-tag selections
+          in its private Google Drive folder. Removing the Extension from Chrome leaves the Drive
+          copy available for recovery. The Extension does not persist task records or OAuth tokens.
+          Renaming, merging or deleting a tag can update multiple Google Tasks descriptions,
+          including those of completed and archived tasks.
         </p>
 
         <h2>5. Disclaimer of Warranties</h2>
@@ -68,8 +74,7 @@
           The Extension is provided <strong>"AS IS"</strong> and <strong>"AS AVAILABLE"</strong>,
           without warranty of any kind, express or implied, including but not limited to the
           warranties of merchantability, fitness for a particular purpose, and non-infringement.
-          Because the Extension integrates with third-party web interfaces and APIs (Google Tasks),
-          functionality may be affected by changes made by Google.
+          Changes to Google Tasks or Google Drive can affect the Extension’s functionality.
         </p>
 
         <h2>6. Limitation of Liability</h2>
@@ -87,10 +92,9 @@
 
         <h2>8. Contact</h2>
         <p>
-          For questions or issues, please visit the project repository:
-          <a href="https://github.com/TheDiVaZo/GoogleTasksTags/issues" rel="noopener noreferrer">
-            https://github.com/TheDiVaZo/GoogleTasksTags/issues
-          </a>
+          For questions or issues, please visit the
+          <a href="https://github.com/TheDiVaZo/GoogleTasksTags/issues" rel="noopener noreferrer">project
+          repository</a>.
         </p>
       </main>
 

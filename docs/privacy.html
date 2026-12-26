@@ -23,7 +23,7 @@
 
       <main class="doc-card">
         <h1>Privacy Policy</h1>
-        <p class="meta">Effective Date: December 14, 2026</p>
+        <p class="meta">Effective December 26, 2026</p>
 
         <p>
           <strong>TaskTags Extension</strong> adds a task and subtask editor, tag management,
@@ -34,11 +34,24 @@
 
         <h2>1. Data Accessed</h2>
         <p>
-          The extension uses Google OAuth 2.0 through <code>chrome.identity</code> to request the
-          <code>https://www.googleapis.com/auth/tasks</code> scope. This lets it read lists, tasks,
-          and subtasks and apply changes you request. You can edit titles, descriptions, tags,
-          completion status, and dates, move tasks between lists, rename lists, and
-          create or delete lists, tasks, and subtasks.
+          At sign-in, TaskTags uses Google OAuth 2.0 through <code>chrome.identity</code> to request
+          access to Google Tasks and optional settings sync through Google Drive.
+        </p>
+        <p>
+          The <code>https://www.googleapis.com/auth/tasks</code> permission lets TaskTags read
+          lists, tasks, and subtasks and apply changes you request. You can edit titles,
+          descriptions, tags, completion status, and dates, move tasks between lists, rename lists,
+          and create or delete lists, tasks, and subtasks.
+        </p>
+        <p>
+          The <code>https://www.googleapis.com/auth/drive.appdata</code> permission lets TaskTags
+          read, write, and delete settings in its own
+          <a href="https://developers.google.com/workspace/drive/api/guides/appdata" rel="noopener noreferrer">hidden
+          application data folder</a> in your Google Drive. It gives TaskTags no access to your
+          other Drive files. Chrome may also ask for permission to contact
+          <code>www.googleapis.com</code> for Drive requests. If you grant only Tasks access, you
+          can still use TaskTags with local settings. You can choose <strong>Allow sync</strong> in
+          the extension settings later.
         </p>
         <p>
           On TaskTags boards, <strong>Add task</strong> opens a draft with editable defaults
@@ -141,12 +154,12 @@
             descriptions and is cleared when the worker stops.
           </li>
           <li>
-            <strong>Pending changes and open tabs.</strong> TaskTags shows card edits immediately
-            and briefly groups rapid tag changes to the same task before sending them to Google.
-            Pending edits stay in tab memory and may be lost if the tab closes before sending.
-            To keep boards in sync, the extension shares confirmed updates, including list names and IDs, task IDs,
-            descriptions, and version identifiers, with its own components in other open Google
-            Tasks views in this browser.
+            <strong>Pending task changes and open tabs.</strong> TaskTags shows card edits
+            immediately and briefly groups rapid tag changes to the same task before sending them to
+            Google. Pending edits stay in tab memory and may be lost if the tab closes before
+            sending. To keep boards in sync, the extension shares confirmed updates, including list
+            names and IDs, task IDs, descriptions, and version identifiers, with its own components
+            in other open Google Tasks views in this browser.
           </li>
           <li>
             <strong>Editor drafts.</strong> Unsaved edits stay in tab memory only. Subtask changes
@@ -156,12 +169,35 @@
             the draft, reloading the page, or closing the tab clears unsaved changes.
           </li>
           <li>
-            <strong>Default list.</strong> When you open settings, TaskTags requests your list
-            names and IDs from Google Tasks to populate the list selector. It stores only the
-            selected list ID for this preference in <code>chrome.storage.sync</code>, with the
-            same local fallback as other preferences. Choose <strong>Automatic</strong> to clear
-            the selection. If the selected list is unavailable, TaskTags uses the first visible
-            list or, if all are hidden, the first available list. A list column takes precedence.
+            <strong>Settings sync.</strong> TaskTags caches preferences and pending settings changes
+            in <code>chrome.storage.local</code>. With Drive access, it syncs preferences across
+            installations using the same Google account authorized through Chrome. TaskTags reads
+            the Drive user ID to keep each account’s cache and pending changes separate. The account
+            authorized in Chrome can differ from the account open on the Google Tasks page. Without
+            Drive access, settings stay on the device. If a connection fails, TaskTags keeps unsent
+            changes locally and retries later.
+          </li>
+          <li>
+            <strong>First connection and reinstall.</strong> TaskTags reads preferences from earlier
+            versions, including any pending local changes. If a saved copy exists in Drive at the
+            first connection, TaskTags restores it in place of the local preferences. If there is no
+            copy, TaskTags uploads the current preferences. The old copy in
+            <code>chrome.storage.sync</code> remains available for rollback. TaskTags stops updating
+            it, so it may retain settings you later change or clear.
+          </li>
+          <li>
+            <strong>Changes across devices.</strong> Settings files include an installation
+            identifier, version information, and deletion markers so TaskTags can combine changes
+            from different devices. A marker can retain the name of a tag whose color you cleared.
+            TaskTags writes a new copy before removing the older copies it merged. If cleanup fails,
+            older copies may remain in Drive.
+          </li>
+          <li>
+            <strong>Default list.</strong> When you open settings, TaskTags requests your list names
+            and IDs from Google Tasks to populate the list selector. It saves only the selected list
+            ID for this preference. Choose <strong>Automatic</strong> to clear the selection. If the
+            selected list is unavailable, TaskTags uses the first visible list or, if all are
+            hidden, the first available list. A list column takes precedence.
           </li>
           <li>
             <strong>Stars on new tasks.</strong> When you create a starred task, TaskTags keeps its
@@ -185,25 +221,18 @@
             tag in settings or on a board, or clear the extension’s local data.
           </li>
           <li>
-            <strong>Custom tag order.</strong> When you move a tag, the extension saves an ordered
-            list of known tag names in <code>chrome.storage.sync</code>, including hidden tags and
-            tags without a chosen color. It adds newly discovered names to the end of the list.
-            If sync storage is unavailable, the extension saves the order locally and retries syncing
-            later. Selecting <strong>Sort alphabetically</strong> clears the saved order and keeps
-            the local catalog.
+            <strong>Custom tag order.</strong> When you move a tag, TaskTags saves an ordered list
+            of known tag names in your preferences, including hidden tags and tags without a chosen
+            color. It adds newly discovered names to the end of the list. Selecting <strong>Sort
+            alphabetically</strong> clears the saved order and keeps the local catalog.
           </li>
           <li>
-            <strong>Preferences and tag colors.</strong> The extension saves sidebar tab order,
-            visibility, the startup preference, display settings, and tag names with their chosen
-            colors in <code>chrome.storage.sync</code>. Display settings include whether to show
-            the editor button in All Tasks, quick delete buttons and column actions
-            on individual tabs, whether to replace
-            Google’s Starred board, how to group starred tasks, and whether to show tags on task
-            cards in both versions of Starred. Chrome may synchronize these values across devices
-            using the same Chrome profile. If sync storage is unavailable, the extension uses
-            <code>chrome.storage.local</code> and records pending changes locally. These preferences
-            and the catalog belong to the Chrome profile and may be shared by Google Tasks accounts
-            used in that profile.
+            <strong>Preferences and tag colors.</strong> TaskTags saves your language, sidebar tab
+            order and visibility, startup preference, display settings, and tag names with their
+            chosen colors. Display settings include whether to show the editor button in All Tasks,
+            quick delete buttons and column actions on individual tabs, whether to replace Google’s
+            Starred board, how to group starred tasks, and whether to show tags on task cards in
+            both versions of Starred.
           </li>
           <li>
             <strong>Last opened tab.</strong> The default startup setting is
@@ -217,11 +246,11 @@
             loads the updated settings.
           </li>
           <li>
-            <strong>Optional hidden-tag filter.</strong> By default, which tags you hide is kept in
-            memory. Enabling <strong>Remember hidden tags</strong> saves this selection in sync
-            storage with the same local fallback. Turning it off clears the saved selection and
-            retries a failed sync deletion on a later load. This setting does not control the
-            separate catalog of tag names.
+            <strong>Optional hidden-tag filter.</strong> By default, TaskTags keeps your selection
+            of hidden tags in memory. Enabling <strong>Remember hidden tags</strong> saves this
+            selection in your preferences. Turning it off clears the selection locally and removes
+            it from the synced preferences at the next successful sync. This setting does not
+            control the separate catalog of tag names.
           </li>
           <li>
             <strong>Search box.</strong> Each view keeps its search text in page memory while you
@@ -229,17 +258,15 @@
             searches locally and excludes the search box from saved settings.
           </li>
           <li>
-            <strong>Filters and sorting.</strong> When you select <strong>Apply</strong>, the
-            extension saves filters separately for All Tasks, the TaskTags Starred board, Tasks by List,
-            Tasks by Tags, and Task Filter. Each TaskTags board also saves its sorting rules and the
-            <strong>Group tasks</strong> preference. Google controls task order in its own All Tasks
-            and Starred views. The extension stores rules in <code>chrome.storage.sync</code>, with the
-            same local fallback and Chrome profile sharing as other preferences.
-            Rules include the filter logic, text you enter in
-            conditions, selected tag names and list IDs, dates, numbers, sort fields, directions,
-            order of priority, and the option to hide empty columns. These values may contain
-            personal information. They remain until you change or reset them. Unapplied edits stay
-            in memory.
+            <strong>Filters and sorting.</strong> When you select <strong>Apply</strong>, TaskTags
+            saves filters in your preferences separately for All Tasks, the TaskTags Starred board,
+            Tasks by List, Tasks by Tags, and Task Filter. Each TaskTags board also saves its
+            sorting rules and the <strong>Group tasks</strong> preference. Google controls task
+            order in its own All Tasks and Starred views. Rules include the filter logic, text you
+            enter in conditions, selected tag names and list IDs, dates, numbers, sort fields,
+            directions, order of priority, and the option to hide empty columns. These values may
+            contain personal information. They remain until you change or reset them. Unapplied
+            edits stay in memory.
           </li>
           <li>
             <strong>Groups within columns.</strong> TaskTags uses the selected sort fields, including
@@ -263,7 +290,11 @@
         <h2>3. Data Sharing, Selling, and Tracking</h2>
         <ul>
           <li>The extension does <strong>not</strong> collect analytics, telemetry, crash reports, or browsing history.</li>
-          <li>The extension does <strong>not</strong> sell, rent, transfer, or share user data with any third parties.</li>
+          <li>
+            TaskTags sends task changes directly to Google Tasks and, with your permission,
+            settings to your Google Drive. It does <strong>not</strong> sell or rent data or
+            send it to the developer or other services.
+          </li>
           <li>The extension does <strong>not</strong> display advertisements or use user data for advertising, profiling, or creditworthiness purposes.</li>
         </ul>
 
@@ -287,10 +318,9 @@
         <ol>
           <li>
             To clear saved rules, choose <strong>Reset</strong> and then <strong>Apply</strong> in
-            each view’s filter menu. Repeat this in each available sort menu.
-            On the TaskTags Starred board, each reset applies to all three layouts. If Chrome cannot
-            save to sync storage, the reset applies locally. An older synced value can remain on other devices
-            until you successfully save there or to sync storage.
+            each view’s filter menu. Repeat this in each available sort menu. On the TaskTags
+            Starred board, each reset applies to all three layouts. Other devices receive changes
+            after a successful sync.
           </li>
           <li>
             <strong>Restore order</strong> under <strong>Tabs</strong> resets only the sidebar tab
@@ -305,22 +335,30 @@
             completion, from this device’s catalog and the saved colors.
           </li>
           <li>
-            Removing the extension in Chrome clears its local storage on this device. Changes already
-            made to Google Tasks remain in your account.
+            Removing TaskTags from Chrome clears its local cache and unsent changes on this device.
+            Changes already made to Google Tasks and settings saved in Drive remain in your account.
+            To restore settings after reinstalling, allow sync with the same Google account.
           </li>
           <li>
-            Revoke access in your <a href="https://myaccount.google.com/permissions" rel="noopener
-            noreferrer">Google Account Third-Party Access settings</a>.
+            To stop API access, revoke the extension’s permissions in your
+            <a href="https://myaccount.google.com/permissions" rel="noopener noreferrer">Google
+            Account</a>. This affects both Tasks and Drive. Revoking access alone does not erase
+            stored settings.
+          </li>
+          <li>
+            To remove the cloud copy, first stop sync on all devices to prevent a new upload. In
+            <a href="https://support.google.com/drive/answer/6374270?hl=en" rel="noopener noreferrer">Google
+            Drive settings</a>, open <strong>Manage apps</strong>, find TaskTags, and choose
+            <strong>Options → Delete hidden app data</strong>. This removes the copy used for
+            recovery. It leaves local data and any older Chrome Sync copy intact.
           </li>
         </ol>
 
         <h2>6. Contact</h2>
         <p>
-          If you have any questions about this Privacy Policy, please open an issue in the project
-          repository:
-          <a href="https://github.com/TheDiVaZo/GoogleTasksTags/issues" rel="noopener noreferrer">
-            https://github.com/TheDiVaZo/GoogleTasksTags/issues
-          </a>
+          For questions about this policy,
+          <a href="https://github.com/TheDiVaZo/GoogleTasksTags/issues" rel="noopener noreferrer">open
+          an issue in the project repository</a>.
         </p>
       </main>
 

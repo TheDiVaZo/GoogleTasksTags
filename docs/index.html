@@ -79,10 +79,10 @@
             </p>
           </article>
           <article class="card">
-            <h3>Direct Google Tasks Sync</h3>
+            <h3>Settings across devices</h3>
             <p>
-              Connects exclusively to the official Google Tasks API v1 via Google OAuth 2.0. No
-              third-party servers, no analytics, and no persistent local storage of your tasks.
+              Connect Google Drive to keep tag colors and board settings across computers
+              and restore them after reinstalling. You can also keep settings on this device only.
             </p>
           </article>
         </section>
@@ -98,10 +98,16 @@
             subtasks, and deleting tasks).
           </p>
           <p>
-            The extension sends task updates directly to Google's official API. Tag names are
-            cached locally. Chrome can sync preferences, tag names with chosen colors, your custom
-            order of tag names and optional hidden-tag selections. The extension does not persist
-            task records or OAuth tokens. Read our
+            For optional settings sync, TaskTags requests the
+            <span class="code-chip">https://www.googleapis.com/auth/drive.appdata</span> scope.
+            It can read and write settings only in its own hidden Google Drive folder. These include
+            display preferences, the default list ID, tag names with chosen colors, custom tag order,
+            saved filters and sorting rules, and hidden tags if you choose to remember them.
+          </p>
+          <p>
+            TaskTags sends task changes directly to Google Tasks. It caches the tag catalog, settings,
+            and pending settings changes locally. It does not persist task records or OAuth tokens
+            or send data to the developer. Read our
             <a href="./privacy.html">Privacy Policy</a> and
             <a href="./terms.html">Terms of Service</a> for complete details.
           </p>

@@ -1,12 +1,12 @@
 # Terms of Service — TaskTags Extension
 
-**Effective Date:** December 14, 2026
+**Effective December 26, 2026**
 
 By installing or using the **TaskTags Extension** Chrome extension ("the Extension"), you agree to these Terms of Service.
 
 ## 1. Description of Service
 
-TaskTags Extension is a free, open-source Chrome extension that enhances the Google Tasks web interface with tag management, tag-based grouping, task counters, and full-text search. The Extension interacts directly with the official Google Tasks API on your behalf using your Google account permissions.
+TaskTags Extension is a free, open-source Chrome extension that enhances the Google Tasks web interface with tag management, tag-based grouping, task counters, and full-text search. The Extension uses the Google Tasks API to manage tasks on your behalf. With your permission, it also uses the Google Drive API to sync settings across devices.
 
 ## 2. Independent Project
 
@@ -19,11 +19,11 @@ TaskTags Extension is an independent, unofficial tool and is not affiliated with
 
 ## 4. Privacy
 
-Your use of the Extension is also governed by our [Privacy Policy](./PRIVACY.md). The Extension stores a local catalog of tag names, interface preferences, chosen tag colors and optionally hidden-tag selections using Chrome storage. Task records and OAuth tokens are not persisted by the Extension. Renaming, merging or deleting a tag can update multiple Google Tasks descriptions, including those of completed and archived tasks.
+Your use of the Extension is also governed by our [Privacy Policy](./PRIVACY.md). The Extension stores a local tag catalog, cached settings, and pending settings changes in Chrome. If you allow sync, it saves your preferences, tag colors and order, saved board rules, and optional hidden-tag selections in its private Google Drive folder. Removing the Extension from Chrome leaves the Drive copy available for recovery. The Extension does not persist task records or OAuth tokens. Renaming, merging or deleting a tag can update multiple Google Tasks descriptions, including those of completed and archived tasks.
 
 ## 5. Disclaimer of Warranties
 
-The Extension is provided **"AS IS"** and **"AS AVAILABLE"**, without warranty of any kind, express or implied, including but not limited to the warranties of merchantability, fitness for a particular purpose, and non-infringement. Because the Extension integrates with third-party web interfaces and APIs (Google Tasks), functionality may be affected by changes made by Google.
+The Extension is provided **"AS IS"** and **"AS AVAILABLE"**, without warranty of any kind, express or implied, including but not limited to the warranties of merchantability, fitness for a particular purpose, and non-infringement. Changes to Google Tasks or Google Drive can affect the Extension’s functionality.
 
 ## 6. Limitation of Liability
 
@@ -35,5 +35,4 @@ These Terms of Service may be updated from time to time. Continued use of the Ex
 
 ## 8. Contact
 
-For questions or issues, please visit the project repository:
-https://github.com/TheDiVaZo/GoogleTasksTags/issues
+For questions or issues, please visit the [project repository](https://github.com/TheDiVaZo/GoogleTasksTags/issues).
