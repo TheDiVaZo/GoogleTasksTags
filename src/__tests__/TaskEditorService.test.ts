@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { attachmentService } from '../data/AttachmentService';
 import { EditorConflictError, TaskEditorService } from '../data/TaskEditorService';
 import { RepositoryError, TaskRepository } from '../data/TaskRepository';
 import { TaskStore } from '../data/TaskStore';
@@ -249,6 +250,116 @@ describe('TaskEditorService creation', () => {
     create.mockRejectedValueOnce(new RepositoryError('404', 'CONFLICT'));
     await expect(service.create(draft)).rejects.toThrow(t('editor.createUnavailable'));
     expect(draft.task.original).toBeNull();
+  });
+});
+
+describe('TaskEditorService attachments', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  function attachment(id: string) {
+    const file = new File([id], id + '.pdf', { type: 'application/pdf' });
+    const url = 'https://drive.google.com/file/d/' + id + '/view';
+    return {
+      pending: { id, file },
+      uploaded: { attachmentId: id, fileId: id, name: file.name, size: file.size, mimeType: file.type, url },
+    };
+  }
+
+  it('retries only the unfinished file after creating a task and linking the first upload', async () => {
+    const { service, create, patch, store, onCreated } = setup();
+    const draft = newDraft();
+    const first = attachment('first');
+    const second = attachment('second');
+    draft.task.pendingFiles.push(first.pending, second.pending);
+    const created = { ...parent, id: 'new', title: draft.task.title, notes: 'Read  \n:tags:old' };
+    const one = { ...created, notes: created.notes + '\n:attachment:' + first.uploaded.url, etag: '"p2"' };
+    const both = { ...one, notes: one.notes + '\n:attachment:' + second.uploaded.url, etag: '"p3"' };
+    create.mockResolvedValueOnce(created);
+    patch.mockResolvedValueOnce(one).mockResolvedValueOnce(both);
+    const upload = vi.spyOn(attachmentService, 'upload').mockResolvedValueOnce(first.uploaded)
+      .mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(second.uploaded);
+
+    await expect(service.create(draft)).rejects.toThrow(t('attachment.error.partial', {
+      name: second.pending.file.name, reason: 'offline',
+    }));
+    expect(create).toHaveBeenCalledBefore(upload);
+    expect(draft.task.original).toEqual(one);
+    expect(draft.task.pendingFiles).toEqual([second.pending]);
+    expect(editorChanged(draft)).toBe(true);
+
+    await expect(service.create(draft)).resolves.toEqual(both);
+    expect(create).toHaveBeenCalledOnce();
+    expect(onCreated).toHaveBeenCalledOnce();
+    expect(upload.mock.calls.map(([item]) => item.id)).toEqual(['first', 'second', 'second']);
+    expect(patch.mock.calls).toEqual([
+      [list.id, list.title, created.id, { notes: one.notes }, created.etag],
+      [list.id, list.title, created.id, { notes: both.notes }, one.etag],
+    ]);
+    expect(store.getTaskById(list.id, created.id)).toEqual(both);
+    expect(editorChanged(draft)).toBe(false);
+  });
+
+  it('keeps the uploaded link in the draft when the notes PATCH fails and retries without uploading again', async () => {
+    const { service, draft, patch, store } = setup();
+    const { pending, uploaded } = attachment('report');
+    draft.task.pendingFiles.push(pending);
+    const upload = vi.spyOn(attachmentService, 'upload').mockResolvedValueOnce(uploaded);
+    const notes = 'Read  \n:tags:old\n:attachment:' + uploaded.url;
+    patch.mockRejectedValueOnce(new RepositoryError('offline', 'API_ERROR'))
+      .mockResolvedValueOnce({ ...parent, notes, etag: '"p2"' });
+
+    await expect(service.save(draft)).rejects.toThrow(pending.file.name);
+    expect(draft.task.pendingFiles).toEqual([]);
+    expect(draft.task.attachments).toEqual([{ url: uploaded.url }]);
+    expect(draft.task.original).toEqual(parent);
+    expect(store.getTaskById(list.id, parent.id)).toEqual(parent);
+    expect(editorChanged(draft)).toBe(true);
+
+    await service.save(draft);
+    const request = [list.id, list.title, parent.id, { notes }, parent.etag];
+    expect(patch.mock.calls).toEqual([request, request]);
+    expect(upload).toHaveBeenCalledOnce();
+    expect(store.getTaskById(list.id, parent.id)?.notes).toBe(notes);
+    expect(editorChanged(draft)).toBe(false);
+  });
+
+  it('links a new subtask upload to its returned ID, preserving literal tag text and leaving the parent alone', async () => {
+    const { service, draft, insert, patch, store } = setup();
+    const { pending, uploaded } = attachment('child');
+    const created = { ...child, id: 'new-child', title: 'Child', notes: ':tags:literal', position: '1' };
+    const notes = created.notes + '\n:attachment:' + uploaded.url;
+    const row = { ...newSubtask(list.id), title: created.title, description: created.notes, pendingFiles: [pending] };
+    draft.subtasks.push(row);
+    insert.mockResolvedValueOnce(created);
+    const upload = vi.spyOn(attachmentService, 'upload').mockResolvedValueOnce(uploaded);
+    patch.mockResolvedValueOnce({ ...created, notes, etag: '"s2"' });
+
+    await service.save(draft);
+    expect(insert).toHaveBeenCalledBefore(upload);
+    expect(upload).toHaveBeenCalledOnce();
+    expect(patch).toHaveBeenCalledExactlyOnceWith(list.id, list.title, created.id, { notes }, created.etag);
+    expect(store.getTaskById(list.id, parent.id)).toEqual(parent);
+    expect(row.attachments).toEqual([{ url: uploaded.url }]);
+    expect(editorChanged(draft)).toBe(false);
+  });
+
+  it('saves an ordinary link in the initial task description without contacting Drive', async () => {
+    const { service, create, patch } = setup();
+    const draft = newDraft();
+    draft.task.attachments.push({ url: 'https://example.org/report.pdf', name: 'Quarterly report' });
+    const notes = 'Read  \n:tags:old\n:attachment:https://example.org/report.pdf Quarterly%20report';
+    create.mockResolvedValueOnce({ ...parent, id: 'new', title: draft.task.title, notes });
+    const authorize = vi.spyOn(attachmentService, 'authorize');
+    const metadata = vi.spyOn(attachmentService, 'metadata');
+    const upload = vi.spyOn(attachmentService, 'upload');
+
+    await service.create(draft);
+    expect(create).toHaveBeenCalledExactlyOnceWith(list, expect.objectContaining({ notes }));
+    expect(patch).not.toHaveBeenCalled();
+    expect(authorize).not.toHaveBeenCalled();
+    expect(metadata).not.toHaveBeenCalled();
+    expect(upload).not.toHaveBeenCalled();
+    expect(editorChanged(draft)).toBe(false);
   });
 });
 

@@ -7,6 +7,7 @@ import { extractYmdFromDue } from '../shared/dateUtils';
 import type { TaskInsert, TaskPatch } from '../shared/messages';
 import type { GoogleTaskList, TaskItem } from '../shared/types';
 import { TaskMutationService } from './TaskMutationService';
+import { attachmentService, type UploadProgress } from './AttachmentService';
 import { RepositoryError, type TaskRepository } from './TaskRepository';
 import type { TaskStore } from './TaskStore';
 
@@ -80,7 +81,7 @@ export class TaskEditorService {
     };
   }
 
-  async create(draft: TaskEditorDraft): Promise<TaskItem> {
+  async create(draft: TaskEditorDraft, progress?: UploadProgress): Promise<TaskItem> {
     const { task, subtasks } = draft;
     if (task.isSubtask || task.deleted || (!task.original && subtasks.some(child => child.original))) {
       throw new EditorConflictError();
@@ -89,6 +90,7 @@ export class TaskEditorService {
     const fresh = !task.original;
     if (fresh) await this.insertParent(draft);
     await this.persist(draft, fresh ? 'inserted' : 'retryCreate');
+    await this.attachFiles(draft, progress);
     return task.original!;
   }
 
@@ -126,13 +128,39 @@ export class TaskEditorService {
       throw new Error(t('editor.createUnconfirmed'), { cause: error });
     }
     const parent = { ...created, starred: task.starred };
-    Object.assign(task, taskDraft(parent));
+    Object.assign(task, taskDraft(parent), { pendingFiles: task.pendingFiles });
     this.store.insertTaskFirst(parent);
     this.onCreated?.(parent, parent.starred);
   }
 
-  async save(draft: TaskEditorDraft): Promise<void> {
-    return this.persist(draft, 'edit');
+  async save(draft: TaskEditorDraft, progress?: UploadProgress): Promise<void> {
+    await this.persist(draft, 'edit');
+    await this.attachFiles(draft, progress);
+  }
+
+  /** Save the task tree first. Advance each file from local to linked to confirmed
+   * separately so a retry never repeats a successful POST or file upload. */
+  private async attachFiles(draft: TaskEditorDraft, progress: UploadProgress = () => {}): Promise<void> {
+    for (const row of [draft.task, ...draft.subtasks]) {
+      if (row.deleted || !row.pendingFiles.length) continue;
+      if (!row.original) throw new EditorConflictError();
+      while (row.pendingFiles.length) {
+        const next = row.pendingFiles[0]!;
+        try {
+          const file = await attachmentService.upload(next, progress);
+          if (!row.attachments.some(link => link.url === file.url)) row.attachments.push({ url: file.url });
+          row.pendingFiles.shift();
+          // A link longer than estimated is kept in the editable draft.
+          if (taskNotes(row).length > 8192) throw new Error(t('attachment.error.limit'));
+          await this.persist({ task: row, subtasks: [] }, 'edit');
+        } catch (error) {
+          if (error instanceof EditorConflictError) throw error;
+          throw new Error(t('attachment.error.partial', {
+            name: next.file.name, reason: error instanceof Error ? error.message : t('attachment.failed'),
+          }), { cause: error });
+        }
+      }
+    }
   }
 
   private async persist(draft: TaskEditorDraft, mode: 'edit' | 'inserted' | 'retryCreate'): Promise<void> {
@@ -255,13 +283,13 @@ export class TaskEditorService {
     const patch = changes(row, task);
     if (!Object.keys(patch).length) return;
     const updated = await this.mutations.patch(task, patch);
-    Object.assign(row, taskDraft(updated), { listId: row.listId });
+    Object.assign(row, taskDraft(updated), { listId: row.listId, pendingFiles: row.pendingFiles });
   }
 
   private async move(draft: TaskEditorDraft, destination: GoogleTaskList): Promise<void> {
     const task = draft.task.original!;
     const moved = await this.repository.moveTask(task.listId, task.id, destination, task.etag);
-    Object.assign(draft.task, taskDraft(moved));
+    Object.assign(draft.task, taskDraft(moved), { pendingFiles: draft.task.pendingFiles });
     this.store.commitMovedTask(task.listId, task.id, moved);
     for (const child of draft.subtasks) {
       if (!child.original) continue;
