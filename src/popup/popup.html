@@ -20,6 +20,7 @@
           type="button"
           class="popup-link-btn"
           id="openTasksBtn"
+          hidden
           data-i18n-title="popup.open_tasks_title"
           title="Open Google Tasks"
         >
@@ -32,7 +33,12 @@
         </button>
       </header>
 
-      <main class="popup-content">
+      <div id="accountEmail" class="popup-account" dir="ltr" hidden></div>
+      <section id="accountGate" class="account-gate">
+        <p id="accountMessage" role="status" data-i18n="account.checking">Checking your Google account…</p>
+        <button type="button" class="tag-action is-primary" id="accountAction" hidden></button>
+      </section>
+      <main class="popup-content" id="popupContent" hidden>
         <section class="settings-card" aria-labelledby="section-display">
           <h2 class="section-title" id="section-display" data-i18n="popup.section.display">
             Task display
@@ -325,7 +331,7 @@
         </section>
       </main>
 
-      <footer class="popup-footer">
+      <footer class="popup-footer" id="popupFooter" hidden>
         <span class="sync-status" id="syncStatus" role="status" aria-live="polite"></span>
         <button type="button" class="reset-btn" id="resetBtn" data-i18n="popup.footer.reset_btn">
           Reset

@@ -1,5 +1,6 @@
+import { scopedKey } from '../shared/account';
 import { SYNC_STATUS_KEY, type SyncStatus } from '../settings/SettingsRepository';
-import { AuthError, getDriveToken, hasDriveOrigin, invalidateAuthToken } from './auth';
+import { type AccountAuth, AuthError, hasDriveOrigin } from './auth';
 import { DriveError, GoogleDriveSettingsStorage } from './GoogleDriveSettingsStorage';
 import { LocalSettingsBackend } from './SettingsBackend';
 import { parseDocument, sameDocument } from './settingsDocument';
@@ -7,6 +8,17 @@ import { parseDocument, sameDocument } from './settingsDocument';
 const PERIODIC = 'gtt_preferences_periodic';
 const RETRY = 'gtt_preferences_retry';
 const SCHEDULE = 'gtt_preferences_schedule';
+
+/** Install once per worker. Existing retry alarms can still wake the worker after upgrade.
+ * Each verified account checks its own persistent retry deadline before accessing Drive. */
+export function installSettingsAlarms(run: () => void): void {
+  chrome.alarms.onAlarm.addListener(({ name }) => {
+    if (name === PERIODIC || name === RETRY || name.startsWith(RETRY + '/gaia/')) run();
+  });
+  void chrome.alarms.get(PERIODIC).then(alarm => {
+    if (!alarm) return chrome.alarms.create(PERIODIC, { periodInMinutes: 5 });
+  });
+}
 
 interface Schedule {
   retryAt: number;
@@ -23,13 +35,16 @@ export async function exchangeSettings(
   const owner = await drive.accountId();
   checkAccount();
   await store.selectAccount(owner);
+  checkAccount();
   const ids = await drive.list();
+  checkAccount();
   const remote = await Promise.all(ids.map(async id => parseDocument(await drive.read(id))));
   checkAccount();
   const next = await store.prepare(owner, remote);
   if (remote.length !== 1 || !sameDocument(remote[0]!, next)) {
     checkAccount();
     const id = await drive.create(next);
+    checkAccount();
     const verified = parseDocument(await drive.read(id));
     if (!sameDocument(verified, next)) throw new Error('Settings verification failed');
     // Never delete files discovered after the read. Concurrent writers leave siblings,
@@ -48,69 +63,62 @@ export async function exchangeSettings(
 
 export class SettingsSync {
   readonly store: LocalSettingsBackend;
+  private readonly statusKey: string;
+  private readonly scheduleKey: string;
   private running?: Promise<void>;
   private again?: 'force' | 'edited';
-  private generation = 0;
+  private disposed = false;
+  private driveGeneration = 0;
   private debounce?: ReturnType<typeof setTimeout>;
   private edits = 0;
 
-  constructor(accountChanged: () => void) {
-    this.store = new LocalSettingsBackend(() => this.changed(), accountChanged);
+  constructor(private readonly auth: AccountAuth) {
+    this.store = new LocalSettingsBackend(() => this.changed(), auth.id);
+    this.statusKey = scopedKey(SYNC_STATUS_KEY, auth.id);
+    this.scheduleKey = scopedKey(SCHEDULE, auth.id);
   }
 
-  install(): void {
-    chrome.alarms.onAlarm.addListener(alarm => {
-      if (alarm.name === PERIODIC || alarm.name === RETRY) void this.sync();
-    });
-    const start = () => {
-      void this.store.ready().catch(() => {});
-      void this.sync();
-    };
-    chrome.runtime.onInstalled.addListener(start);
-    chrome.runtime.onStartup.addListener(start);
-    // Chrome can discard alarms on restart. Do not reset the period on every worker wake.
-    void chrome.alarms.get(PERIODIC).then(alarm => {
-      if (!alarm) return chrome.alarms.create(PERIODIC, { periodInMinutes: 5 });
-    });
-    chrome.identity.onSignInChanged.addListener(() => {
-      this.generation++;
-      // Park any verified profile until Drive confirms the active account again.
-      void this.store.selectAccount(null).catch(() => {});
-      void this.sync(true);
-    });
-    chrome.permissions.onRemoved.addListener(() => {
-      this.generation++;
-      void this.sync(true);
-    });
+  revokeDrive(): void {
+    this.driveGeneration++;
+    void this.status('local').catch(() => {});
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    this.again = undefined;
+    clearTimeout(this.debounce);
+    this.store.dispose();
   }
 
   private changed(): void {
+    if (this.disposed) return;
     this.edits++;
     if (this.debounce) clearTimeout(this.debounce);
     this.debounce = setTimeout(() => { void this.sync(false, true); }, 1000);
-    void chrome.storage.local.get(SYNC_STATUS_KEY).then(current => {
-      const status = current[SYNC_STATUS_KEY];
+    void chrome.storage.local.get(this.statusKey).then(current => {
+      const status = current[this.statusKey];
       if (status === 'synced') return this.status('pending');
     }).catch(() => {});
   }
 
   private async status(status: SyncStatus, schedule?: Schedule): Promise<void> {
-    await chrome.storage.local.set({ [SYNC_STATUS_KEY]: status, ...(schedule && { [SCHEDULE]: schedule }) });
+    if (this.disposed) return;
+    await chrome.storage.local.set({ [this.statusKey]: status, ...(schedule && { [this.scheduleKey]: schedule }) });
   }
 
   sync(force = false, edited = false): Promise<void> {
+    if (this.disposed) return Promise.resolve();
     if (this.running) {
       if (force) this.again = 'force';
       else if (edited) this.again ??= 'edited';
       return this.running;
     }
-    const generation = this.generation;
-    this.running = this.run(generation, force, edited).catch(() => {
+    this.running = this.run(force, edited).catch(() => {
       // A local storage failure must not prevent the extension from serving Tasks.
       return this.status('error').catch(() => {});
     }).finally(() => {
       this.running = undefined;
-      if (this.again) {
+      if (this.again && !this.disposed) {
         const forceNext = this.again === 'force';
         this.again = undefined;
         void this.sync(forceNext, true);
@@ -119,23 +127,26 @@ export class SettingsSync {
     return this.running;
   }
 
-  private async run(generation: number, force: boolean, edited: boolean): Promise<void> {
-    const data = await chrome.storage.local.get(SCHEDULE);
-    const schedule = data[SCHEDULE] as Schedule | undefined;
+  private async run(force: boolean, edited: boolean): Promise<void> {
+    const generation = this.driveGeneration;
+    const data = await chrome.storage.local.get(this.scheduleKey);
+    const schedule = data[this.scheduleKey] as Schedule | undefined;
     const now = Date.now();
     if (!force && schedule && (schedule.retryAt > now || (!edited && now - schedule.lastAttempt < 15_000))) return;
     const done = { retryAt: 0, lastAttempt: now, failures: 0 };
     const check = () => {
-      if (this.generation !== generation) throw new Error('Account changed');
+      if (this.disposed || generation !== this.driveGeneration) throw new Error('Account changed');
     };
     const before = this.edits;
     try {
       await this.store.ready();
       if (!await hasDriveOrigin()) return this.status('local', done);
       for (let attempt = 0; attempt < 2; attempt++) {
-        const token = await getDriveToken();
+        check();
+        const token = await this.auth.getDriveToken();
         check();
         await this.status('syncing');
+        check();
         try {
           const pending = await exchangeSettings(this.store, new GoogleDriveSettingsStorage(token), check);
           check();
@@ -144,17 +155,18 @@ export class SettingsSync {
           return;
         } catch (error) {
           if (!(error instanceof DriveError && error.status === 401)) throw error;
-          await invalidateAuthToken(token);
+          check();
+          await this.auth.invalidateAuthToken(token);
           if (attempt === 1) return this.status('local', done);
         }
       }
     } catch (error) {
-      if (this.generation !== generation) return;
+      if (this.disposed || generation !== this.driveGeneration) return;
       if (error instanceof AuthError) return this.status('local', done);
       const failures = Math.min((schedule?.failures ?? 0) + 1, 7);
       const retryAt = Date.now() + Math.min(30_000 * 2 ** (failures - 1), 30 * 60_000);
       await this.status('error', { ...done, failures, retryAt });
-      await chrome.alarms.create(RETRY, { when: retryAt });
+      if (!this.disposed) await chrome.alarms.create(scopedKey(RETRY, this.auth.id), { when: retryAt });
     }
   }
 }

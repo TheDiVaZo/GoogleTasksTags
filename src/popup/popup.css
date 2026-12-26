@@ -58,6 +58,25 @@ body {
   max-height: 590px;
 }
 
+.popup [hidden] { display: none !important; }
+
+.popup-account {
+  background: var(--surface);
+  color: var(--text-muted);
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.account-gate {
+  padding: 16px;
+  line-height: 1.5;
+}
+
+.account-gate p { margin: 0; overflow-wrap: anywhere; }
+.account-gate .tag-action { margin-top: 14px; padding-inline: 16px; }
+
 /* Header */
 .popup-header {
   display: flex;

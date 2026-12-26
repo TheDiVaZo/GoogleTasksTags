@@ -1,3 +1,4 @@
+import { accountWorker } from './accountWorker';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TaskEditorService } from '../data/TaskEditorService';
 import { TaskRepository } from '../data/TaskRepository';
@@ -33,22 +34,15 @@ describe('calendar deadlines', () => {
 // Exercise the actual editor -> repository -> worker -> REST path without an account.
 describe('native Google Tasks deadlines', () => {
   const request = vi.fn<typeof fetch>();
-  const broadcast = vi.fn(async () => {});
-  type Listener = (message: BackgroundRequest, sender: object, reply: (r: BackgroundResponse) => void) => boolean;
-  let handle: Listener;
+  let broadcast: Awaited<ReturnType<typeof accountWorker>>['broadcast'];
+  let recipient: object;
   beforeAll(async () => {
-    vi.stubGlobal('fetch', request);
-    vi.stubGlobal('chrome', {
-      runtime: {
-        getManifest: () => ({ oauth2: { client_id: 'configured' } }),
-        onMessage: { addListener: (listener: Listener) => { handle = listener; } },
-        sendMessage: (message: BackgroundRequest, reply: (r: BackgroundResponse) => void) =>
-          handle(JSON.parse(JSON.stringify(message)), { tab: { id: 7 } }, reply),
-      },
-      identity: { getAuthToken: async () => ({ token: 'test' }) },
-      tabs: { query: async () => [{ id: 7 }, { id: 9 }], sendMessage: broadcast },
-    });
-    await import('../background/service-worker');
+    const worker = await accountWorker(request);
+    const { send } = await worker.connect(7);
+    recipient = (await worker.connect(9)).binding;
+    broadcast = worker.broadcast;
+    worker.runtime.sendMessage.mockImplementation((message: BackgroundRequest, reply: (r: BackgroundResponse) => void) =>
+      send(JSON.parse(JSON.stringify(message))).then(reply));
   });
   beforeEach(() => {
     request.mockReset();
@@ -117,8 +111,8 @@ describe('native Google Tasks deadlines', () => {
     expect(await saved).toEqual({ ok: true });
     expect(body(0)).toEqual({ deadline });
     expect(broadcast).toHaveBeenCalledExactlyOnceWith(9, {
-      type: 'TASKS_PATCHED', changed: [{ listId: list.id, taskId: task.id, task: { ...raw, etag: 'v2' } }],
-    });
+      ...recipient, type: 'TASKS_PATCHED', changed: [{ listId: list.id, taskId: task.id, task: { ...raw, etag: 'v2' } }],
+    }, { documentId: 'document-9' });
     expect(await service.setDueDate(task, null)).toEqual({ ok: true });
     expect(body(1)).toEqual({ due: null });
     expect(current().deadline).toBe('2028-02-29');

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { AccountAuth } from './auth';
 import { GoogleTasksApiClient } from './googleTasksApi';
 
-vi.mock('./auth', () => ({ getAuthToken: async () => 'test-token' }));
 afterEach(() => vi.unstubAllGlobals());
 
 function fixture(...responses: Response[]) {
@@ -12,10 +12,34 @@ function fixture(...responses: Response[]) {
     if (!response) throw new Error('Unexpected Google Tasks request');
     return response;
   });
-  return { api: new GoogleTasksApiClient(), requests };
+  const auth = { getAuthToken: async () => 'test-token', invalidateAuthToken: vi.fn() };
+  return { api: new GoogleTasksApiClient(auth), requests };
 }
 
 describe('Google Tasks list requests', () => {
+  it('never sends a second write when the replacement token after a 401 belongs to another account', async () => {
+    const id = '111111111111111111111';
+    const getAuthToken = vi.fn().mockResolvedValueOnce({ token: 'old' }).mockResolvedValueOnce({ token: 'other' });
+    const removeCachedAuthToken = vi.fn();
+    vi.stubGlobal('chrome', {
+      identity: { getAuthToken, removeCachedAuthToken },
+      runtime: { getManifest: () => ({ oauth2: { client_id: 'configured' } }) },
+    });
+    const claims = { sub: id, email: 'a@example.test', email_verified: true };
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(Response.json(claims))
+      .mockResolvedValueOnce(new Response(null, { status: 401 }))
+      .mockResolvedValueOnce(Response.json({ ...claims, sub: '222222222222222222222' }));
+    vi.stubGlobal('fetch', fetch);
+    const api = new GoogleTasksApiClient(new AccountAuth(id));
+    await expect(api.deleteTaskList('list', 'etag')).rejects.toMatchObject({ code: 'ACCOUNT_MISMATCH' });
+    expect(removeCachedAuthToken).toHaveBeenCalledExactlyOnceWith({ token: 'old' });
+    expect(fetch.mock.calls.map(([url, init]) => [new URL(url).hostname, init.method ?? 'GET'])).toEqual([
+      ['openidconnect.googleapis.com', 'GET'], ['tasks.googleapis.com', 'DELETE'], ['openidconnect.googleapis.com', 'GET'],
+    ]);
+    expect(getAuthToken.mock.calls.map(([params]) => params.account)).toEqual([{ id }, { id }]);
+  });
+
   it('resolves @default with an uncached GET', async () => {
     const list = { id: 'system', title: 'My tasks' };
     const { api, requests } = fixture(Response.json(list));

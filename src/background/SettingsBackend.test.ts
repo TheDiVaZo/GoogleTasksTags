@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { scopedKey } from '../shared/account';
 import { BOARD_STORAGE_KEYS as boards } from '../settings/BoardStore';
 import { CACHE_KEY, type SettingsCache, type SettingsValues } from '../settings/SettingsRepository';
 import {
@@ -6,9 +7,9 @@ import {
 } from '../settings/settingsSchema';
 import { TAG_METADATA_KEY as metadata, TAG_NAMES_KEY as catalog } from '../settings/TagMetadata';
 import { TAG_ORDER_KEY as order } from '../settings/tagOrder';
-import { LocalSettingsBackend } from './SettingsBackend';
+import { LocalSettingsBackend, STATE_KEY } from './SettingsBackend';
 import { exchangeSettings } from './SettingsSync';
-import { initialDocument, parseDocument, preferences } from './settingsDocument';
+import { editDocument, initialDocument, parseDocument, preferences } from './settingsDocument';
 
 function area(data: SettingsValues) {
   return {
@@ -20,15 +21,23 @@ function area(data: SettingsValues) {
   };
 }
 
-function device(legacy: SettingsValues = {}, backup: SettingsValues = {}) {
+const profile = 'gaia';
+const open = (id: string) => new LocalSettingsBackend(vi.fn(), id);
+
+function device(initial: SettingsValues = {}, backup: SettingsValues = {}, legacySync: SettingsValues = {}) {
   const local = area(backup);
-  const sync = area(legacy);
+  if (Object.keys(initial).length) {
+    const device = crypto.randomUUID();
+    local.data[scopedKey(STATE_KEY, profile)] = {
+      owner: 'user1', device, doc: initialDocument(initial, device), attached: true, dirty: true,
+    };
+  }
+  const sync = area(legacySync);
   const use = () => vi.stubGlobal('chrome', { storage: { local, sync } });
-  const changed = vi.fn();
-  const restart = () => new LocalSettingsBackend(vi.fn(), changed);
-  const cache = () => local.data[CACHE_KEY] as SettingsCache;
+  const restart = () => open(profile);
+  const cache = () => local.data[scopedKey(CACHE_KEY, profile)] as SettingsCache;
   use();
-  return { use, restart, local, sync, store: restart(), cache, changed };
+  return { use, restart, local, sync, store: restart(), cache };
 }
 
 function drive() {
@@ -56,6 +65,119 @@ const gray = ['test', { color: '#888888' }];
 
 afterEach(() => vi.unstubAllGlobals());
 
+describe('settings scoped to a verified Tasks account', () => {
+  it('keeps offline profiles distinct, including last tab, and rejects stale writes without reading legacy sync', async () => {
+    const { local, sync } = device({}, {
+      [catalog]: ['private'], [lastTab]: 'search', [CACHE_KEY]: { owner: null, values: { [metadata]: [gray] } },
+      [scopedKey(lastTab, 'b')]: 'lists',
+    }, { [metadata]: [gray] });
+    const a = open('a');
+    const b = open('b');
+    await a.write({ key: metadata, owner: 'a', value: [red] });
+    expect(local.data[scopedKey(lastTab, 'b')]).toBe('lists');
+    await b.ready();
+    expect(local.data[scopedKey(CACHE_KEY, 'b')]).toMatchObject({ owner: 'b' });
+    expect(JSON.stringify(local.data[scopedKey(CACHE_KEY, 'b')])).not.toContain('color');
+    await b.write({ key: metadata, owner: 'b', value: [blue] });
+    await expect(a.write({ key: metadata, owner: 'b', value: [gray] })).rejects.toThrow('account changed');
+    await open('a').ready();
+    expect(local.data[scopedKey(CACHE_KEY, 'a')]).toMatchObject({ owner: 'a', values: { [metadata]: [red] } });
+    expect(local.data[scopedKey(CACHE_KEY, 'b')]).toMatchObject({ owner: 'b', values: { [metadata]: [blue] } });
+    expect(local.data[catalog]).toEqual(['private']);
+    expect(local.data[lastTab]).toEqual('search');
+    expect(sync.get).not.toHaveBeenCalled();
+  });
+
+  it.each(['active', 'parked'])('restores a matching %s Drive profile, its unsent edits and new offline changes once', async kind => {
+    const cloud = drive();
+    const remote = initialDocument({ [metadata]: [gray], [general]: { language: 'ru' } }, 'old-device');
+    cloud.files.set('previous', remote);
+    const doc = editDocument(remote, { owner: 'user1', key: metadata, value: [red] }, 'old-device');
+    const previous = { owner: 'user1', device: 'old-device', doc, dirty: true, attached: true };
+    const oldKey = kind === 'active' ? STATE_KEY : STATE_KEY + '/user1';
+    const { local } = device({}, {
+      [STATE_KEY]: { owner: 'other', doc: initialDocument({ [order]: ['private'] }, 'another-device') },
+      [oldKey]: previous, [catalog]: ['private'],
+    });
+    const account = open('a');
+    await account.write({ owner: 'a', key: metadata, value: [blue] });
+    const cache = () => (local.data[scopedKey(CACHE_KEY, 'a')] as SettingsCache).values;
+    expect(cache()[metadata]).toEqual([blue]);
+    await exchangeSettings(account, cloud, check);
+    expect(cache()[metadata]).toEqual(expect.arrayContaining([red, blue]));
+    expect(cache()[metadata]).not.toContainEqual(gray);
+    expect(cache()[general]).toMatchObject({ language: 'ru' });
+    expect(cache()[order]).toBeUndefined();
+    expect(cloud.latest()).toEqual(cache());
+    expect(local.data[oldKey]).toEqual(previous);
+    expect(local.data[scopedKey(catalog, 'a')]).toBeUndefined();
+    await account.write({ owner: 'a', key: metadata, value: [gray] });
+    await exchangeSettings(open('a'), cloud, check);
+    expect(cloud.latest()[metadata]).toEqual([gray]);
+  });
+
+  it('never assigns a previous ownerless document or a different Drive profile to the next user', async () => {
+    const { local } = device({}, {
+      [STATE_KEY]: { owner: null, doc: initialDocument({ [metadata]: [red] }, 'old-device'), dirty: true },
+      [STATE_KEY + '/user1']: { owner: 'other', doc: initialDocument({ [metadata]: [blue] }, 'another-device') },
+      [catalog]: ['private'],
+    });
+    const cloud = drive();
+    await exchangeSettings(open('recipient'), cloud, check);
+    expect(cloud.latest()[metadata]).toBeUndefined();
+    expect(local.data[STATE_KEY]).toMatchObject({ owner: null, dirty: true });
+    expect(local.data[catalog]).toEqual(['private']);
+    expect(local.data[scopedKey(catalog, 'recipient')]).toBeUndefined();
+  });
+
+  it('replays only explicit changes from an interrupted first connection over Drive settings', async () => {
+    const cloud = drive();
+    const initial = initialDocument({}, 'previous');
+    const doc = editDocument(initial, { owner: 'user1', key: metadata, value: [red] }, 'previous');
+    const { store, cache } = device({}, {
+      [STATE_KEY]: { owner: 'user1', device: 'previous', doc, dirty: true, attached: false },
+    });
+    cloud.files.set('previous', initialDocument({
+      [metadata]: [blue], [general]: { language: 'ru', persistHiddenTags: true }, [hidden]: ['home'],
+    }, 'another-device'));
+    await exchangeSettings(store, cloud, check);
+    expect(cache().values).toMatchObject({
+      [general]: { language: 'ru', persistHiddenTags: true },
+      [hidden]: ['home'],
+      [metadata]: expect.arrayContaining([red, blue]),
+    });
+    expect(cloud.latest()).toEqual(cache().values);
+  });
+
+  it('keeps changes made before granting Drive over an existing document, even across a lost upload response', async () => {
+    device();
+    const cloud = drive();
+    const base = initialDocument({ [metadata]: [blue] }, 'remote');
+    cloud.files.set('old', editDocument(base, { owner: 'user1', key: general, value: { language: 'ru' } }, 'remote'));
+    await open('a').write({ owner: 'a', key: general, value: { language: 'en' } });
+    const read = cloud.read.getMockImplementation()!;
+    cloud.read.mockImplementationOnce(read).mockRejectedValueOnce(new Error('offline'));
+    await expect(exchangeSettings(open('a'), cloud, check)).rejects.toThrow('offline');
+    await exchangeSettings(open('a'), cloud, check);
+    expect(cloud.latest()[metadata]).toEqual([blue]);
+    expect(cloud.latest()[general]).toMatchObject({ language: 'en' });
+    expect(cloud.files.size).toBe(1);
+  });
+
+  it('blocks a different Drive owner even after restart and retains the original user settings', async () => {
+    const { local } = device();
+    const account = open('a');
+    await exchangeSettings(account, drive(), check);
+    await account.write({ owner: 'a', key: metadata, value: [red] });
+    const wrong = drive();
+    wrong.accountId.mockResolvedValue('user2');
+    await expect(exchangeSettings(open('a'), wrong, check)).rejects.toThrow('Drive account changed');
+    expect(wrong.list).not.toHaveBeenCalled();
+    expect(wrong.create).not.toHaveBeenCalled();
+    expect(local.data[scopedKey(CACHE_KEY, 'a')]).toMatchObject({ values: { [metadata]: [red] } });
+  });
+});
+
 describe('settings migration', () => {
   it('updates legacy board snapshots in place only after a visibility choice and restores it on reinstall', async () => {
     const cloud = drive();
@@ -66,8 +188,8 @@ describe('settings migration', () => {
     const worker = first.restart();
     await exchangeSettings(worker, cloud, check);
     expect(cloud.create).toHaveBeenCalledOnce();
-    await worker.write({ owner: 'user1', key: boards.search, value: { hideEmpty: false, showHiddenTasks: false } });
-    await worker.write({ owner: 'user1', key: boards.native, value: { showHiddenTasks: true } });
+    await worker.write({ owner: profile, key: boards.search, value: { hideEmpty: false, showHiddenTasks: false } });
+    await worker.write({ owner: profile, key: boards.native, value: { showHiddenTasks: true } });
     await exchangeSettings(first.restart(), cloud, check);
     const fresh = device();
     await exchangeSettings(fresh.store, cloud, check);
@@ -77,55 +199,41 @@ describe('settings migration', () => {
     expect(fresh.cache().values[metadata]).toEqual([red]);
   });
 
-  it('imports pending local edits/removals exactly once without updating the rollback copy', async () => {
-    const { store, sync, cache, restart, local } = device({
-      [general]: { language: 'en', persistHiddenTags: true }, [order]: ['a', 'b'], [metadata]: [red], [hidden]: ['a'],
-    }, {
+  it('leaves old Chrome Sync values and unowned pending edits untouched when restoring from Drive', async () => {
+    const cloud = drive();
+    const first = device({ [general]: { startupTab: 'last' }, [metadata]: [red] },
+      { [scopedKey(lastTab, profile)]: 'tags' });
+    await exchangeSettings(first.store, cloud, check);
+    expect(first.local.data[scopedKey(lastTab, profile)]).toBe('tags');
+    const fresh = device({}, {
       [metadata]: [blue], [metadata + '_pending']: 'set', [order + '_pending']: 'remove',
       [lastTab]: 'search', [catalog]: ['private'],
+    }, {
+      [general]: { language: 'en', persistHiddenTags: true }, [order]: ['a', 'b'], [metadata]: [blue], [hidden]: ['a'],
     });
-    const cloud = drive();
-    await exchangeSettings(store, cloud, check);
-    expect(cache().values).toMatchObject({ [metadata]: [blue], [hidden]: ['a'] });
-    expect(cloud.latest()).toEqual(cache().values);
-    expect(cache().values[order]).toBeUndefined();
-    expect(local.data[lastTab]).toBeUndefined();
-    expect(JSON.stringify([...cloud.files.values()])).not.toContain('private');
-    expect(sync.set).not.toHaveBeenCalled();
-    expect(sync.remove).not.toHaveBeenCalled();
-    await exchangeSettings(restart(), cloud, check);
-    expect(sync.get).toHaveBeenCalledOnce();
-    expect(cloud.create).toHaveBeenCalledOnce();
-  });
-
-  it('restores from Drive on a fresh install even with a conflicting Chrome Sync copy and a pending edit', async () => {
-    const cloud = drive();
-    const first = device({ [general]: { startupTab: 'last' }, [metadata]: [red] }, { [lastTab]: 'tags' });
-    await exchangeSettings(first.store, cloud, check);
-    expect(first.local.data[lastTab]).toBe('tags');
-    const fresh = device({ [general]: { language: 'ru' }, [order]: ['unused'] },
-      { [metadata]: [blue], [metadata + '_pending']: 'set' });
     await exchangeSettings(fresh.store, cloud, check);
     expect(fresh.cache().values).toEqual(first.cache().values);
     expect(fresh.cache().values[metadata]).toEqual([red]);
-    expect(fresh.local.data[lastTab]).toBeUndefined();
+    expect(fresh.local.data[lastTab]).toBe('search');
+    expect(fresh.local.data[scopedKey(lastTab, profile)]).toBeUndefined();
+    expect(fresh.local.data[metadata + '_pending']).toBe('set');
+    expect(fresh.sync.get).not.toHaveBeenCalled();
+    expect(fresh.sync.set).not.toHaveBeenCalled();
+    expect(fresh.sync.remove).not.toHaveBeenCalled();
     expect(cloud.create).toHaveBeenCalledOnce();
   });
 
-  it('does not publish defaults when Sync is temporarily unreadable, recovers local edits on restart', async () => {
-    const { store, cache, sync, restart } = device({ [metadata]: [blue] });
+  it('does not publish defaults when the local migration read fails, then recovers on restart', async () => {
+    const { store, cache, local, restart } = device({}, {
+      [STATE_KEY]: { owner: 'user1', doc: initialDocument({ [metadata]: [blue] }, 'old-device'), attached: true },
+    });
     const cloud = drive();
-    const read = sync.get.getMockImplementation()!;
-    sync.get.mockRejectedValue(new Error('offline'));
-    await store.ready();
-    await store.write({ key: metadata, owner: null, value: [red] });
-    await expect(exchangeSettings(store, cloud, check)).rejects.toThrow();
+    await store.write({ key: metadata, owner: profile, value: [red] });
+    local.get.mockRejectedValueOnce(new Error('offline'));
+    await expect(exchangeSettings(store, cloud, check)).rejects.toThrow('offline');
     expect(cloud.create).not.toHaveBeenCalled();
-    sync.get.mockImplementation(read);
-    const worker = restart();
-    await worker.ready();
-    expect(cache().values[metadata]).toEqual([blue, red]);
-    await exchangeSettings(worker, cloud, check);
+    expect(cache().values[metadata]).toEqual([red]);
+    await exchangeSettings(restart(), cloud, check);
     expect(cloud.latest()[metadata]).toEqual([blue, red]);
   });
 
@@ -139,7 +247,8 @@ describe('settings migration', () => {
     expect(cloud.remove).not.toHaveBeenCalled();
     cloud.files.set('bad', initialDocument({ [metadata]: [blue] }, 'other'));
     await exchangeSettings(store, cloud, check);
-    expect(cache().values[metadata]).toEqual([blue]);
+    expect(cache().values[metadata]).toEqual(expect.arrayContaining([red, blue]));
+    expect(cloud.latest()).toEqual(cache().values);
   });
 });
 
@@ -149,7 +258,7 @@ describe('durable settings synchronization', () => {
     const cloud = drive();
     const upload = cloud.create.getMockImplementation()!;
     cloud.create.mockImplementationOnce(async doc => {
-      await store.write({ key: metadata, owner: 'user1', value: [blue] });
+      await store.write({ key: metadata, owner: profile, value: [blue] });
       return upload(doc);
     });
     expect(await exchangeSettings(store, cloud, check)).toBe(true);
@@ -164,7 +273,7 @@ describe('durable settings synchronization', () => {
     const cloud = drive();
     cloud.read.mockRejectedValueOnce(new Error('timeout'));
     await expect(exchangeSettings(store, cloud, check)).rejects.toThrow();
-    await store.write({ owner: 'user1', key: metadata, value: [red, blue] });
+    await store.write({ owner: profile, key: metadata, value: [red, blue] });
     await exchangeSettings(restart(), cloud, check);
     expect(cloud.latest()[metadata]).toEqual([red, blue]);
   });
@@ -175,10 +284,10 @@ describe('durable settings synchronization', () => {
     await exchangeSettings(a.store, cloud, check);
     const b = device();
     await exchangeSettings(b.store, cloud, check);
-    await b.store.write({ owner: 'user1', key: metadata, value: [red, blue] });
+    await b.store.write({ owner: profile, key: metadata, value: [red, blue] });
     const old = [...cloud.files];
     a.use();
-    await a.store.write({ owner: 'user1', key: metadata, value: [gray] });
+    await a.store.write({ owner: profile, key: metadata, value: [gray] });
     await exchangeSettings(a.store, cloud, check);
     b.use();
     // B had already listed the old snapshot while A was publishing its own.
@@ -200,7 +309,7 @@ describe('durable settings synchronization', () => {
     const { store } = device();
     const cloud = drive();
     await exchangeSettings(store, cloud, check);
-    await store.write({ owner: 'user1', key: metadata, value: [red] });
+    await store.write({ owner: profile, key: metadata, value: [red] });
     const read = cloud.read.getMockImplementation()!;
     cloud.read.mockImplementation(async id => id === '2' ? initialDocument({}, 'other') : read(id));
     await expect(exchangeSettings(store, cloud, check)).rejects.toThrow('verification');
@@ -208,18 +317,22 @@ describe('durable settings synchronization', () => {
     expect(cloud.files.has('1')).toBe(true);
   });
 
-  it('parks pending changes when switching accounts and rejects stale writes', async () => {
-    const { store, restart, cache, local, changed } = device({ [metadata]: [red] }, { [catalog]: ['work'] });
+  it('keeps pending changes until the previous account returns without revealing them to another profile', async () => {
+    const catalogKey = scopedKey(catalog, profile);
+    const { store, restart, cache, local } = device({ [metadata]: [red] }, { [catalogKey]: ['work'] });
     const first = drive();
     const second = drive();
     second.accountId.mockResolvedValue('user2');
     await exchangeSettings(store, first, check);
-    await store.write({ owner: 'user1', key: metadata, value: [blue] });
-    await exchangeSettings(store, second, check);
-    expect(changed).toHaveBeenCalledOnce();
-    expect(local.data[catalog]).toBeUndefined();
+    await store.write({ owner: profile, key: metadata, value: [blue] });
+    store.dispose();
+    const other = open('other');
+    await exchangeSettings(other, second, check);
+    expect(local.data[catalogKey]).toEqual(['work']);
+    expect(local.data[scopedKey(catalog, 'other')]).toBeUndefined();
     expect(second.latest()[metadata]).toBeUndefined();
-    await expect(store.write({ owner: 'user1', key: metadata, value: [gray] })).rejects.toThrow();
+    await expect(store.write({ owner: profile, key: metadata, value: [gray] })).rejects.toThrow();
+    await expect(other.write({ owner: profile, key: metadata, value: [gray] })).rejects.toThrow();
     await exchangeSettings(restart(), first, check);
     expect(cache().values[metadata]).toEqual([blue]);
     expect(first.latest()[metadata]).toEqual([blue]);

@@ -2,7 +2,8 @@ import { t } from '../i18n/i18n';
 import {
   ATTACHMENT_CHUNK, type AttachmentRequest, type DriveAttachment, type UploadDetails, type UploadStatus,
 } from '../shared/attachments';
-import { AuthError, getAttachmentToken, invalidateAuthToken } from './auth';
+import { scopedKey } from '../shared/account';
+import { type AccountAuth, AuthError } from './auth';
 import { DriveAttachments } from './DriveAttachments';
 import { DriveError, GoogleDriveSettingsStorage } from './GoogleDriveSettingsStorage';
 
@@ -17,8 +18,10 @@ interface Upload { url: string; details: UploadDetails; account: string; touched
 class AttachmentCache {
   private writing = Promise.resolve();
 
+  constructor(private readonly key: string) {}
+
   private async entries(account: string): Promise<Cached[]> {
-    const cache = (await chrome.storage.local.get(CACHE))[CACHE] as { account: string; entries: Cached[] } | undefined;
+    const cache = (await chrome.storage.local.get(this.key))[this.key] as { account: string; entries: Cached[] } | undefined;
     if (cache?.account !== account || !Array.isArray(cache.entries)) return [];
     return cache.entries.filter((entry: Cached) =>
       entry?.at > Date.now() - MAX_AGE && typeof entry.file?.fileId === 'string' &&
@@ -37,13 +40,13 @@ class AttachmentCache {
     this.writing = this.writing.then(async () => {
       const entries = (await this.entries(account)).filter(entry => entry.file.fileId !== fileId);
       if (file) entries.unshift({ at: Date.now(), file: { ...file, url: '', downloadUrl: undefined } });
-      await chrome.storage.local.set({ [CACHE]: { account, entries: entries.slice(0, 256) } });
+      await chrome.storage.local.set({ [this.key]: { account, entries: entries.slice(0, 256) } });
     }).catch(() => {}); // A quota error must never turn a confirmed upload into a failed one.
     return this.writing;
   }
 
   clear(): void {
-    this.writing = this.writing.then(() => chrome.storage.local.remove(CACHE)).catch(() => {});
+    this.writing = this.writing.then(() => chrome.storage.local.remove(this.key)).catch(() => {});
   }
 }
 
@@ -53,10 +56,14 @@ function sameUpload(a: UploadDetails, b: UploadDetails): boolean {
 
 /** All OAuth credentials and resumable URLs stay in the extension worker. */
 export class AttachmentBackend {
-  private readonly cache = new AttachmentCache();
+  private readonly cache: AttachmentCache;
   private readonly uploads = new Map<string, Upload>();
   private identity?: { token: string; owner: Promise<string>; drive: DriveAttachments };
   private generation = 0;
+
+  constructor(private readonly auth: AccountAuth) {
+    this.cache = new AttachmentCache(scopedKey(CACHE, auth.id));
+  }
 
   reset(): void {
     this.generation++;
@@ -73,7 +80,8 @@ export class AttachmentBackend {
     const generation = this.generation;
     let token: string | undefined;
     try {
-      token = await getAttachmentToken(request.action === 'authorize').catch(() => {
+      token = await this.auth.getAttachmentToken(request.action === 'authorize').catch(error => {
+        if (error instanceof AuthError && error.code !== 'AUTH_REQUIRED') throw error;
         throw new AuthError(t('attachment.error.permission'), 'AUTH_REQUIRED');
       });
       this.checkAccount(generation);
@@ -134,7 +142,7 @@ export class AttachmentBackend {
       if (error instanceof AuthError) throw error;
       if (error instanceof DriveError && error.status === 401 && token) {
         if (generation === this.generation && this.identity?.token === token) this.reset();
-        await invalidateAuthToken(token).catch(() => {});
+        await this.auth.invalidateAuthToken(token).catch(() => {});
       }
       // A failed account lookup must be retried on the next action.
       if (generation === this.generation && this.identity?.token === token) this.identity = undefined;

@@ -12,7 +12,8 @@ import {
 } from '../settings/settingsSchema';
 import { SettingsStore } from '../settings/SettingsStore';
 import { SYNC_STATUS_KEY, type SyncStatus } from '../settings/SettingsRepository';
-import type { BackgroundRequest, BackgroundResponse } from '../shared/messages';
+import { accountSender, currentAccountId, scopedKey } from '../shared/account';
+import { PopupAccount } from './PopupAccount';
 import { DefaultListSetting } from './DefaultListSetting';
 import { TabSettings } from './TabSettings';
 import { TagSettings } from './TagSettings';
@@ -39,6 +40,8 @@ const BOOLEAN_KEY_SET = new Set<string>(BOOLEAN_KEYS);
 const POPUP_DETECT_OPTIONS = { includePageLocale: false } as const;
 
 class PopupController {
+  private readonly send = accountSender();
+  private readonly syncKey = scopedKey(SYNC_STATUS_KEY, currentAccountId());
   private readonly tags = new TagSettings(() => this.updateResetButton());
   private readonly store = new SettingsStore();
   private readonly defaultList = new DefaultListSetting(id => { void this.updateSetting({ defaultListId: id }); });
@@ -55,7 +58,6 @@ class PopupController {
   private readonly starredGrouping = document.getElementById('starredGroupingSelect') as HTMLSelectElement;
   private readonly starredGroupingRow = document.getElementById('starredGroupingRow')!;
   private readonly resetBtn = document.getElementById('resetBtn') as HTMLButtonElement | null;
-  private readonly openTasksBtn = document.getElementById('openTasksBtn') as HTMLButtonElement | null;
   private readonly syncStatusEl = document.getElementById('syncStatus')!;
   private readonly syncHint = document.getElementById('syncHint')!;
   private readonly syncAction = document.getElementById('syncAction') as HTMLButtonElement;
@@ -70,8 +72,6 @@ class PopupController {
     this.collectElements();
     this.bindEvents();
 
-    // Apply detected default locale immediately to avoid untranslated flicker before storage resolves
-    i18n.setLanguageSetting(DEFAULT_SETTINGS.language, POPUP_DETECT_OPTIONS);
     this.applyLocale();
 
     this.store.startSyncListener();
@@ -143,10 +143,6 @@ class PopupController {
     });
 
     this.syncAction.addEventListener('click', () => void this.handleSyncAction());
-
-    this.openTasksBtn?.addEventListener('click', () => {
-      this.openGoogleTasks();
-    });
   }
 
   private async updateSetting(patch: Partial<ExtensionSettings>): Promise<void> {
@@ -163,14 +159,15 @@ class PopupController {
   }
 
   private async loadSyncStatus(): Promise<void> {
-    const data = await chrome.storage.local.get(SYNC_STATUS_KEY).catch(() => undefined);
+    const data = await chrome.storage.local.get(this.syncKey).catch(() => undefined);
     // A storage event can deliver a newer status while the initial read is pending.
-    if (!this.syncStatus) this.setSyncStatus(data?.[SYNC_STATUS_KEY]);
+    if (!this.syncStatus) this.setSyncStatus(data?.[this.syncKey]);
   }
 
   private readonly onSyncChange = (changes: Record<string, chrome.storage.StorageChange>, area: string): void => {
-    if (area === 'local' && changes[SYNC_STATUS_KEY]) {
-      this.setSyncStatus(changes[SYNC_STATUS_KEY].newValue);
+    const change = changes[this.syncKey];
+    if (area === 'local' && change) {
+      this.setSyncStatus(change.newValue);
     }
   };
 
@@ -197,18 +194,14 @@ class PopupController {
     this.syncAction.disabled = true;
     try {
       if (this.syncStatus === 'local') {
-        const response: BackgroundResponse<{ authenticated: boolean; drive: boolean }> = await chrome.runtime.sendMessage(
-          { type: 'AUTH_SIGN_IN' } satisfies BackgroundRequest,
-        );
+        const response = await this.send<{ authenticated: boolean; drive: boolean }>({ type: 'AUTH_SIGN_IN' });
         if (!response.ok || !response.data.drive) {
           this.flashStatus(t(!response.ok && response.code === 'CONFIG_ERROR'
             ? 'auth.banner.title.config_error' : 'popup.footer.sync_denied'), true);
         }
         if (response.ok) void this.defaultList.load();
       } else {
-        const response: BackgroundResponse = await chrome.runtime.sendMessage(
-          { type: 'SYNC_SETTINGS', force: true } satisfies BackgroundRequest,
-        );
+        const response = await this.send({ type: 'SYNC_SETTINGS', force: true });
         if (!response.ok) this.flashStatus(t('popup.footer.error_status'), true);
       }
     } catch {
@@ -283,16 +276,9 @@ class PopupController {
       this.renderSyncStatus();
     }, 1600);
   }
-
-  private openGoogleTasks(): void {
-    const url = 'https://tasks.google.com/';
-    if (typeof chrome !== 'undefined' && chrome.tabs?.create) {
-      void chrome.tabs.create({ url });
-    } else {
-      window.open(url, '_blank', 'noopener,noreferrer');
-    }
-  }
 }
 
-const controller = new PopupController();
-void controller.init();
+i18n.setLanguageSetting(DEFAULT_SETTINGS.language, POPUP_DETECT_OPTIONS);
+document.documentElement.lang = i18n.getLocale();
+i18n.applyToDocument(document);
+void new PopupAccount(() => { void new PopupController().init(); }).start();

@@ -3,7 +3,7 @@ import { AttachmentService } from '../data/AttachmentService';
 import { t } from '../i18n/i18n';
 import { ATTACHMENT_CHUNK, type AttachmentRequest, type DriveAttachment } from '../shared/attachments';
 import { AttachmentBackend } from './AttachmentBackend';
-import { ATTACHMENT_SCOPE, AuthError } from './auth';
+import { ATTACHMENT_SCOPE, AccountAuth, AuthError } from './auth';
 import { DriveAttachments } from './DriveAttachments';
 import { DriveError, GoogleDriveSettingsStorage } from './GoogleDriveSettingsStorage';
 
@@ -15,7 +15,12 @@ afterEach(() => {
 });
 
 function fixture(size = 12) {
-  const backend = new AttachmentBackend();
+  const gaia = '111111111111111111111';
+  const backend = new AttachmentBackend(new AccountAuth(gaia));
+  const userInfo = vi.fn(async () => Response.json({
+    sub: gaia, email: 'alice@example.test', email_verified: true,
+  }));
+  vi.stubGlobal('fetch', userInfo);
   const client = new AttachmentService();
   const bytes = Uint8Array.from({ length: size }, (_, i) => (i * 197 + 255) % 256);
   const local = { id: crypto.randomUUID(), file: new File([bytes], 'image.png', { type: 'image/png' }) };
@@ -59,10 +64,47 @@ function fixture(size = 12) {
   const probe = vi.spyOn(DriveAttachments.prototype, 'probe').mockResolvedValue({ offset: 0 });
   const get = vi.spyOn(DriveAttachments.prototype, 'get').mockResolvedValue(file);
   const cached = () => backend.handle({ type: 'ATTACHMENT', action: 'cached', fileId: file.fileId });
-  return { backend, client, bytes, local, file, owner, stored, request, replies, start, upload, probe, get, cached };
+  return { backend, userInfo, client, bytes, local, file, owner, stored, request, replies, start, upload, probe, get, cached };
 }
 
 describe('attachment client and worker', () => {
+  it('rejects a wrong Google account before Drive metadata or upload requests', async () => {
+    const { userInfo, backend, stored, get, start } = fixture();
+    userInfo.mockResolvedValue(Response.json({
+      sub: '222222222222222222222', email: 'bob@example.test', email_verified: true,
+    }));
+    await expect(backend.handle({ type: 'ATTACHMENT', action: 'authorize' }))
+      .rejects.toMatchObject({ code: 'ACCOUNT_MISMATCH' });
+    await expect(backend.handle({ type: 'ATTACHMENT', action: 'metadata', fileId: 'file' }))
+      .rejects.toMatchObject({ code: 'ACCOUNT_MISMATCH' });
+    expect(GoogleDriveSettingsStorage.prototype.accountId).not.toHaveBeenCalled();
+    expect(get).not.toHaveBeenCalled();
+    expect(start).not.toHaveBeenCalled();
+    expect(stored).toEqual({});
+  });
+
+  it('keeps metadata for different Google accounts in independent caches', async () => {
+    const { userInfo, backend, cached, owner, file, stored, get } = fixture();
+    const second = '222222222222222222222';
+    const other = new AttachmentBackend(new AccountAuth(second));
+    const metadata = { type: 'ATTACHMENT', action: 'metadata', fileId: file.fileId } as const;
+    await backend.handle(metadata);
+    owner.id = 'bob';
+    userInfo.mockImplementation(async () => Response.json({
+      sub: second, email: 'bob@example.test', email_verified: true,
+    }));
+    await expect(other.handle({ ...metadata, action: 'cached' })).resolves.toBeNull();
+    get.mockResolvedValueOnce({ ...file, name: 'other.png' });
+    await other.handle(metadata);
+    expect(Object.keys(stored)).toHaveLength(2);
+    await expect(other.handle({ ...metadata, action: 'cached' })).resolves.toMatchObject({ name: 'other.png' });
+    owner.id = 'alice';
+    await expect(cached()).resolves.toMatchObject({ name: file.name });
+    other.reset();
+    await expect(cached()).resolves.toMatchObject({ name: file.name });
+    expect(Object.keys(stored)).toHaveLength(1);
+  });
+
   it('passes exact binary slices and progress over JSON without exposing a session or caching content', async () => {
     const { client, local, file, bytes, upload, stored, cached, request, replies } = fixture(ATTACHMENT_CHUNK + 5);
     upload.mockResolvedValueOnce({ offset: ATTACHMENT_CHUNK });

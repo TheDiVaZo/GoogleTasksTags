@@ -1,10 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { scopedKey } from '../shared/account';
 import { CACHE_KEY, SYNC_STATUS_KEY } from '../settings/SettingsRepository';
 import { TAG_METADATA_KEY } from '../settings/TagMetadata';
-import { DRIVE_ORIGIN, DRIVE_SCOPE, TASKS_SCOPE } from './auth';
+import { AccountAuth, DRIVE_ORIGIN, DRIVE_SCOPE, TASKS_SCOPE, USERINFO_SCOPES } from './auth';
 import { DriveError, GoogleDriveSettingsStorage } from './GoogleDriveSettingsStorage';
 import { preferences, type SettingsDocument } from './settingsDocument';
-import { SettingsSync } from './SettingsSync';
+import { installSettingsAlarms, SettingsSync } from './SettingsSync';
+
+const profile = 'profile';
+const retry = scopedKey('gtt_preferences_retry', profile);
+const cacheKey = scopedKey(CACHE_KEY, profile);
 
 function event<Args extends unknown[]>() {
   let callback: (...args: Args) => void;
@@ -17,14 +22,11 @@ function event<Args extends unknown[]>() {
 function fixture() {
   const data: Record<string, unknown> = {};
   const onAlarm = event<[{ name: string }]>();
-  const onStartup = event<[]>();
-  const onSignInChanged = event<[{ id: string }, boolean]>();
-  const onRemoved = event<[]>();
   const alarms = { onAlarm, get: vi.fn().mockResolvedValue(undefined), create: vi.fn().mockResolvedValue(undefined) };
-  const permissions = { request: vi.fn(), contains: vi.fn().mockResolvedValue(true), onRemoved };
+  const permissions = { request: vi.fn(), contains: vi.fn().mockResolvedValue(true) };
   const identity = {
     getAuthToken: vi.fn().mockResolvedValue({ token: 'current', grantedScopes: [DRIVE_SCOPE] }),
-    removeCachedAuthToken: vi.fn().mockResolvedValue(undefined), onSignInChanged,
+    removeCachedAuthToken: vi.fn().mockResolvedValue(undefined),
   };
   const local = {
     get: async (keys: string | string[]) => Object.fromEntries([keys].flat().map(k => [k, structuredClone(data[k])])),
@@ -33,8 +35,11 @@ function fixture() {
   };
   vi.stubGlobal('chrome', {
     alarms, permissions, identity, storage: { local },
-    runtime: { getManifest: () => ({ oauth2: { client_id: 'configured' } }), onStartup, onInstalled: event<[]>() },
+    runtime: { getManifest: () => ({ oauth2: { client_id: 'configured' } }) },
   });
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+    sub: profile, email: 'owner@example.com', email_verified: true,
+  })));
   const files = new Map<string, SettingsDocument>();
   let serial = 0;
   const prototype = GoogleDriveSettingsStorage.prototype;
@@ -48,18 +53,18 @@ function fixture() {
   });
   vi.spyOn(prototype, 'remove').mockImplementation(async id => { files.delete(id); });
   const launch = () => {
-    const worker = new SettingsSync(() => {});
-    worker.install();
+    const worker = new SettingsSync(new AccountAuth(profile));
+    installSettingsAlarms(() => { void worker.sync(); });
     return worker;
   };
   return {
-    data, alarms, permissions, identity, onStartup, account, list, create, files, launch, worker: launch(),
-    status: () => data[SYNC_STATUS_KEY],
+    data, alarms, permissions, identity, account, list, create, files, launch, worker: launch(),
+    status: () => data[scopedKey(SYNC_STATUS_KEY, profile)],
   };
 }
 
 function changeColor(worker: SettingsSync, color: string) {
-  return worker.store.write({ key: TAG_METADATA_KEY, owner: 'owner', value: [['work', { color }]] });
+  return worker.store.write({ key: TAG_METADATA_KEY, owner: profile, value: [['work', { color }]] });
 }
 
 beforeEach(() => { vi.useFakeTimers(); });
@@ -70,6 +75,17 @@ afterEach(() => {
 });
 
 describe('silent Drive authorization', () => {
+  it('rejects a token belonging to another Google account before any Drive reads or writes', async () => {
+    const { worker, account, create, status } = fixture();
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({
+      sub: 'other', email: 'other@example.com', email_verified: true,
+    }));
+    await worker.sync();
+    expect(status()).toBe('local');
+    expect(account).not.toHaveBeenCalled();
+    expect(create).not.toHaveBeenCalled();
+  });
+
   it('keeps preferences local without requesting host access or elevating an existing Tasks grant', async () => {
     const { permissions, identity, account, worker, status } = fixture();
     permissions.contains.mockResolvedValueOnce(false);
@@ -81,9 +97,8 @@ describe('silent Drive authorization', () => {
       .mockRejectedValueOnce(new Error('Consent needed'));
     await worker.sync(true);
     await worker.sync(true);
-    expect(identity.getAuthToken.mock.calls).toEqual([
-      [{ interactive: false, scopes: [DRIVE_SCOPE] }], [{ interactive: false, scopes: [DRIVE_SCOPE] }],
-    ]);
+    const request = { account: { id: profile }, interactive: false, scopes: [DRIVE_SCOPE, ...USERINFO_SCOPES] };
+    expect(identity.getAuthToken.mock.calls).toEqual([[request], [request]]);
     expect(permissions.request).not.toHaveBeenCalled();
     expect(account).not.toHaveBeenCalled();
     expect(status()).toBe('local');
@@ -120,7 +135,8 @@ describe('silent Drive authorization', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(status()).toBe('syncing');
     permissions.contains.mockResolvedValue(false);
-    permissions.onRemoved.emit();
+    worker.revokeDrive();
+    void worker.sync(true);
     finish([]);
     await running;
     await vi.advanceTimersByTimeAsync(0);
@@ -128,25 +144,49 @@ describe('silent Drive authorization', () => {
     expect(status()).toBe('local');
   });
 
-  it('detaches an account on sign-out and resumes its own unsent edit when it returns', async () => {
-    const { identity, worker, data, status, files } = fixture();
+  it('stops scheduled writes on sign-out and resumes the verified account after Drive access returns', async () => {
+    const { identity, worker, data, status, files, launch } = fixture();
     await worker.sync();
     await changeColor(worker, '#112233');
-    identity.getAuthToken.mockRejectedValueOnce(new Error('Signed out'));
-    identity.onSignInChanged.emit({ id: 'profile' }, false);
-    await vi.advanceTimersByTimeAsync(0);
+    worker.dispose();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(identity.getAuthToken).toHaveBeenCalledOnce();
+    await expect(changeColor(worker, '#abcdef')).rejects.toThrow('account changed');
+    const reopened = launch();
+    identity.getAuthToken.mockRejectedValueOnce(new Error('Drive permission removed'));
+    await reopened.sync(true);
     expect(status()).toBe('local');
-    expect(data[CACHE_KEY]).toMatchObject({ owner: null });
-    expect(JSON.stringify(data[CACHE_KEY])).not.toContain('#112233');
-    identity.onSignInChanged.emit({ id: 'profile' }, true);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(data[CACHE_KEY]).toMatchObject({ owner: 'owner' });
+    expect(data[cacheKey]).toMatchObject({ owner: profile });
+    expect(JSON.stringify(data[cacheKey])).toContain('#112233');
+    await reopened.sync(true);
     expect(status()).toBe('synced');
     expect(preferences([...files.values()][0]!)[TAG_METADATA_KEY]).toEqual([['work', { color: '#112233' }]]);
   });
 });
 
 describe('settings synchronization scheduling', () => {
+  it('isolates retry status and deadlines by account and ignores the unowned pre-upgrade schedule', async () => {
+    const { worker, account, status, data, identity } = fixture();
+    data.gtt_preferences_schedule = { retryAt: Date.now() + 30_000, lastAttempt: Date.now(), failures: 4 };
+    account.mockRejectedValueOnce(new DriveError(503));
+    await worker.sync();
+    expect(status()).toBe('error');
+    const another = new SettingsSync(new AccountAuth('another'));
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({
+      sub: 'another', email: 'other@example.com', email_verified: true,
+    }));
+    account.mockResolvedValueOnce('other-owner');
+    await another.sync();
+    await worker.sync();
+    expect(identity.getAuthToken).toHaveBeenCalledTimes(2);
+    expect(status()).toBe('error');
+    expect(data[scopedKey(SYNC_STATUS_KEY, 'another')]).toBe('synced');
+    expect(data[scopedKey('gtt_preferences_schedule', 'another')]).toMatchObject({ failures: 0 });
+    expect(data[scopedKey('gtt_preferences_schedule', profile)]).toMatchObject({ failures: 1 });
+    expect(data.gtt_preferences_schedule).toMatchObject({ failures: 4 });
+    expect(data[SYNC_STATUS_KEY]).toBeUndefined();
+  });
+
   it('recreates a missing periodic alarm, ignores unrelated alarms and throttles focus events', async () => {
     const { worker, alarms, account, launch } = fixture();
     await worker.sync();
@@ -175,7 +215,7 @@ describe('settings synchronization scheduling', () => {
     expect(status()).toBe('pending');
     await changeColor(worker, '#445566');
     const final = [['work', { color: '#445566' }]];
-    expect(data[CACHE_KEY]).toMatchObject({ values: { [TAG_METADATA_KEY]: final } });
+    expect(data[cacheKey]).toMatchObject({ values: { [TAG_METADATA_KEY]: final } });
     await vi.advanceTimersByTimeAsync(999);
     expect(create).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
@@ -210,22 +250,21 @@ describe('settings synchronization scheduling', () => {
   });
 
   it('replays unsent changes after a worker restart and honors persistent retry deadlines', async () => {
-    const { worker, launch, onStartup, account, alarms, status, files } = fixture();
+    const { worker, launch, account, alarms, status, files } = fixture();
     await worker.sync();
     account.mockClear().mockRejectedValueOnce(new DriveError(0)).mockRejectedValueOnce(new DriveError(429));
     await changeColor(worker, '#abcdef');
     await vi.advanceTimersByTimeAsync(1000);
     expect(status()).toBe('error');
-    expect(alarms.create).toHaveBeenLastCalledWith('gtt_preferences_retry', { when: Date.now() + 30_000 });
-    launch();
-    onStartup.emit();
+    expect(alarms.create).toHaveBeenLastCalledWith(retry, { when: Date.now() + 30_000 });
+    await launch().sync();
     await vi.advanceTimersByTimeAsync(29_999);
     expect(account).toHaveBeenCalledOnce();
     await vi.advanceTimersByTimeAsync(1);
-    alarms.onAlarm.emit({ name: 'gtt_preferences_retry' });
+    alarms.onAlarm.emit({ name: retry });
     await vi.advanceTimersByTimeAsync(0);
     expect(account).toHaveBeenCalledTimes(2);
-    expect(alarms.create).toHaveBeenLastCalledWith('gtt_preferences_retry', { when: Date.now() + 60_000 });
+    expect(alarms.create).toHaveBeenLastCalledWith(retry, { when: Date.now() + 60_000 });
     await vi.advanceTimersByTimeAsync(60_000);
     alarms.onAlarm.emit({ name: 'gtt_preferences_retry' });
     await vi.advanceTimersByTimeAsync(0);
@@ -242,7 +281,7 @@ describe('settings synchronization scheduling', () => {
     expect(status()).toBe('synced');
     account.mockRejectedValueOnce(new DriveError(503));
     await worker.sync(true);
-    expect(alarms.create).toHaveBeenLastCalledWith('gtt_preferences_retry', { when: Date.now() + 30_000 });
+    expect(alarms.create).toHaveBeenLastCalledWith(retry, { when: Date.now() + 30_000 });
   });
 
   it('respects the retry deadline when another edit arrives during a slow failing upload', async () => {
@@ -268,7 +307,7 @@ describe('settings synchronization scheduling', () => {
     account.mockClear().mockRejectedValue(new DriveError(429));
     for (const [index, delay] of [30, 60, 120, 240, 480, 960, 1800, 1800].entries()) {
       await worker.sync(false, true);
-      expect(alarms.create).toHaveBeenLastCalledWith('gtt_preferences_retry', { when: Date.now() + 1000 * delay });
+      expect(alarms.create).toHaveBeenLastCalledWith(retry, { when: Date.now() + 1000 * delay });
       await changeColor(worker, index % 2 ? '#112233' : '#abcdef');
       await vi.advanceTimersByTimeAsync(delay * 1000);
     }

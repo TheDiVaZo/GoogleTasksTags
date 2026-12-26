@@ -1,26 +1,15 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import type { BackgroundRequest, BackgroundResponse } from '../shared/messages';
+import { accountWorker, B } from './accountWorker';
 
 afterEach(() => vi.unstubAllGlobals());
 
 it('positions siblings via Google Tasks and broadcasts only confirmed writes to other tabs', async () => {
-  type Listener = (request: BackgroundRequest, sender: object, reply: (value: BackgroundResponse) => void) => boolean;
-  let receive!: Listener;
-  const notify = vi.fn(async () => {});
-  vi.stubGlobal('chrome', {
-    runtime: {
-      getManifest: () => ({ oauth2: { client_id: 'test' } }),
-      onMessage: { addListener: (listener: Listener) => { receive = listener; } },
-    },
-    identity: { getAuthToken: async () => ({ token: 'test' }) },
-    tabs: { query: async () => [{ id: 8 }, { id: 9 }], sendMessage: notify },
-  });
   const fetch = vi.fn();
-  vi.stubGlobal('fetch', fetch);
-  await import('../background/service-worker');
-  const send = (request: BackgroundRequest) => new Promise<BackgroundResponse>(resolve => {
-    expect(receive(request, { tab: { id: 8 } }, resolve)).toBe(true);
-  });
+  const worker = await accountWorker(fetch);
+  const { send } = await worker.connect(8);
+  const { binding } = await worker.connect(9);
+  await worker.connect(10, B);
+  const notify = worker.broadcast;
 
   const listId = 'l/s';
   const parentTaskId = 'parent+1';
@@ -34,8 +23,8 @@ it('positions siblings via Google Tasks and broadcasts only confirmed writes to 
   expect(fetch.mock.calls[0]![1]).toMatchObject({ method: 'POST', headers: { 'If-Match': '"v1"' } });
   expect(fetch.mock.calls[0]![1].body).toBeUndefined();
   expect(notify).toHaveBeenCalledExactlyOnceWith(9, {
-    type: 'TASKS_PATCHED', changed: [{ listId, taskId, task: raw }],
-  });
+    ...binding, type: 'TASKS_PATCHED', changed: [{ listId, taskId, task: raw }],
+  }, { documentId: 'document-9' });
 
   fetch.mockResolvedValueOnce(Response.json({ ...raw, position: '0' }));
   expect(await send(move)).toMatchObject({ ok: true, data: { position: '0' } });
@@ -45,8 +34,8 @@ it('positions siblings via Google Tasks and broadcasts only confirmed writes to 
   fetch.mockResolvedValueOnce(Response.json(inserted));
   await send({ type: 'CREATE_SUBTASK', listId, parentTaskId, previousTaskId: taskId, task: { title: 'New' } });
   expect(notify).toHaveBeenLastCalledWith(9, {
-    type: 'TASKS_PATCHED', changed: [{ listId, taskId: inserted.id, task: inserted, created: true }],
-  });
+    ...binding, type: 'TASKS_PATCHED', changed: [{ listId, taskId: inserted.id, task: inserted, created: true }],
+  }, { documentId: 'document-9' });
 
   notify.mockClear();
   expect(await send({ ...move, parentTaskId: '' })).toMatchObject({ ok: false, code: 'CONFLICT' });

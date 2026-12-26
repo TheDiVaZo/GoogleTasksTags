@@ -1,3 +1,6 @@
+import { createAccountServices } from '../background/AccountServices';
+import { STATE_KEY } from '../background/SettingsBackend';
+import { scopedKey } from '../shared/account';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LocalSettingsBackend } from '../background/SettingsBackend';
 import { editDocument, initialDocument } from '../background/settingsDocument';
@@ -86,19 +89,19 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe('shared tag order', () => {
   it('handles move and reset messages without Google access and includes names outside the current view', async () => {
+    const id = '100000000000000000001';
     const sync = area(initialValues());
-    const local = area({ [TAG_NAMES_KEY]: ['unused'] });
-    const saved = () => (local.data[CACHE_KEY] as SettingsCache).values;
-    type Listener = (message: BackgroundRequest, sender: object, reply: (data: BackgroundResponse) => void) => boolean;
-    let receive!: Listener;
-    vi.stubGlobal('chrome', {
-      storage: { sync, local },
-      runtime: { onMessage: { addListener: (listener: Listener) => { receive = listener; } } },
+    const names = scopedKey(TAG_NAMES_KEY, id);
+    const local = area({
+      [names]: ['unused'],
+      [scopedKey(STATE_KEY, id)]: {
+        owner: null, device: 'test', doc: initialDocument(initialValues(), 'test'), attached: false, dirty: false,
+      },
     });
-    await import('../background/service-worker');
-    const send = (message: BackgroundRequest) => new Promise<BackgroundResponse>(resolve => {
-      expect(receive(message, {}, resolve)).toBe(true);
-    });
+    const saved = () => (local.data[scopedKey(CACHE_KEY, id)] as SettingsCache).values;
+    vi.stubGlobal('chrome', { storage: { sync, local } });
+    const context = createAccountServices(id, async () => {});
+    const send = context.handleRequest;
     const move: BackgroundRequest = { type: 'MOVE_TAG', from: 'visible', to: 'a', names: ['a', 'visible', 'bad tag'] };
     const order = ['visible', 'a', 'b', 'unused'];
     expect(await send(move)).toEqual({ ok: true, data: order });
@@ -110,7 +113,8 @@ describe('shared tag order', () => {
     expect(saved()[HIDDEN_TAGS_STORAGE_KEY]).toEqual(['a', 'hidden']);
     expect(sync.data).toEqual(initialValues());
     expect(sync.set).not.toHaveBeenCalled();
-    expect(local.data[TAG_NAMES_KEY]).toEqual(['unused']);
+    expect(local.data[names]).toEqual(['unused']);
+    context.sync.dispose();
   });
 
   it('uses the alphabet until a manual move and after reset, including newly discovered names', async () => {
@@ -307,8 +311,9 @@ describe('tag catalog and metadata', () => {
 
   it('preserves a concurrent Drive color edit arriving between a local read and write', async () => {
     const { fetchAllTasks, patchTask } = fixture();
-    const backend = new LocalSettingsBackend(vi.fn(), vi.fn());
-    const manager = new TagManager({ fetchAllTasks, patchTask }, vi.fn(), new SettingsRepository([], backend));
+    const backend = new LocalSettingsBackend(vi.fn(), 'profile');
+    const storage = new SettingsRepository([], backend, 'profile');
+    const manager = new TagManager({ fetchAllTasks, patchTask }, vi.fn(), storage);
     const original = initialDocument(initialValues(), 'other-device');
     await backend.selectAccount('account');
     await backend.prepare('account', [original]);
@@ -322,7 +327,7 @@ describe('tag catalog and metadata', () => {
       return write(change);
     });
     await manager.setColor('b', '#AABBCC');
-    const colors = await loadMetadata();
+    const colors = await loadMetadata(storage);
     expect(colors.get('a')?.getProperty(TagProperty.COLOR)).toBe('#112233');
     expect(colors.get('b')?.getProperty(TagProperty.COLOR)).toBe('#AABBCC');
     expect(colors.get('new')?.getProperty(TagProperty.COLOR)).toBe('#778899');
@@ -694,7 +699,7 @@ describe('global tag changes', () => {
 describe('tag management API requests', () => {
   it('paginates archived tasks only for management and conditionally updates only notes', async () => {
     fixture();
-    const api = new GoogleTasksApiClient();
+    const api = new GoogleTasksApiClient({ getAuthToken: async () => 'test-token', invalidateAuthToken: vi.fn() });
     const fetch = vi.fn()
       .mockResolvedValueOnce(Response.json({ items: [{ id: 'visible' }], nextPageToken: 'p2' }))
       .mockResolvedValueOnce(Response.json({ items: [{ id: 'archived', hidden: true }] }))

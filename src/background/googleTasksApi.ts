@@ -1,7 +1,7 @@
 import { isCalendarDay } from '../shared/dateUtils';
 import type { AllTasksPayload, TaskInsert, TaskPatch } from '../shared/messages';
 import type { GoogleTaskList, GoogleTaskRaw } from '../shared/types';
-import { getAuthToken, invalidateAuthToken } from './auth';
+import type { AccountAuth } from './auth';
 
 const TASKS_API_BASE = 'https://tasks.googleapis.com/tasks/v1';
 
@@ -31,12 +31,14 @@ interface TasksResponse {
 }
 
 export class GoogleTasksApiClient {
+  constructor(private readonly auth: Pick<AccountAuth, 'getAuthToken' | 'invalidateAuthToken'>) {}
+
   private async request<T>(
     path: string,
     init: RequestInit = {},
     interactive = false,
   ): Promise<T> {
-    let token = await getAuthToken(interactive);
+    let token = await this.auth.getAuthToken(interactive);
 
     const execute = (accessToken: string) => {
       const headers: Record<string, string> = {
@@ -45,6 +47,9 @@ export class GoogleTasksApiClient {
       };
       return fetch(`${TASKS_API_BASE}${path}`, {
         ...init,
+        credentials: 'omit',
+        redirect: 'error',
+        cache: 'no-store',
         headers: {
           ...headers,
           ...(init.headers ?? {}),
@@ -55,8 +60,8 @@ export class GoogleTasksApiClient {
     let response = await execute(token);
 
     if (response.status === 401) {
-      await invalidateAuthToken(token);
-      token = await getAuthToken(interactive);
+      await this.auth.invalidateAuthToken(token);
+      token = await this.auth.getAuthToken(false);
       response = await execute(token);
     }
 

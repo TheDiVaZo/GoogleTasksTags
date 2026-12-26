@@ -12,7 +12,8 @@ import { NativeTagRenderer } from '../integration/NativeTagRenderer';
 import { NativeListActions } from '../integration/NativeListActions';
 import { nativeEditTarget } from '../integration/NativeTaskEditButton';
 import { Navigation } from '../integration/Navigation';
-import { PageObserver } from '../integration/PageObserver';
+import { acceptsEvent, accountSender, type AccountBinding } from '../shared/account';
+import { AccountController } from './AccountController';
 import { ThemeAdapter } from '../integration/ThemeAdapter';
 import { BoardStore } from '../settings/BoardStore';
 import type { ExtensionSettings } from '../settings/settingsSchema';
@@ -62,7 +63,9 @@ class GoogleTasksTagsApp {
     this.store, this.domBridge, (list, title) => this.nativeLists.confirmed(list, title),
   );
   private readonly mutations = new TaskMutationService(
-    this.repository, this.store, previous => this.nativeTagRenderer.reconcileBulkChange([previous]),
+    this.repository, this.store, previous => {
+      if (this.isRouteMounted) this.nativeTagRenderer.reconcileBulkChange([previous]);
+    },
   );
   private readonly deletions = new TaskDeletionService(this.store, this.repository, this.mutations);
   private readonly columns = new ColumnManager(
@@ -81,7 +84,7 @@ class GoogleTasksTagsApp {
   );
   private readonly taskService: TaskService;
   private readonly navigation: Navigation;
-  private readonly pageObserver: PageObserver;
+  private readonly send = accountSender();
 
   private readonly views: Record<NonNullable<ExtensionTab>, TaskBoardView>;
 
@@ -112,7 +115,7 @@ class GoogleTasksTagsApp {
   private nativeChangedWhileAway = false;
   private pendingNativeEdit: HTMLButtonElement | null = null;
 
-  constructor() {
+  constructor(switched: boolean) {
     this.repository.setPendingTransform(tasks => this.mutations.overlay(tasks));
     this.nativeTagRenderer = new NativeTagRenderer(this.themeAdapter, {
       board: this.boardOptions('native'),
@@ -121,6 +124,8 @@ class GoogleTasksTagsApp {
       onDomStarsChange: changes => {
         if (this.navigation.getActiveTab()) this.store.applyStarredStates(task => changes.get(task.id));
       },
+      // Google may retain the previous user's rows during a same-document switch.
+      includeInCatalog: switched ? id => this.store.getTaskTagsById(id) !== null : undefined,
       onDomTagsChange: (counts) => {
         this.domTagCounts = counts;
         this.syncSidebarTags();
@@ -191,18 +196,14 @@ class GoogleTasksTagsApp {
       tags: view('tags'),
       starred: view('starred'),
     };
-
-    this.pageObserver = new PageObserver((active) => {
-      if (active) {
-        this.mountOnTasksPage();
-      } else {
-        this.unmountFromPage();
-      }
-    });
   }
 
   start(): void {
-    this.pageObserver.start();
+    this.mountOnTasksPage();
+  }
+
+  stop(): void {
+    this.unmountFromPage();
   }
 
   private boardOptions(id: BoardId): BoardToolbarOptions {
@@ -241,7 +242,6 @@ class GoogleTasksTagsApp {
       return;
     }
     this.isRouteMounted = true;
-    this.refreshSettings();
     this.deletions.start();
     this.stopTagColors = watchTagColors(() => { this.lastTagSettingsChange = Date.now(); });
     chrome.runtime.onMessage.addListener(this.handleTaskChange);
@@ -285,7 +285,7 @@ class GoogleTasksTagsApp {
     );
 
     window.addEventListener('focus', this.handleWindowFocus);
-    window.addEventListener('pagehide', this.flushChanges);
+    window.addEventListener('pagehide', this.flushChanges, true);
     document.addEventListener('visibilitychange', this.handleVisibilityChange);
 
     void this.initSettings();
@@ -302,11 +302,13 @@ class GoogleTasksTagsApp {
     this.isRouteMounted = false;
     this.flushChanges();
     this.pendingNativeEdit = null;
+    if (this.toastTimer !== null) window.clearTimeout(this.toastTimer);
+    this.toastEl?.remove();
     this.editor.dispose();
     this.columns.dispose();
     this.deletions.dispose();
     this.nativeLists.stop();
-    this.domBridge.clearPendingStars();
+    this.domBridge.dispose();
     this.boards.stop();
     this.tagOrder.stop();
     if (this.midnightTimer !== null) window.clearTimeout(this.midnightTimer);
@@ -318,7 +320,7 @@ class GoogleTasksTagsApp {
 
     closeAllFloatingPopups();
     window.removeEventListener('focus', this.handleWindowFocus);
-    window.removeEventListener('pagehide', this.flushChanges);
+    window.removeEventListener('pagehide', this.flushChanges, true);
     document.removeEventListener('visibilitychange', this.handleVisibilityChange);
     this.stopNativeObserver?.();
     this.stopNativeObserver = null;
@@ -361,7 +363,8 @@ class GoogleTasksTagsApp {
     }
   }
 
-  private readonly handleTaskChange = (event: BoardChangeEvent): void => {
+  private readonly handleTaskChange = (event: BoardChangeEvent & AccountBinding): void => {
+    if (!this.isRouteMounted || !acceptsEvent(event)) return;
     if (event.type === 'TASK_DELETED') {
       this.deletions.confirmExternal(event.listId, event.taskId);
       return;
@@ -650,7 +653,7 @@ class GoogleTasksTagsApp {
   private readonly flushChanges = (): void => this.mutations.flushAll();
 
   private refreshSettings(): void {
-    void chrome.runtime.sendMessage({ type: 'SYNC_SETTINGS' } satisfies BackgroundRequest).catch(() => {});
+    void this.send({ type: 'SYNC_SETTINGS' } satisfies BackgroundRequest).catch(() => {});
   }
 
   private readonly handleVisibilityChange = (): void => {
@@ -877,6 +880,7 @@ class GoogleTasksTagsApp {
   }
 
   private showToast(message: string, tone: 'info' | 'error' = 'info'): void {
+    if (!this.isRouteMounted) return;
     if (this.toastTimer !== null) {
       window.clearTimeout(this.toastTimer);
     }
@@ -903,6 +907,5 @@ const GLOBAL_FLAG = '__gttExtensionInitialized';
 const globalWindow = window as unknown as Record<string, unknown>;
 if (!globalWindow[GLOBAL_FLAG]) {
   globalWindow[GLOBAL_FLAG] = true;
-  const app = new GoogleTasksTagsApp();
-  app.start();
+  new AccountController(switched => new GoogleTasksTagsApp(switched)).start();
 }
