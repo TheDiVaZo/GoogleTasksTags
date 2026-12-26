@@ -36,14 +36,23 @@ export class TaskGroupingService {
     includeUntagged = false,
     tagOrder: readonly string[] = [],
   ): TagColumnGroup[] {
-    const columns = new Map<string | null, { nodes: TaskTreeNode[]; seenTaskKeys: Set<string> }>();
+    const columns = new Map<string | null, { group: TagColumnGroup; seenTaskKeys: Set<string> }>();
     const keys = (tags: readonly string[]) => includeUntagged && !tags.length ? [null] : tags;
-    // Only tasks in this board's scope may contribute empty columns. Counts reflect matches.
-    for (const { task } of includeEmptyFrom) {
-      if (task.parent) continue;
-      for (const tag of keys(task.tags)) {
-        if (!columns.has(tag)) columns.set(tag, { nodes: [], seenTaskKeys: new Set() });
+    const columnFor = (tag: string | null, node: TaskTreeNode) => {
+      let column = columns.get(tag);
+      if (!column) {
+        column = { group: { tag, nodes: [], hiddenBySidebar: node.hiddenBySidebar }, seenTaskKeys: new Set() };
+        columns.set(tag, column);
+      } else if (!node.hiddenBySidebar) {
+        column.group.hiddenBySidebar = undefined;
       }
+      return column;
+    };
+    // When empty columns are kept, a visible task outside the current search
+    // still keeps its tag column on the board with hidden tasks turned off.
+    for (const node of includeEmptyFrom) {
+      if (node.task.parent) continue;
+      for (const tag of keys(node.task.tags)) columnFor(tag, node);
     }
 
     for (const node of nodes) {
@@ -52,24 +61,18 @@ export class TaskGroupingService {
 
       const taskKey = `${task.listId}:${task.id}`;
       for (const tag of keys(task.tags)) {
-        let column = columns.get(tag);
-        if (!column) {
-          column = { nodes: [], seenTaskKeys: new Set<string>() };
-          columns.set(tag, column);
-        }
-
-        if (!column.seenTaskKeys.has(taskKey)) {
-          column.seenTaskKeys.add(taskKey);
-          column.nodes.push(node);
+        const { group, seenTaskKeys } = columnFor(tag, node);
+        if (!seenTaskKeys.has(taskKey)) {
+          seenTaskKeys.add(taskKey);
+          group.nodes.push(node);
         }
       }
     }
 
     const names = [...columns.keys()].filter(tag => tag !== null);
-    const result: TagColumnGroup[] = orderedTags(names, tagOrder)
-      .map(tag => ({ tag, nodes: columns.get(tag)!.nodes }));
+    const result = orderedTags(names, tagOrder).map(tag => columns.get(tag)!.group);
     const untagged = columns.get(null);
-    if (untagged) result.push({ tag: null, nodes: untagged.nodes });
+    if (untagged) result.push(untagged.group);
     return result;
   }
 }

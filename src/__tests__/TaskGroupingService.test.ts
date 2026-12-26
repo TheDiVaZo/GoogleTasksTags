@@ -31,6 +31,21 @@ function makeNode(
 describe('TaskGroupingService', () => {
   const service = new TaskGroupingService();
 
+  it('marks only columns whose contributing tasks are all hidden by the sidebar', () => {
+    const hidden = { ...makeNode('1', 'Hidden', ['private', 'shared']), hiddenBySidebar: true };
+    const visible = makeNode('2', 'Visible', ['shared']);
+    const untagged = { ...makeNode('3', 'Hidden list', []), hiddenBySidebar: true };
+    const tree = [hidden, visible, untagged];
+    const revealed = (matches: TaskTreeNode[], keepEmpty = false) =>
+      service.groupByTags(matches, keepEmpty ? tree : [], true)
+        .filter(group => group.hiddenBySidebar).map(group => group.tag);
+    expect(revealed(tree)).toEqual(['private', null]);
+    expect(revealed([visible, hidden])).toEqual(['private']);
+    expect(revealed([hidden])).toEqual(['private', 'shared']);
+    expect(revealed([hidden], true)).toEqual(['private', null]);
+    expect(revealed([], true)).toEqual(['private', null]);
+  });
+
   it('projects the sidebar order onto visible and empty columns without sorting the tasks inside', () => {
     const first = makeNode('1', 'Zeta', ['work', 'home']);
     const second = makeNode('2', 'Alpha', ['work']);

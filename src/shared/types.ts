@@ -59,6 +59,8 @@ export interface TaskItem {
 export interface TaskTreeNode {
   task: TaskItem;
   subtasks: TaskItem[];
+  /** The parent and its subtasks are visible only because this board includes hidden tasks. */
+  hiddenBySidebar?: boolean;
 }
 
 export interface TaskActionCapabilities {
@@ -93,6 +95,7 @@ export interface TagColumnGroup {
   /** null denotes the optional column for tasks without tags. */
   tag: string | null;
   nodes: TaskTreeNode[];
+  hiddenBySidebar?: boolean;
 }
 
 export interface SearchMatchResult {

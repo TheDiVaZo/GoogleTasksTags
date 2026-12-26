@@ -136,6 +136,7 @@ export class TaskCard {
 
     const titleEl = document.createElement('div');
     titleEl.className = 'gtt-task-title';
+    if (this.props.node.hiddenBySidebar) titleEl.classList.add('gtt-hidden-title');
     titleEl.appendChild(renderHighlightedText(task.title || t('task.untitled'), highlightQuery));
     content.appendChild(titleEl);
 

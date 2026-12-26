@@ -27,21 +27,26 @@ function renderBoard(
   const actions: EventTarget[] = [];
   const movable: string[] = [];
   const grips: EventTarget[] = [];
+  const headings: { textContent: string; className: string }[] = [];
   function createElement() {
-    return Object.assign(new EventTarget(), {
-      className: '', classList: { add() {} }, querySelector: () => null,
+    const element = Object.assign(new EventTarget(), {
+      className: '', classList: { add(name: string) { element.className += ' ' + name; } }, querySelector: () => null,
       append(...nodes: { className?: string }[]) {
         for (const node of nodes) {
           if (this.className === 'gtt-column-actions' && node instanceof EventTarget) actions.push(node);
           if (node?.className === 'gtt-create-task' && node instanceof EventTarget) buttons.push(node);
         }
       },
-      appendChild() {}, replaceChildren() {},
+      appendChild(node: { textContent: string; className: string }) {
+        if (node.className?.split(' ').includes('gtt-column-title')) headings.push(node);
+      },
+      replaceChildren() {},
       setAttribute(name: string, value: string) {
         if (name === 'data-gtt-tag-column') movable.push(value);
         if (name === 'data-gtt-column-grip' && this instanceof EventTarget) grips.push(this);
       },
     });
+    return element;
   }
   vi.stubGlobal('document', { createElement, createElementNS: createElement, createDocumentFragment: createElement });
   const store = new TaskStore();
@@ -72,7 +77,7 @@ function renderBoard(
     showColumnActions, showQuickDelete: true,
   });
   view.update();
-  return { buttons, contexts, actions, movable, grips, onColumnChange, view, store, settings };
+  return { buttons, contexts, actions, movable, grips, headings, onColumnChange, view, store, settings };
 }
 
 function clickCreateButtons(id: BoardId, grouping: BoardGrouping, hideEmpty = true, query = '') {
@@ -103,6 +108,25 @@ describe('task creation buttons', () => {
       expect(contexts).toEqual([showHiddenTasks ? { boardId: id, listId: 'two' } : { boardId: id }]);
     }
     expect(store.getVisibleLists().map(list => list.id)).toEqual(['one']);
+  });
+
+  it('distinguishes hidden lists, mixed lists and lists revealed by matching hidden tasks', () => {
+    const { headings, view, settings, store } = renderBoard('lists', 'lists', true, 'Project');
+    const muted = () => {
+      headings.length = 0;
+      view.update();
+      return headings.map(heading => heading.className.includes('gtt-hidden-title'));
+    };
+    store.setHiddenTags(new Set(['Project']));
+    expect(muted()).toEqual([]);
+    settings.showHiddenTasks = true;
+    expect(muted()).toEqual([true]);
+    settings.hideEmpty = false;
+    expect(muted()).toEqual([false, false]);
+    store.setSidebarListVisibility([{ domListId: 'one', title: 'Work', visible: false }]);
+    expect(muted()).toEqual([true, false]);
+    store.setSidebarListVisibility(null);
+    expect(muted()).toEqual([false, false]);
   });
 
   it('passes the actual tag and leaves the untagged Starred column empty', () => {

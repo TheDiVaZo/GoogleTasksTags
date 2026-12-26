@@ -51,6 +51,7 @@
   --gtt-hover-bg: rgba(31, 31, 31, 0.08);
   --gtt-text: #1f1f1f;
   --gtt-text-muted: #444746;
+  --gtt-hidden-title: #70757a;
   --gtt-border: #e0e3eb;
   --gtt-accent: #0b57d0;
   --gtt-accent-text: #ffffff;
@@ -75,6 +76,7 @@
   --gtt-hover-bg: rgba(232, 234, 237, 0.1);
   --gtt-text: #e3e3e3;
   --gtt-text-muted: #c4c7c5;
+  --gtt-hidden-title: #9aa0a6;
   --gtt-border: #444746;
   --gtt-accent: #a8c7fa;
   --gtt-accent-text: #062e6f;
@@ -857,6 +859,11 @@
 .gtt-row-completed .gtt-task-title {
   text-decoration: line-through;
   color: var(--gtt-text-muted);
+}
+
+.gtt-column-title.gtt-hidden-title,
+.gtt-task-title.gtt-hidden-title {
+  color: var(--gtt-hidden-title);
 }
 
 button.gtt-attachment-badge,

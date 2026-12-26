@@ -12,6 +12,7 @@ import { renderSortGroup } from './TaskSortGroup';
 export interface TaskColumnProps {
   columnKey: string;
   title: string;
+  hiddenTitle?: boolean;
   createButton: HTMLButtonElement;
   nodes: readonly TaskTreeNode[];
   groups?: readonly SortGroup[];
@@ -84,7 +85,8 @@ export class TaskColumn {
     const heading = document.createElement('h2');
     heading.className = 'gtt-column-title';
     heading.textContent = title;
-    if (tag) bindTagColor(heading, tag);
+    if (this.props.hiddenTitle) heading.classList.add('gtt-hidden-title');
+    else if (tag) bindTagColor(heading, tag);
     titleWrap.appendChild(heading);
 
     const countBadge = document.createElement('span');

@@ -310,25 +310,18 @@ export class TaskStore {
   /** Bypass only sidebar visibility. Pending deletions stay masked even in global search. */
   getTaskTree(showHiddenTasks = false): TaskTreeNode[] {
     const { tasks } = this.getDisplaySnapshot();
-    const hiddenListIds = this.hiddenListIds;
-    const hasHiddenLists = hiddenListIds.size > 0;
-    const hasHiddenTags = this.hiddenTags.size > 0;
+    if (!this.hiddenListIds.size && !this.hiddenTags.size) return buildTaskTree(tasks);
 
-    if (showHiddenTasks || (!hasHiddenLists && !hasHiddenTags)) {
-      return buildTaskTree(tasks);
+    const hidden = (task: TaskItem) => this.isListHiddenBySidebar(task.listId) ||
+      (!task.parent && task.tags.some(tag => this.hiddenTags.has(tag)));
+    if (!showHiddenTasks) return buildTaskTree(tasks.filter(task => !hidden(task)));
+
+    // A task can appear on multiple boards with different visibility settings.
+    const tree = buildTaskTree(tasks);
+    for (const node of tree) {
+      if (hidden(node.task)) node.hiddenBySidebar = true;
     }
-
-    const filtered = tasks.filter((task) => {
-      if (hasHiddenLists && hiddenListIds.has(task.listId)) {
-        return false;
-      }
-      if (hasHiddenTags && !task.parent && task.tags.some((tag) => this.hiddenTags.has(tag))) {
-        return false;
-      }
-      return true;
-    });
-
-    return buildTaskTree(filtered);
+    return tree;
   }
 
   getVisibleLists(showHiddenTasks = false): readonly GoogleTaskList[] {

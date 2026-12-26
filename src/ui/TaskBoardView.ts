@@ -39,6 +39,7 @@ interface TaskBoardProps {
 interface Column {
   key: string;
   title: string;
+  hiddenTitle?: boolean;
   tag?: string;
   target?: ColumnTarget;
   nodes: TaskTreeNode[];
@@ -197,7 +198,7 @@ export class TaskBoardView {
       const { key, title, tag, nodes } = group;
       const column = new TaskColumn({
         columnKey: board.id + ':' + this.display.grouping + ':' + key,
-        title, tag, reorderTags,
+        title, tag, reorderTags, hiddenTitle: group.hiddenTitle,
         target: this.display.showColumnActions ? group.target : undefined,
         onColumnChange: this.props.onColumnChange,
         createButton: this.createTaskButton(group),
@@ -257,13 +258,15 @@ export class TaskBoardView {
         return this.groupingService.groupByLists(nodes, store.getVisibleLists(showHiddenTasks), hideEmpty)
           .map(({ list, nodes }) => ({
             key: list.id, title: list.title || t('task.default_list'), nodes,
+            hiddenTitle: showHiddenTasks && (hideEmpty
+              ? nodes.every(node => node.hiddenBySidebar) : store.isListHiddenBySidebar(list.id)),
             target: { ...list, kind: 'list' },
           }));
       case 'tags':
         return this.groupingService.groupByTags(nodes, hideEmpty ? [] : tree, board.id === 'starred', board.getTags())
-          .map(({ tag, nodes }) => tag === null
-            ? { key: 'untagged', title: t('starred.untagged'), nodes }
-            : { key: 'tag:' + tag, title: tag, tag, nodes, target: { kind: 'tag', title: tag } });
+          .map(({ tag, nodes, hiddenBySidebar: hiddenTitle }) => tag === null
+            ? { key: 'untagged', title: t('starred.untagged'), nodes, hiddenTitle }
+            : { key: 'tag:' + tag, title: tag, tag, nodes, hiddenTitle, target: { kind: 'tag', title: tag } });
     }
   }
 

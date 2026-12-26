@@ -138,7 +138,10 @@ describe('TaskStore', () => {
       store.getTaskTree(settings.showHiddenTasks), settings, BOARDS.search.systemFilters(query),
     );
     expect(matches('').map(m => m.node.task.id)).toEqual(['a', 'b', 'c', 'd']);
-    expect(matches('deadline')).toMatchObject([{ matchedInSubtask: true, node: { task: { id: 'd' } } }]);
+    expect(matches('').filter(m => m.node.hiddenBySidebar).map(m => m.node.task.id)).toEqual(['b', 'c', 'd']);
+    expect(matches('deadline')).toMatchObject([{
+      matchedInSubtask: true, node: { task: { id: 'd' }, hiddenBySidebar: true, subtasks: [{ id: 'sub' }] },
+    }]);
     expect(filterBoardView(store.getTaskTree(true), settings, BOARDS.starred.systemFilters(''))
       .map(m => m.node.task.id)).toEqual(['d']);
     settings.filters.children.push({ field: 'tags', operator: 'any', value: ['private'] });
@@ -151,6 +154,10 @@ describe('TaskStore', () => {
     expect(store.getHiddenTags()).toEqual(new Set(['private']));
     expect(store.isListHiddenBySidebar('list-2')).toBe(true);
     expect(store.getTaskTree().map(node => node.task.id)).toEqual(['a']);
+    store.setHiddenTags(new Set());
+    store.setSidebarListVisibility(null);
+    expect(store.getTaskTree(true).some(node => node.hiddenBySidebar)).toBe(false);
+    expect(store.getSnapshot().tasks.some(task => 'hiddenBySidebar' in task)).toBe(false);
   });
 
   it('mirrors sidebar order and visibility without conflating identical names or reordering the picker', () => {
