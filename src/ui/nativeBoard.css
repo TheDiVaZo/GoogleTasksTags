@@ -3,6 +3,12 @@
   display: none !important;
 }
 
+/* Leave the editor, search highlights, description, tag chips and counters unchanged. */
+[data-gtt-board-revealed]:not(.bRcSk) [jsname="GYcwYe"] [jsname="ok3btb"],
+.bRcSk[data-gtt-board-revealed] :is(.TlMQ8b > h2, h2.kaBGi) {
+  color: var(--gtt-hidden-title, var(--gm3-sys-color-outline, light-dark(#70757a, #9aa0a6))) !important;
+}
+
 /* Reveal filtered completed rows without changing Google's saved collapse state. */
 [data-gtt-board-completed] [jsname="qJTHM"] {
   display: block !important;

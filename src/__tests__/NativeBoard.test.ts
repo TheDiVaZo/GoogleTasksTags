@@ -4,6 +4,7 @@ import { NativeBoard } from '../integration/NativeBoard';
 import type { NativeRow } from '../integration/NativeBoardTasks';
 
 const hidden = 'data-gtt-board-hidden';
+const revealed = 'data-gtt-board-revealed';
 
 function element() {
   const attrs = new Set<string>();
@@ -55,6 +56,57 @@ function fixture() {
 describe('native board filters', () => {
   beforeEach(() => { vi.stubGlobal('CSS', {}); });
   afterEach(() => vi.unstubAllGlobals());
+
+  it('marks a revealed task and its children without muting ordinary tasks or active editors', () => {
+    const { board, settings, column, sync } = fixture();
+    settings.showHiddenTasks = true;
+    const parent = row('Parent');
+    parent.revealed = true;
+    const child = row('Child', true);
+    child.parentId = parent.id;
+    const ordinary = row('Ordinary');
+    sync([parent, child, ordinary]);
+    expect(parent.element.hasAttribute(revealed)).toBe(true);
+    expect(child.element.hasAttribute(revealed)).toBe(true);
+    expect(ordinary.element.hasAttribute(revealed)).toBe(false);
+    expect(column.hasAttribute(revealed)).toBe(false);
+    expect(board.counts.get(column)).toBe(2);
+    child.editing = true;
+    sync([parent, child]);
+    expect(child.element.hasAttribute(revealed)).toBe(false);
+    expect(column.hasAttribute(revealed)).toBe(true);
+    board.stop();
+    expect(parent.element.hasAttribute(revealed)).toBe(false);
+    expect(column.hasAttribute(revealed)).toBe(false);
+  });
+
+  it('marks a column only when its matching revealed rows keep it on the board', () => {
+    const { settings, state, column, sync } = fixture();
+    settings.showHiddenTasks = true;
+    const task = row('Report');
+    task.revealed = true;
+    const other = row('Other');
+    state.query = 'report';
+    sync([task, other]);
+    expect(column.hasAttribute(revealed)).toBe(true);
+    expect(other.element.hasAttribute(hidden)).toBe(true);
+    settings.hideEmpty = false;
+    sync([task, other]);
+    expect(column.hasAttribute(revealed)).toBe(false);
+    expect(task.element.hasAttribute(revealed)).toBe(true);
+    settings.hideEmpty = true;
+    state.more = true;
+    sync([task, other]);
+    expect(column.hasAttribute(revealed)).toBe(false);
+    state.more = false;
+    sync([task], true);
+    expect(column.hasAttribute(hidden)).toBe(true);
+    expect(column.hasAttribute(revealed)).toBe(false);
+    task.revealed = false;
+    sync([task]);
+    expect(column.hasAttribute(revealed)).toBe(false);
+    expect(task.element.hasAttribute(revealed)).toBe(false);
+  });
 
   it('keeps the last task and its column visible after completion unless explicitly filtered out', () => {
     const { board, settings, column, section, sync } = fixture();

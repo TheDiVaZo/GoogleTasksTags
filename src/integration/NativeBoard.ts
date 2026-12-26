@@ -60,6 +60,7 @@ function highlightText(el: HTMLElement, query: string, matches: Highlight): void
 function clearElement(el: HTMLElement): void {
   el.removeAttribute('data-gtt-board-hidden');
   el.removeAttribute('data-gtt-board-completed');
+  el.removeAttribute('data-gtt-board-revealed');
 }
 
 export class NativeBoard {
@@ -111,7 +112,8 @@ export class NativeBoard {
       const visibleHosts = headers.length ? new Set<Element>() : null;
       const all = rows.get(column) ?? [];
       const cards = this.tasks.cards(all, this.listFor(column));
-      const visibleRows = new Set<NativeRow>();
+      const visibleRows = new Map<NativeRow, boolean>();
+      let revealedCount = 0;
       let done = 0;
       let count = 0;
       for (const card of cards) {
@@ -119,9 +121,10 @@ export class NativeBoard {
         const editing = card.row.editing || card.children.some(child => child.editing);
         if (!editing && !view.matches(card.node)) continue;
         count++;
+        if (card.row.revealed) revealedCount++;
         if (card.row.completed) done++;
         for (const row of [card.row, ...card.children]) {
-          visibleRows.add(row);
+          visibleRows.set(row, !!card.row.revealed && !row.editing);
           if (highlights && !editing) highlightText(row.element, query, highlights);
         }
       }
@@ -132,6 +135,7 @@ export class NativeBoard {
         this.marked.add(host);
         const visible = visibleRows.has(row) || row.editing;
         host.toggleAttribute('data-gtt-board-hidden', !visible);
+        host.toggleAttribute('data-gtt-board-revealed', visibleRows.get(row) === true);
         if (visible) visibleHosts?.add(host);
       }
 
@@ -162,8 +166,11 @@ export class NativeBoard {
       // A newly created empty Google list still needs its "Add task" action.
       // An unchecked list can still be mounted while Google transitions between views.
       const excluded = hiddenListIds.has(column.dataset.taskListId ?? '');
-      const empty = !count && !more && (filtering || all.length > 0) && !isLoading(column, completed);
-      column.toggleAttribute('data-gtt-board-hidden', excluded || (settings.hideEmpty && empty));
+      // The title changes only if removing the revealed cards would hide this column.
+      const hideWhenEmpty = settings.hideEmpty && count === revealedCount && !more &&
+        (filtering || all.length > 0) && !isLoading(column, completed);
+      column.toggleAttribute('data-gtt-board-hidden', excluded || (hideWhenEmpty && !count));
+      column.toggleAttribute('data-gtt-board-revealed', !excluded && hideWhenEmpty && count > 0);
       this.marked.add(column);
     }
     for (const el of previous) {

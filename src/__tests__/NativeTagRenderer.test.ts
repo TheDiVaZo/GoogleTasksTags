@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { defaultBoardSettings } from '../domain/BoardView';
 import { t } from '../i18n/i18n';
+import { NativeBoard } from '../integration/NativeBoard';
 import { NativeTagRenderer, type NativeTagRendererOptions } from '../integration/NativeTagRenderer';
 import { NATIVE_DELETE, NATIVE_EDIT, type NativeEditHandler } from '../integration/NativeTaskEditButton';
 import { ThemeAdapter } from '../integration/ThemeAdapter';
@@ -107,10 +108,15 @@ function setup(onEdit?: NativeEditHandler, tagOptions: NativeTagRendererOptions 
 }
 
 describe('native tag row recovery', () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
 
   it('shows hidden tags in All Tasks without revealing the same task in native Starred or pending deletions', () => {
     vi.stubGlobal('CSS', {});
+    const syncBoard = vi.spyOn(NativeBoard.prototype, 'sync');
+    const parentRow = () => syncBoard.mock.calls.at(-1)?.[1].values().next().value?.[0];
     const settings = defaultBoardSettings();
     const isDeleted = vi.fn(() => false);
     const { card, renderer, query } = setup(undefined, {
@@ -138,9 +144,14 @@ describe('native tag row recovery', () => {
     const hidden = () => [task, child, starred].map(row => row.classList.contains('gtt-native-task-hidden'));
     renderer.setHiddenTags(new Set(['work']));
     expect(hidden()).toEqual([true, true, true]);
+    expect(parentRow()?.revealed).toBe(false);
     settings.showHiddenTasks = true;
     renderer.refreshLocale();
     expect(hidden()).toEqual([false, false, true]);
+    expect(parentRow()?.revealed).toBe(true);
+    renderer.setHiddenTags(new Set(['other']));
+    expect(parentRow()?.revealed).toBe(false);
+    renderer.setHiddenTags(new Set(['work']));
     settings.showHiddenTasks = false;
     renderer.refreshLocale();
     expect(hidden()).toEqual([true, true, true]);

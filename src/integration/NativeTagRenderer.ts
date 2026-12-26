@@ -485,11 +485,11 @@ export class NativeTagRenderer {
         }
       }
 
-      const shouldHide =
-        !(showHiddenInLists && column) &&
+      const hiddenByTag =
         this.hiddenTags.size > 0 &&
         tags.some((tag) => this.hiddenTags.has(tag)) &&
         !isEditing;
+      const shouldHide = hiddenByTag && !(showHiddenInLists && column);
 
       this.setTaskHidden(taskEl, shouldHide);
       if (this.board && column && taskId) {
@@ -500,6 +500,7 @@ export class NativeTagRenderer {
           completed: isCompleted,
           editing: isEditing,
           hidden: shouldHide,
+          revealed: hiddenByTag && !shouldHide,
         });
       }
       if (shouldHide && taskId) {

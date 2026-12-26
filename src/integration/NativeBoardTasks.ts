@@ -14,6 +14,8 @@ export interface NativeRow {
   starred?: boolean;
   editing: boolean;
   hidden: boolean;
+  /** The parent is visible only because the board includes hidden tags. */
+  revealed?: boolean;
 }
 
 export interface NativeCard {
