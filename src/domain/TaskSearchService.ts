@@ -89,6 +89,6 @@ export class TaskSearchService {
     if (subtask.title.toLowerCase().includes(needle)) {
       return true;
     }
-    return subtask.notes.toLowerCase().includes(needle);
+    return subtask.displayNotes.toLowerCase().includes(needle);
   }
 }

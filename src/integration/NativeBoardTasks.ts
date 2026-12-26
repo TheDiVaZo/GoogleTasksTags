@@ -1,3 +1,4 @@
+import { parseAttachmentNotes } from '../domain/AttachmentNotes';
 import { TagParser } from '../domain/TagParser';
 import type { GoogleTaskList, TaskItem, TaskSnapshot, TaskTreeNode } from '../shared/types';
 import { collectCandidateDomIds } from './DomBridge';
@@ -68,6 +69,10 @@ export class NativeBoardTasks {
     return this.tasks.get(id)?.tags;
   }
 
+  getNotes(id: string): string | undefined {
+    return this.tasks.get(id)?.notes;
+  }
+
   /** Google can mount a list or update a star after a custom board is open.
    * An unchanged DOM value must not undo an optimistic click still being processed. */
   starChanges(columns: Iterable<NativeRow[]>): Map<string, boolean> {
@@ -124,7 +129,7 @@ export class NativeBoardTasks {
       listTitle: list.title,
       title: row.title || stored?.title || '',
       notes,
-      displayNotes: row.parentId ? notes : TagParser.stripDirectives(notes),
+      displayNotes: row.parentId ? parseAttachmentNotes(notes).description : TagParser.stripDirectives(notes),
       tags: row.tags,
       position: stored?.position ?? '',
       status: row.completed ? 'completed' : 'needsAction',

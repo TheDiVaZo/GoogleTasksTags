@@ -1,7 +1,13 @@
 import { extractYmdFromDue } from '../shared/dateUtils';
 import type { TaskItem, TaskStatus } from '../shared/types';
+import { attachmentLine, parseAttachmentNotes, type Attachment } from './AttachmentNotes';
 import { subtaskPlacements } from './SubtaskOrder';
 import { TagParser } from './TagParser';
+
+export interface PendingAttachment {
+  id: string;
+  file: File;
+}
 
 export interface TaskDraft {
   original: TaskItem | null;
@@ -9,6 +15,8 @@ export interface TaskDraft {
   title: string;
   description: string;
   tags: string[];
+  attachments: Attachment[];
+  pendingFiles: PendingAttachment[];
   status: TaskStatus;
   due: string;
   listId: string;
@@ -25,11 +33,11 @@ export type TaskCreationDefaults = Partial<Pick<TaskDraft, 'listId' | 'tags' | '
 
 // Keep Markdown indentation, trailing spaces and blank lines. The shorter
 // display text used on cards is deliberately unsuitable for an editor.
-function splitNotes(notes: string): { description: string; tags: string[] } {
+function splitTags(notes: string): { description: string; tags: string[] } {
   const tags = new Set<string>();
   const lines: string[] = [];
   for (const line of notes.split(/\r?\n/)) {
-    const index = line.indexOf(':tags:');
+    const index = TagParser.directiveIndex(line);
     if (index === -1) {
       lines.push(line);
       continue;
@@ -48,9 +56,11 @@ function splitNotes(notes: string): { description: string; tags: string[] } {
 
 export function taskDraft(task: TaskItem): TaskDraft {
   const isSubtask = Boolean(task.parent);
+  const { description, attachments } = parseAttachmentNotes(task.notes);
   return {
     original: task, isSubtask, title: task.title,
-    description: isSubtask ? task.notes.replace(/\r\n/g, '\n') : splitNotes(task.notes).description,
+    description: isSubtask ? description.replace(/\r\n/g, '\n') : splitTags(description).description,
+    attachments, pendingFiles: [],
     tags: isSubtask ? [] : [...task.tags],
     status: task.status, due: extractYmdFromDue(task.due) ?? '', listId: task.listId,
     starred: task.starred, deleted: false,
@@ -60,6 +70,7 @@ export function taskDraft(task: TaskItem): TaskDraft {
 export function newTask(listId: string): TaskDraft {
   return {
     original: null, isSubtask: false, title: '', description: '', tags: [],
+    attachments: [], pendingFiles: [],
     status: 'needsAction', due: '', listId, starred: false, deleted: false,
   };
 }
@@ -69,7 +80,11 @@ export function newSubtask(listId: string): TaskDraft {
 }
 
 export function copyDraft(task: TaskDraft): TaskDraft {
-  return { ...task, tags: [...task.tags] };
+  return {
+    ...task, tags: [...task.tags],
+    attachments: task.attachments.map(item => ({ ...item })),
+    pendingFiles: task.pendingFiles.map(item => ({ ...item })),
+  };
 }
 
 /** Reorder the visible slots of one group, keeping deleted rows in place for Undo. */
@@ -87,39 +102,57 @@ export function moveSubtask(items: TaskDraft[], from: TaskDraft, to: TaskDraft):
 
 export function importTagDirectives(draft: TaskDraft): boolean {
   if (draft.isSubtask || !draft.description.includes(':tags:')) return false;
-  const parsed = splitNotes(draft.description);
+  const parsed = splitTags(draft.description);
   if (!parsed.tags.length) return false;
   draft.description = parsed.description;
   draft.tags = [...new Set([...draft.tags, ...parsed.tags])];
   return true;
 }
 
+export function importAttachmentDirectives(draft: TaskDraft): boolean {
+  const { description, attachments } = parseAttachmentNotes(draft.description);
+  if (!attachments.length) return false;
+  const existing = new Set(draft.attachments.map(item => item.url));
+  draft.attachments.push(...attachments.filter(item => !existing.has(item.url)));
+  draft.description = description;
+  return true;
+}
+
+function sameNotes(a: TaskDraft, b: TaskDraft): boolean {
+  return a.description === b.description &&
+    a.tags.length === b.tags.length && a.tags.every((tag, i) => tag === b.tags[i]) &&
+    a.attachments.length === b.attachments.length && a.attachments.every((file, i) =>
+      file.url === b.attachments[i]!.url && file.name === b.attachments[i]!.name);
+}
+
 export function taskNotes(draft: TaskDraft): string {
-  const { original, description, tags } = draft;
-  if (draft.isSubtask) {
-    return original && description === original.notes.replace(/\r\n/g, '\n') ? original.notes : description;
-  }
-  if (original && description === splitNotes(original.notes).description &&
-      tags.length === original.tags.length && tags.every((tag, i) => tag === original.tags[i])) {
-    return original.notes;
-  }
-  if (!tags.length) return description;
-  return (description ? description + '\n' : '') + ':tags:' + tags.join(',');
+  const { original, description, tags, attachments } = draft;
+  if (original && sameNotes(draft, taskDraft(original))) return original.notes;
+  const lines = description ? [description] : [];
+  if (tags.length && !draft.isSubtask) lines.push(':tags:' + tags.join(','));
+  for (const attachment of attachments) lines.push(attachmentLine(attachment));
+  return lines.join('\n');
+}
+
+function sameTask(a: TaskDraft, b: TaskDraft): boolean {
+  return a.title === b.title && a.status === b.status && a.due === b.due && a.listId === b.listId &&
+    a.starred === b.starred && a.deleted === b.deleted && sameNotes(a, b);
 }
 
 export function sameDraft(a: TaskDraft, b: TaskDraft): boolean {
-  return a.title === b.title && a.description === b.description && a.status === b.status &&
-    a.due === b.due && a.listId === b.listId && a.starred === b.starred && a.deleted === b.deleted &&
-    a.tags.length === b.tags.length && a.tags.every((tag, i) => tag === b.tags[i]);
+  return sameTask(a, b) && a.pendingFiles.length === b.pendingFiles.length &&
+    a.pendingFiles.every((item, i) => item.id === b.pendingFiles[i]!.id && item.file === b.pendingFiles[i]!.file);
 }
 
+// Pending files make the editor dirty, but are not part of a Tasks PATCH until uploaded.
 export function taskChanged(draft: TaskDraft): boolean {
-  return draft.original ? !sameDraft(draft, taskDraft(draft.original)) : !draft.deleted;
+  return draft.original ? !sameTask(draft, taskDraft(draft.original)) : !draft.deleted;
 }
 
 export function editorChanged(draft: TaskEditorDraft, initial?: TaskDraft): boolean {
-  const changed = initial && !draft.task.original ? !sameDraft(initial, draft.task) : taskChanged(draft.task);
-  return changed || draft.subtasks.some(taskChanged) || subtaskPlacements(draft.subtasks).size > 0;
+  const dirty = (row: TaskDraft) => (!row.deleted && row.pendingFiles.length > 0) || taskChanged(row);
+  const changed = initial && !draft.task.original ? !sameDraft(initial, draft.task) : dirty(draft.task);
+  return changed || draft.subtasks.some(dirty) || subtaskPlacements(draft.subtasks).size > 0;
 }
 
 export function validateDraft(draft: TaskDraft): string | null {

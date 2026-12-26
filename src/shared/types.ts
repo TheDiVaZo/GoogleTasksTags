@@ -33,7 +33,7 @@ export interface TaskItem {
   title: string;
   /** Raw notes stored in Google Tasks. */
   notes: string;
-  /** Notes rendered in UI (parent tasks have `:tags:...` stripped; subtasks keep raw text). */
+  /** Visible description without attachment directives. Only parent tasks also strip tag directives. */
   displayNotes: string;
   /** Parsed deduplicated tags (only populated for parent tasks; empty for subtasks). */
   tags: string[];

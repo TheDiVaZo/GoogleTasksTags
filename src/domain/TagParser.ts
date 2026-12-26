@@ -1,12 +1,28 @@
+import { parseAttachmentNotes } from './AttachmentNotes';
+
 export interface ParsedTagsResult {
   tags: string[];
   displayNotes: string;
 }
 
-const TAG_DIRECTIVE_PATTERN = /:tags:([^\r\n]*)/g;
+// Treat attachment lines and URL tails as opaque. An embedded ":tags:" must
+// never redirect an add, rename or removal into a link.
+const TAG_OR_LINK = /^:attachment:[^\r\n]*|:\/\/\S+|:tags:([^\r\n]*)/gm;
 const VALID_TAG_PATTERN = /^[\p{L}\p{N}_-]+$/u;
 
+function* directives(notes: string) {
+  if (!notes.includes(':tags:')) return;
+  for (const match of notes.matchAll(TAG_OR_LINK)) {
+    if (match[1] !== undefined) yield match;
+  }
+}
+
 export class TagParser {
+  static directiveIndex(line: string): number {
+    for (const match of directives(line)) return match.index!;
+    return -1;
+  }
+
   /**
    * Extracts deduplicated tags from `:tags:...` markers in a parent task description
    * and returns the cleaned description with tag directives removed.
@@ -23,9 +39,7 @@ export class TagParser {
     const seen = new Set<string>();
     const tags: string[] = [];
 
-    TAG_DIRECTIVE_PATTERN.lastIndex = 0;
-    let match: RegExpExecArray | null = TAG_DIRECTIVE_PATTERN.exec(notes);
-    while (match !== null) {
+    for (const match of directives(notes)) {
       const rawList = match[1] ?? '';
       const candidates = rawList.split(',');
       for (const candidate of candidates) {
@@ -35,7 +49,6 @@ export class TagParser {
           tags.push(cleaned);
         }
       }
-      match = TAG_DIRECTIVE_PATTERN.exec(notes);
     }
 
     return tags;
@@ -45,23 +58,20 @@ export class TagParser {
    * Removes `:tags:...` lines/segments from notes while preserving surrounding formatting.
    */
   static stripDirectives(notes: string): string {
-    TAG_DIRECTIVE_PATTERN.lastIndex = 0;
-    if (!TAG_DIRECTIVE_PATTERN.test(notes)) {
-      return notes;
-    }
+    notes = parseAttachmentNotes(notes).description;
+    if (!notes.includes(':tags:')) return notes;
 
     const lines = notes.split(/\r?\n/);
     const keptLines: string[] = [];
 
     for (const line of lines) {
-      TAG_DIRECTIVE_PATTERN.lastIndex = 0;
-      if (!TAG_DIRECTIVE_PATTERN.test(line)) {
+      const index = this.directiveIndex(line);
+      if (index < 0) {
         keptLines.push(line);
         continue;
       }
 
-      TAG_DIRECTIVE_PATTERN.lastIndex = 0;
-      const withoutDirective = line.replace(TAG_DIRECTIVE_PATTERN, '').trimEnd();
+      const withoutDirective = line.slice(0, index).trimEnd();
       if (withoutDirective.trim().length > 0) {
         keptLines.push(withoutDirective);
       }
@@ -89,18 +99,12 @@ export class TagParser {
       return base;
     }
 
-    const parsed = TagParser.parse(base);
-    if (parsed.tags.includes(tag)) {
+    if (TagParser.extractTags(base).includes(tag)) {
       return base;
     }
 
-    TAG_DIRECTIVE_PATTERN.lastIndex = 0;
     let lastMatch: RegExpExecArray | null = null;
-    let match: RegExpExecArray | null = TAG_DIRECTIVE_PATTERN.exec(base);
-    while (match !== null) {
-      lastMatch = match;
-      match = TAG_DIRECTIVE_PATTERN.exec(base);
-    }
+    for (const match of directives(base)) lastMatch = match;
 
     if (lastMatch !== null && lastMatch.index !== undefined) {
       const start = lastMatch.index;
@@ -142,7 +146,8 @@ export class TagParser {
     let removedFirst = false;
     let removedLast = false;
     for (const line of lines) {
-      const updated = line.replace(TAG_DIRECTIVE_PATTERN, (original, raw: string) => {
+      const updated = line.replace(TAG_OR_LINK, (original, raw: string | undefined) => {
+        if (raw === undefined) return original;
         const tokens: string[] = [];
         let changed = false;
         for (const part of raw.split(',')) {

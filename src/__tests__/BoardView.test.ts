@@ -130,7 +130,7 @@ describe('board filtering', () => {
   });
 
   it('combines search with A AND (B OR C) AND NOT D and keeps the full subtask tree', () => {
-    const subtasks = [node('First').task, node('Second', { notes: 'Архитектура' }).task];
+    const subtasks = [node('First').task, node('Second', { notes: 'Архитектура', displayNotes: 'Архитектура' }).task];
     const hit = node('Review', { tags: ['work'], starred: true }, subtasks);
     const prefs = settings(
       { field: 'tags', operator: 'any', value: ['work'] },

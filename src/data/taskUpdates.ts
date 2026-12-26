@@ -1,3 +1,4 @@
+import { parseAttachmentNotes } from '../domain/AttachmentNotes';
 import { TagParser } from '../domain/TagParser';
 import type { TaskChangeEvent, TaskUpdate } from '../shared/messages';
 import type { GoogleTaskRaw, TaskItem } from '../shared/types';
@@ -14,7 +15,7 @@ export function mapRawTask(
   // Tags are supported ONLY on parent tasks. Subtask `:tags:...` text is left intact for search
   // and ignored for grouping.
   const parsed = isSubtask
-    ? { tags: [] as string[], displayNotes: rawNotes }
+    ? { tags: [] as string[], displayNotes: parseAttachmentNotes(rawNotes).description }
     : TagParser.parse(rawNotes);
 
   return {

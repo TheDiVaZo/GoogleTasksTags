@@ -1,3 +1,4 @@
+import { parseAttachmentNotes } from '../domain/AttachmentNotes';
 import { TagParser } from '../domain/TagParser';
 import { t } from '../i18n/i18n';
 import type { TaskPatch } from '../shared/messages';
@@ -32,7 +33,7 @@ function apply(task: TaskItem, patch: TaskPatch): TaskItem {
   if (patch.completed !== undefined) result.completed = patch.completed ?? undefined;
   if (patch.notes !== undefined) {
     result.notes = patch.notes;
-    if (task.parent) result.displayNotes = patch.notes;
+    if (task.parent) result.displayNotes = parseAttachmentNotes(patch.notes).description;
     else Object.assign(result, TagParser.parse(patch.notes));
   }
   return result;

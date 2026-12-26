@@ -62,7 +62,7 @@ describe('native board projection', () => {
     const index = new NativeBoardTasks();
     const parent = task('opaque', { webViewLink: 'https://tasks.google.com/task/dom-parent?hl=en' });
     const child = task('child', { parent: parent.id });
-    const unmounted = task('other', { parent: parent.id, notes: 'Hidden note' });
+    const unmounted = task('other', { parent: parent.id, notes: 'Hidden note', displayNotes: 'Hidden note' });
     index.update({ tasks: [parent, child, unmounted], lists: [list], lastSyncedAt: 1 });
     const edit = row('child', { parentId: 'dom-parent', notes: 'Fresh note' });
     const cards = index.cards([row('dom-parent'), edit], list);
