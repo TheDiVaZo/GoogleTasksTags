@@ -558,18 +558,22 @@ class GoogleTasksTagsApp {
     });
   }
 
+  private async refreshNativeData(): Promise<void> {
+    try {
+      await this.repository.refreshAll();
+    } catch (error) {
+      if (!(error instanceof RepositoryError) || error.code !== 'AUTH_REQUIRED') throw error;
+      await this.repository.signIn();
+      await this.repository.refreshAll();
+    }
+    this.hasLoadedOnce = true;
+    this.nativeChangedWhileAway = false;
+    this.appState = { status: 'ready' };
+  }
+
   private async refreshForNativeAction(): Promise<boolean> {
     try {
-      try {
-        await this.repository.refreshAll();
-      } catch (error) {
-        if (!(error instanceof RepositoryError) || error.code !== 'AUTH_REQUIRED') throw error;
-        await this.repository.signIn();
-        await this.repository.refreshAll();
-      }
-      this.hasLoadedOnce = true;
-      this.nativeChangedWhileAway = false;
-      this.appState = { status: 'ready' };
+      await this.refreshNativeData();
       return true;
     } catch (error) {
       this.showToast(error instanceof Error ? error.message : t('service.error.sync_tasks'), 'error');
@@ -595,7 +599,7 @@ class GoogleTasksTagsApp {
     this.pendingNativeEdit = trigger;
     try {
       let task = this.store.findNativeTaskById(lookup);
-      if (!task || this.nativeChangedWhileAway) {
+      if (!task || (action === 'delete' && this.nativeChangedWhileAway)) {
         if (!await this.refreshForNativeAction()) return;
         task = this.store.findNativeTaskById(lookup);
       }
@@ -609,8 +613,13 @@ class GoogleTasksTagsApp {
         this.showToast(t('editor.unavailable'), 'error');
         return;
       }
-      if (action === 'edit') this.editor.open(task, trigger);
-      else {
+      if (action === 'edit') {
+        // A change elsewhere on the page shouldn't block a known card on a full sync.
+        this.editor.open(task, trigger, this.nativeChangedWhileAway ? async () => {
+          await this.refreshNativeData();
+          return this.store.findNativeTaskById(lookup);
+        } : undefined);
+      } else {
         void this.taskService.deleteTask(task).then(result => {
           if (!result.ok && this.isRouteMounted) this.showToast(result.message ?? t('service.error.delete_task'), 'error');
         });

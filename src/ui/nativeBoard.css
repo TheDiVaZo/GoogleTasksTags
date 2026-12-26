@@ -104,6 +104,23 @@
   cursor: progress;
 }
 
+/* Cached opens clear aria-busy before paint. Only a pending lookup needs feedback. */
+[data-gtt-native-edit][aria-busy] > svg { visibility: hidden; }
+button[data-gtt-native-edit][aria-busy]::after {
+  content: "";
+  position: absolute;
+  inset: 6px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  background: none;
+  opacity: 1;
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-gtt-native-edit][aria-busy]::after { animation: gtt-native-edit-wait .8s linear infinite; }
+}
+@keyframes gtt-native-edit-wait { to { transform: rotate(1turn); } }
+
 @media (hover: none) {
   /* Permanently visible buttons need reserved space on touch screens. */
   .KYeDle:not(.YfT1Ke) .I85i7:has(> :is([data-gtt-native-edit], [data-gtt-native-delete])) > .lCEjKc {

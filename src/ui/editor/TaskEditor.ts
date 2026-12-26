@@ -1,12 +1,11 @@
-import { EditorConflictError, TaskEditorService } from '../../data/TaskEditorService';
+import { EditorConflictError, TaskEditorService, type PreparedEdit } from '../../data/TaskEditorService';
 import type { TaskMutationService } from '../../data/TaskMutationService';
 import type { TaskRepository } from '../../data/TaskRepository';
 import type { TaskStore } from '../../data/TaskStore';
 import {
-  copyDraft, editorChanged, importTagDirectives, sameDraft, taskDraft, validateDraft,
+  copyDraft, editorChanged, importTagDirectives, sameDraft, validateDraft,
   type TaskDraft, type TaskEditorDraft,
 } from '../../domain/TaskEditorDraft';
-import { compareByPosition } from '../../domain/TaskTreeBuilder';
 import { t } from '../../i18n/i18n';
 import type { DomBridge } from '../../integration/DomBridge';
 import type { ThemeAdapter } from '../../integration/ThemeAdapter';
@@ -18,8 +17,10 @@ import { SubtaskListEditor } from './SubtaskListEditor';
 import { TaskDescriptionEditor } from './TaskDescriptionEditor';
 import { TaskProperties } from './TaskProperties';
 
+type RefreshTask = () => Promise<TaskItem | undefined>;
+
 type EditorMode =
-  | { kind: 'edit' }
+  | { kind: 'edit'; source: PreparedEdit; refresh?: RefreshTask }
   | { kind: 'create'; onSaved: (task: TaskItem) => void }
   | { kind: 'child'; apply: (task: TaskDraft) => void };
 
@@ -30,7 +31,7 @@ export class TaskEditor {
   constructor(
     private readonly store: TaskStore,
     private readonly repository: TaskRepository,
-    private readonly dom: DomBridge,
+    dom: DomBridge,
     theme: ThemeAdapter,
     private readonly availableTags: () => string[],
     mutations: TaskMutationService,
@@ -46,24 +47,11 @@ export class TaskEditor {
     this.show({ task, subtasks: [] }, trigger, { kind: 'create', onSaved });
   }
 
-  open(task: TaskItem, trigger: HTMLButtonElement): void {
+  open(task: TaskItem, trigger: HTMLButtonElement, refresh?: RefreshTask): void {
     if (this.modals.active) return;
     closeAllFloatingPopups();
-    const current = this.store.getTaskById(task.listId, task.id) ?? task;
-    const draft = taskDraft(current);
-    if (!draft.isSubtask) {
-      const star = this.dom.editorStar(current);
-      if (star !== undefined && star !== current.starred) {
-        draft.starred = star;
-        draft.original = { ...current, starred: star };
-      }
-    }
-    // Board filters and search may omit some of the task's children.
-    const subtasks = draft.isSubtask ? [] : this.store.getDisplaySnapshot().tasks
-      .filter(item => item.parent === current.id && item.listId === current.listId)
-      .sort(compareByPosition)
-      .map(taskDraft);
-    this.show({ task: draft, subtasks }, trigger, { kind: 'edit' });
+    const source = this.service.prepareEdit(task, trigger);
+    this.show(source.draft, trigger, { kind: 'edit', source, refresh });
   }
 
   dispose(): void {
@@ -89,7 +77,11 @@ export class TaskEditor {
       this.modals.dismiss(dialog);
       if (mode.kind !== 'child' && trigger.isConnected) trigger.focus({ preventScroll: true });
     };
-    const changed = () => { error.hidden = true; };
+    let edited = false;
+    const changed = () => {
+      edited = true;
+      if (!submit.disabled) error.hidden = true;
+    };
     const title = element('textarea', 'gtt-editor-title');
     title.placeholder = t('task.untitled');
     title.setAttribute('aria-label', t('board.field.title'));
@@ -177,8 +169,9 @@ export class TaskEditor {
     });
     error.append(message, reload);
 
+    let checkLatest: (() => Promise<boolean>) | undefined;
     const save = async () => {
-      if (busy || !properties.flush()) return;
+      if (busy || submit.disabled || !properties.flush()) return;
       children?.flush();
       importTags();
       for (const row of [task, ...subtasks]) {
@@ -202,6 +195,7 @@ export class TaskEditor {
       setBusy(true);
       error.hidden = true;
       try {
+        if (checkLatest && (!await checkLatest() || !dialog.isConnected)) return;
         if (mode.kind === 'create') {
           const created = await this.service.create(draft);
           if (dialog.isConnected) {
@@ -224,7 +218,10 @@ export class TaskEditor {
       mode.kind === 'create' ? label : t(task.isSubtask ? 'editor.subtask' : 'editor.task'));
     breadcrumb.prepend(task.isSubtask ? Icons.addSubtask(18) : Icons.tasks(18));
     header.append(breadcrumb);
-    if (!task.isSubtask) header.append(this.starButton(task, changed));
+    if (!task.isSubtask) {
+      const available = mode.kind === 'create' || (mode.kind === 'edit' && mode.source.starAvailable);
+      header.append(this.starButton(task, available, changed));
+    }
     header.append(button('gtt-editor-icon', t('editor.close'), cancel, Icons.close(19)));
     body.append(title, properties.element, description.element);
     if (children) body.append(children.element);
@@ -236,18 +233,50 @@ export class TaskEditor {
     fitTitle();
     title.setSelectionRange(title.value.length, title.value.length);
     description.refresh();
+
+    if (mode.kind === 'edit' && mode.refresh) {
+      const original = task.original!;
+      const refresh = mode.refresh;
+      // Share the background check with an early Save. After a network failure
+      // the next Save retries the check without discarding the local draft.
+      let pending: Promise<boolean> | undefined;
+      checkLatest = () => pending ??= refresh().then(latest => {
+        if (!dialog.isConnected) return false;
+        if (!latest || latest.id !== original.id || latest.listId !== original.listId) {
+          submit.disabled = true;
+          showError(t('editor.unavailable'));
+          return false;
+        }
+        if (mode.source.matches(latest)) return true;
+
+        // Keep typing, uncommitted inputs and any nested dialog intact. Never rebase
+        // a draft onto a newer ETag without the user's explicit reload.
+        if (edited || busy || document.activeElement !== title) {
+          submit.disabled = true;
+          showError(t('editor.conflict'), true);
+          return false;
+        }
+        dismiss();
+        this.open(latest, trigger);
+        return false;
+      }, () => {
+        pending = undefined;
+        if (dialog.isConnected) showError(t('editor.reloadFailed'), true);
+        return false;
+      });
+      void checkLatest();
+    }
   }
 
-  private starButton(task: TaskDraft, onChange: () => void): HTMLElement {
+  private starButton(task: TaskDraft, available: boolean, onChange: () => void): HTMLElement {
     const star = button('gtt-editor-icon gtt-editor-star', '', () => {
       task.starred = !task.starred;
       update();
       onChange();
     });
-    const unavailable = !!task.original && this.dom.editorStar(task.original) === undefined;
-    star.disabled = unavailable;
+    star.disabled = !available;
     const update = () => {
-      star.title = t(unavailable ? 'editor.starUnavailable' : task.starred ? 'task.star.remove' : 'task.star.add');
+      star.title = t(!available ? 'editor.starUnavailable' : task.starred ? 'task.star.remove' : 'task.star.add');
       star.setAttribute('aria-label', star.title);
       star.setAttribute('aria-pressed', String(task.starred));
       star.replaceChildren(task.starred ? Icons.starFilled(20) : Icons.starOutline(20));
