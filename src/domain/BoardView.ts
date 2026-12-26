@@ -290,9 +290,6 @@ function compileBoardFilter(settings: BoardSettings, systemFilters: FilterGroup,
   // Preserve the two roots, including any nested OR/NOT in the user's draft.
   const children: FilterExpression[] = [systemFilters];
   if (settings.filters.children.length) children.push(settings.filters);
-  if (!includesCompleted(settings.filters) && !includesCompleted(systemFilters)) {
-    children.push({ field: 'status', operator: 'needsAction' });
-  }
   const test = compileFilter({ operator: 'and', children }, calendar(now));
 
   return (node: TaskTreeNode): SearchMatchResult | null => {

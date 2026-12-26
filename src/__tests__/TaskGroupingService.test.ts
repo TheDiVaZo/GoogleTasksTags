@@ -110,9 +110,9 @@ describe('TaskGroupingService', () => {
       return service.groupByLists(matches.map(m => m.node), store.getVisibleLists())
         .map(group => [group.list.id, group.nodes.map(n => n.task.id)]);
     };
-    expect(columns()).toEqual([['list-1', ['b', 'a']]]);
+    expect(columns()).toEqual([['list-1', ['x', 'b', 'a']]]);
     store.moveTaskLocal('list-1', 'b', destination);
-    expect(columns()).toEqual([['list-1', ['a']], ['list-2', ['b']]]);
+    expect(columns()).toEqual([['list-1', ['x', 'a']], ['list-2', ['b']]]);
   });
 
   it('groups tasks and sorts tag columns lexicographically regardless of input order', () => {

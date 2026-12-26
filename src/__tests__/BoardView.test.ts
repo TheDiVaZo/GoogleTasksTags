@@ -29,6 +29,17 @@ describe('system filters', () => {
   const pinned = node('Report', { starred: true }, [node('Check invoices').task]);
   const unpinned = node('Report', {}, pinned.subtasks);
 
+  it.each(Object.entries(BOARDS))('keeps a completed card in place by default on %s', (_, board) => {
+    const prefs = settings();
+    const finished = node('Review', { starred: true, status: 'completed', tags: ['work'] });
+    const next = node('Next', { starred: true });
+    const tasks = [pinned, finished, next];
+    expect(filterBoardView(tasks, prefs, board.systemFilters('')).map(match => match.node)).toEqual(tasks);
+    expect(filterBoardView(tasks, prefs, board.systemFilters('review')).map(match => match.node)).toEqual([finished]);
+    prefs.filters.children.push({ field: 'tags', operator: 'any', value: ['work'] });
+    expect(filterBoardView(tasks, prefs, board.systemFilters('')).map(match => match.node)).toEqual([finished]);
+  });
+
   it.each(Object.entries(BOARDS))('applies live search on %s without changing the user tree', (_, board) => {
     const prefs = settings();
     expect(applyBoardView([pinned], prefs, board.systemFilters('missing'))).toEqual([]);
@@ -76,17 +87,21 @@ describe('system filters', () => {
 });
 
 describe('board filtering', () => {
-  it('excludes completed cards by default, including text matches and completion sorting', () => {
+  it('sorts by completion date without filtering out either status', () => {
     const prefs = settings();
     prefs.sorting = [{ field: 'completed', direction: 'desc' }];
-    expect(applyBoardView([done, active], prefs, noSystemFilters).map(result => result.node)).toEqual([active]);
-    expect(applyBoardView([done, active], prefs, BOARDS.search.systemFilters('Done'))).toEqual([]);
+    expect(applyBoardView([active, done], prefs, noSystemFilters).map(result => result.node)).toEqual([done, active]);
+  });
+
+  it('restricts results to active tasks with an explicit status or negation', () => {
+    const onlyActive = settings({ field: 'status', operator: 'needsAction' });
+    expect(applyBoardView([done, active], onlyActive, noSystemFilters).map(result => result.node)).toEqual([active]);
     const notDone = settings({ field: 'status', operator: 'completed', negated: true });
     expect(includesCompleted(notDone.filters)).toBe(false);
     expect(compileBoardView(notDone, noSystemFilters).matches(done)).toBe(false);
   });
 
-  it('includes completed cards only on explicit status or completion-date requests', () => {
+  it('honors explicit status and completion-date filters, including existing OR workarounds', () => {
     const negatedActive = settings({
       operator: 'and', negated: true, children: [{ field: 'status', operator: 'needsAction' }],
     });

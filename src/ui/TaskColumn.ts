@@ -35,7 +35,7 @@ export interface TaskColumnProps {
 /**
  * Reusable task column component matching Google Tasks card columns.
  * Grows dynamically with task count up to the available height, then scrolls internally.
- * Preserves the order selected on the board, including explicitly requested completed tasks.
+ * Preserves the board order for both active and completed tasks.
  */
 export class TaskColumn {
   readonly body = document.createElement('div');
