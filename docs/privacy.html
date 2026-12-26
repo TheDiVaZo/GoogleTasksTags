@@ -26,10 +26,10 @@
         <p class="meta">Effective December 26, 2026</p>
 
         <p>
-          <strong>TaskTags Extension</strong> adds a task and subtask editor, tag management,
-          grouping, counters, search, filtering, and sorting to Google Tasks in Chrome
-          (<code>https://tasks.google.com/</code> and the full-screen
-          Google Tasks view inside Google Calendar).
+          <strong>TaskTags Extension</strong> adds a task and subtask editor, attachments, tag
+          management, grouping, counters, search, filtering, and sorting to Google Tasks in Chrome
+          (<code>https://tasks.google.com/</code> and the full-screen Google Tasks view inside Google
+          Calendar).
         </p>
 
         <h2>1. Data Accessed</h2>
@@ -52,6 +52,16 @@
           <code>www.googleapis.com</code> for Drive requests. If you grant only Tasks access, you
           can still use TaskTags with local settings. You can choose <strong>Allow sync</strong> in
           the extension settings later.
+        </p>
+        <p>
+          File uploads require separate consent for
+          <code>https://www.googleapis.com/auth/drive.file</code>. This permission covers individual
+          files and folders that TaskTags creates or that you make available to it. TaskTags uses it
+          to upload files, check their metadata, and rename or move verified uploads to the trash at
+          your request. You can attach HTTP or HTTPS links without granting Drive access or uploading
+          a copy. TaskTags does not fetch external pages to preview links. If you have granted file
+          access, it may send a Drive file ID from an attachment link to the Google Drive API to
+          check the file’s metadata.
         </p>
         <p>
           On TaskTags boards, <strong>Add task</strong> opens a draft with editable defaults
@@ -103,6 +113,12 @@
           The editor shows parent task tags in a separate field and saves them in the description
           as <code>:tags:...</code>. In subtask descriptions, <code>:tags:...</code> remains
           ordinary text.
+        </p>
+        <p>
+          TaskTags saves each attachment URL and optional label on a separate
+          <code>:attachment:</code> line in the task or subtask description. Anyone who can read the
+          description can see this information, including in other Google Tasks clients. Attaching a
+          file or link does not change file sharing permissions.
         </p>
         <p>
           The Tags settings and tag column buttons act on parent tasks across all lists,
@@ -169,13 +185,38 @@
             the draft, reloading the page, or closing the tab clears unsaved changes.
           </li>
           <li>
+            <strong>Uploaded files.</strong> Files you select or drop and images you paste stay in
+            the draft until you choose <strong>Create</strong> or <strong>Save</strong>. After saving
+            the task, TaskTags uploads them to the regular, private <code>TaskTags/Attachments</code>
+            folder in the Google Drive account authorized through Chrome. This account can differ
+            from the one open on the Tasks page. TaskTags keeps upload sessions in memory and writes
+            each resulting link to Google Tasks. If saving stops between these steps, a file can
+            remain in Drive without a link in the task.
+          </li>
+          <li>
+            <strong>Upload identifiers.</strong> Each file has three private Drive
+            <code>appProperties</code> values. TaskTags sets <code>type</code> to
+            <code>attachment</code>, <code>schemaVersion</code> to <code>1</code>, and
+            <code>attachmentId</code> to a random UUID. When you retry in the same editor, TaskTags
+            uses that ID to check for a completed upload and reuse it. The folders carry type and
+            version markers.
+          </li>
+          <li>
+            <strong>Attachment cache.</strong> TaskTags uses the Drive account’s
+            <code>permissionId</code> to keep metadata separate by account. It stores up to 256
+            entries in <code>chrome.storage.local</code> with the file ID, attachment ID, name, MIME
+            type, size, and cache timestamp. It does not store file contents in this cache. TaskTags
+            ignores entries after seven days and removes expired entries on a later update. It clears
+            the cache when Chrome reports a sign-in change or removal of extension permissions.
+          </li>
+          <li>
             <strong>Settings sync.</strong> TaskTags caches preferences and pending settings changes
-            in <code>chrome.storage.local</code>. With Drive access, it syncs preferences across
-            installations using the same Google account authorized through Chrome. TaskTags reads
-            the Drive user ID to keep each account’s cache and pending changes separate. The account
-            authorized in Chrome can differ from the account open on the Google Tasks page. Without
-            Drive access, settings stay on the device. If a connection fails, TaskTags keeps unsent
-            changes locally and retries later.
+            in <code>chrome.storage.local</code>. If you allow sync, TaskTags shares preferences
+            across installations using the same Google account authorized through Chrome. TaskTags
+            reads the Drive user ID to keep each account’s cache and pending changes separate. The
+            account authorized in Chrome can differ from the account open on the Google Tasks page.
+            Without sync permission, settings stay on the device. If a connection fails, TaskTags
+            keeps unsent changes locally and retries later.
           </li>
           <li>
             <strong>First connection and reinstall.</strong> TaskTags reads preferences from earlier
@@ -300,9 +341,10 @@
         <ul>
           <li>The extension does <strong>not</strong> collect analytics, telemetry, crash reports, or browsing history.</li>
           <li>
-            TaskTags sends task changes directly to Google Tasks and, with your permission,
-            settings to your Google Drive. It does <strong>not</strong> sell or rent data or
-            send it to the developer or other services.
+            TaskTags sends task changes directly to Google Tasks. It sends settings and file uploads
+            to your Google Drive with separate permissions for each. It does <strong>not</strong>
+            sell or rent data or send it to the developer. When you open a link or download a file,
+            your browser contacts the destination site.
           </li>
           <li>The extension does <strong>not</strong> display advertisements or use user data for advertising, profiling, or creditworthiness purposes.</li>
         </ul>
@@ -314,10 +356,8 @@
           <a
             href="https://developers.google.com/terms/api-services-user-data-policy"
             rel="noopener noreferrer"
-          >
-            Google API Services User Data Policy
-          </a>
-          , including the <strong>Limited Use</strong> requirements.
+          >Google API Services User Data Policy</a>, including the <strong>Limited Use</strong>
+          requirements.
         </p>
 
         <h2>5. Revoking Access and Clearing Stored Data</h2>
@@ -361,6 +401,15 @@
             Drive settings</a>, open <strong>Manage apps</strong>, find TaskTags, and choose
             <strong>Options → Delete hidden app data</strong>. This removes the copy used for
             recovery. It leaves local data and any older Chrome Sync copy intact.
+          </li>
+          <li>
+            <strong>Detach</strong> removes the link from the description when you save the task.
+            Changing a link label also takes effect on save. Uploaded files remain in Drive if you
+            detach them, delete the task or list, remove TaskTags, or clear hidden app data. You can
+            manage the files in Drive. For verified TaskTags uploads you own, renaming the file in
+            TaskTags or confirming <strong>Move to Google Drive trash</strong> takes effect
+            immediately, even if you discard the task draft. Moving a file to the trash may break
+            links in other tasks.
           </li>
         </ol>
 

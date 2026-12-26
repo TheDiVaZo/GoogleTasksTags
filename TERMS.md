@@ -6,7 +6,7 @@ By installing or using the **TaskTags Extension** Chrome extension ("the Extensi
 
 ## 1. Description of Service
 
-TaskTags Extension is a free, open-source Chrome extension that enhances the Google Tasks web interface with tag management, tag-based grouping, task counters, and full-text search. The Extension uses the Google Tasks API to manage tasks on your behalf. With your permission, it also uses the Google Drive API to sync settings across devices.
+TaskTags Extension is a free, open-source Chrome extension that enhances the Google Tasks web interface with tag management, tag-based grouping, task counters, and full-text search. The Extension uses the Google Tasks API to manage tasks on your behalf. With your permission, it also uses the Google Drive API to sync settings across devices and manage file attachments.
 
 ## 2. Independent Project
 
@@ -19,7 +19,7 @@ TaskTags Extension is an independent, unofficial tool and is not affiliated with
 
 ## 4. Privacy
 
-Your use of the Extension is also governed by our [Privacy Policy](./PRIVACY.md). The Extension stores a local tag catalog, cached settings, and pending settings changes in Chrome. If you allow sync, it saves your preferences, tag colors and order, saved board rules, and optional hidden-tag selections in its private Google Drive folder. Removing the Extension from Chrome leaves the Drive copy available for recovery. The Extension does not persist task records or OAuth tokens. Renaming, merging or deleting a tag can update multiple Google Tasks descriptions, including those of completed and archived tasks.
+Your use of the Extension is also governed by our [Privacy Policy](./PRIVACY.md). The Extension stores a local tag catalog, cached settings, pending settings changes and attachment metadata in Chrome. If you allow sync, it saves your preferences, tag colors and order, saved board rules, and optional hidden-tag selections in its private Google Drive folder. Removing the Extension from Chrome leaves the Drive copy available for recovery. Files uploaded to My Drive remain there if you detach them, delete the task or uninstall the Extension. The Extension does not persist task records or OAuth tokens. Renaming, merging or deleting a tag can update multiple Google Tasks descriptions, including those of completed and archived tasks.
 
 ## 5. Disclaimer of Warranties
 

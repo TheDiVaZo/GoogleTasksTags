@@ -93,7 +93,8 @@
             TaskTags Extension requests the
             <span class="code-chip">https://www.googleapis.com/auth/tasks</span> OAuth scope solely
             to read your Google Tasks lists, parse <span class="code-chip">:tags:...</span> labels
-            from task descriptions, and apply actions you initiate (editing tags, moving tasks
+            and attachment links from task descriptions, and apply actions you initiate (editing tags,
+            managing attachments, moving tasks
             between lists, creating task lists, completing tasks, setting due dates, adding
             subtasks, and deleting tasks).
           </p>
@@ -105,8 +106,15 @@
             saved filters and sorting rules, and hidden tags if you choose to remember them.
           </p>
           <p>
+            For file attachments, TaskTags separately requests the
+            <span class="code-chip">https://www.googleapis.com/auth/drive.file</span> scope.
+            It uploads files to <span class="code-chip">TaskTags/Attachments</span> in My Drive and
+            saves links in the task description. Adding a link does not change file sharing permissions.
+            Removing the link or deleting the task leaves the file in Drive.
+          </p>
+          <p>
             TaskTags sends task changes directly to Google Tasks. It caches the tag catalog, settings,
-            and pending settings changes locally. It does not persist task records or OAuth tokens
+            pending settings changes and attachment metadata locally. It does not persist task records or OAuth tokens
             or send data to the developer. Read our
             <a href="./privacy.html">Privacy Policy</a> and
             <a href="./terms.html">Terms of Service</a> for complete details.
