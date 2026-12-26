@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  DRIVE_ORIGIN, DRIVE_SCOPE, getAuthToken, getDriveToken, hasDriveOrigin, signInWithSync, TASKS_SCOPE,
+  ATTACHMENT_SCOPE, DRIVE_ORIGIN, DRIVE_SCOPE, getAttachmentToken, getAuthToken, getDriveToken,
+  hasDriveOrigin, signInWithSync, TASKS_SCOPE,
 } from './auth';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -18,6 +19,24 @@ function fixture(clientId = 'test-client') {
 }
 
 describe('Google Tasks and optional Drive authorization', () => {
+  it('only asks for file access on demand and never substitutes the settings grant', async () => {
+    const { request, contains, token } = fixture();
+    contains.mockResolvedValueOnce(false);
+    await expect(getAttachmentToken()).rejects.toMatchObject({ code: 'AUTH_REQUIRED' });
+    expect(request).not.toHaveBeenCalled();
+    expect(token).not.toHaveBeenCalled();
+    token.mockResolvedValueOnce({ token: 'file', grantedScopes: [ATTACHMENT_SCOPE] })
+      .mockResolvedValueOnce({ token: 'settings', grantedScopes: [DRIVE_SCOPE] });
+    const grant = getAttachmentToken(true);
+    expect(request).toHaveBeenCalledOnce();
+    await expect(grant).resolves.toBe('file');
+    await expect(getAttachmentToken()).rejects.toMatchObject({ code: 'AUTH_REQUIRED' });
+    expect(token.mock.calls).toEqual([
+      [{ interactive: true, scopes: [ATTACHMENT_SCOPE] }],
+      [{ interactive: false, scopes: [ATTACHMENT_SCOPE] }],
+    ]);
+  });
+
   it('requests the optional host synchronously before interactive granular OAuth', async () => {
     const { request, token } = fixture();
     token.mockResolvedValue({ token: 'both', grantedScopes: [DRIVE_SCOPE, TASKS_SCOPE] });

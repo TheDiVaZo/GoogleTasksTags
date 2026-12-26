@@ -13,6 +13,7 @@ export class AuthError extends Error {
 const PLACEHOLDER_CLIENT_ID = 'YOUR_GOOGLE_OAUTH_CLIENT_ID';
 export const TASKS_SCOPE = 'https://www.googleapis.com/auth/tasks';
 export const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
+export const ATTACHMENT_SCOPE = 'https://www.googleapis.com/auth/drive.file';
 export const DRIVE_ORIGIN = 'https://www.googleapis.com/*';
 
 function ensureOAuthConfigured(): void {
@@ -68,6 +69,14 @@ export function getAuthToken(interactive: boolean): Promise<string> {
 
 export function getDriveToken(): Promise<string> {
   return singleScopeToken(DRIVE_SCOPE, false);
+}
+
+/** Request file access separately, and only on a user-initiated attachment action. */
+export async function getAttachmentToken(interactive = false): Promise<string> {
+  ensureOAuthConfigured();
+  const allowed = interactive ? await requestDriveOrigin() : await hasDriveOrigin();
+  if (!allowed) throw new AuthError(t('attachment.error.permission'), 'AUTH_REQUIRED');
+  return singleScopeToken(ATTACHMENT_SCOPE, interactive);
 }
 
 export async function signInWithSync(): Promise<{ drive: boolean }> {

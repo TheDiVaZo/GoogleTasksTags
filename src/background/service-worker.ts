@@ -11,10 +11,12 @@ import { GoogleTasksApiClient, GoogleTasksApiError } from './googleTasksApi';
 import { TagManager } from './TagManager';
 import { TaskDeleteQueue } from './TaskDeleteQueue';
 import { TaskListService } from './TaskListService';
+import { AttachmentBackend } from './AttachmentBackend';
 
 const apiClient = new GoogleTasksApiClient();
 const taskLists = new TaskListService(apiClient);
 const deletions = new TaskDeleteQueue();
+const attachments = new AttachmentBackend();
 const sync = new SettingsSync(() => tagManager.invalidateAccount());
 const tagManager = new TagManager(apiClient, broadcastChanges, new SettingsRepository([], sync.store));
 const settingsStore = new SettingsStore(new SettingsRepository(undefined, sync.store));
@@ -76,6 +78,9 @@ function ensureLocaleReady(): Promise<void> {
 async function handleRequest(message: BackgroundRequest, senderTabId?: number): Promise<BackgroundResponse> {
   try {
     // Preserve user activation for chrome.permissions.request, including clicks from a content script.
+    if (message.type === 'ATTACHMENT' && message.action === 'authorize') {
+      return { ok: true, data: await attachments.handle(message) };
+    }
     if (message.type === 'AUTH_SIGN_IN') {
       const { drive } = await signInWithSync();
       void sync.sync(true);
@@ -83,6 +88,8 @@ async function handleRequest(message: BackgroundRequest, senderTabId?: number): 
     }
     await ensureLocaleReady();
     switch (message.type) {
+      case 'ATTACHMENT':
+        return { ok: true, data: await attachments.handle(message) };
       case 'AUTH_CHECK': {
         await getAuthToken(false);
         return { ok: true, data: { authenticated: true } };
@@ -213,6 +220,8 @@ async function handleRequest(message: BackgroundRequest, senderTabId?: number): 
 }
 
 if (chrome.alarms) sync.install();
+chrome.identity?.onSignInChanged?.addListener(() => attachments.reset());
+chrome.permissions?.onRemoved?.addListener(() => attachments.reset());
 
 chrome.runtime.onMessage.addListener((message: BackgroundRequest, sender, sendResponse) => {
   handleRequest(message, sender.tab?.id).then(sendResponse);
