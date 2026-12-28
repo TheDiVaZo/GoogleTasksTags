@@ -3,10 +3,10 @@ import { t } from '../i18n/i18n';
 import type { DomActionResult, DomBridge } from '../integration/DomBridge';
 import type { TaskPatch } from '../shared/messages';
 import type { DeleteTrace } from '../shared/deleteDiagnostics';
-import type { GoogleTaskList, TaskItem, TaskStatus } from '../shared/types';
+import type { GoogleTaskList, TaskItem, TaskStatus, TaskTreeNode } from '../shared/types';
 import { TaskMutationService } from './TaskMutationService';
 import { TaskDeletionService } from './TaskDeletionService';
-import type { TaskRepository } from './TaskRepository';
+import { RepositoryError, type TaskRepository } from './TaskRepository';
 import type { NativeTaskLookup, TaskStore } from './TaskStore';
 
 export interface TaskActionFeedback {
@@ -280,6 +280,18 @@ export class TaskService {
     return { ok: true };
   }
 
+  async reorderSubtask(node: TaskTreeNode, from: string, to: string): Promise<TaskActionFeedback> {
+    try {
+      await this.mutations.reorderSubtask(node, from, to);
+      return { ok: true };
+    } catch (error) {
+      if (error instanceof RepositoryError && error.code === 'CONFLICT') {
+        return { ok: false, message: t('service.error.move_subtask') };
+      }
+      return { ok: false, message: error instanceof Error ? error.message : t('service.error.move_subtask') };
+    }
+  }
+
   async addSubtask(parentTask: TaskItem, rawTitle: string): Promise<TaskActionFeedback> {
     const title = rawTitle.trim();
     if (!title) {
@@ -287,6 +299,7 @@ export class TaskService {
     }
 
     try {
+      await this.mutations.waitForSubtaskMoves(parentTask);
       const created = await this.repository.createSubtask(
         parentTask.listId,
         parentTask.listTitle,

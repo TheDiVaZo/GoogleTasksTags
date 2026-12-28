@@ -1,4 +1,21 @@
+import type { TaskTreeNode } from '../shared/types';
 import type { TaskDraft } from './TaskEditorDraft';
+
+/** A board shows one sequence of siblings. Drop into the target's slot, then
+ * send Google the preceding sibling in the resulting sequence (none at the top). */
+export function planSubtaskMove(node: TaskTreeNode, from: string, to: string) {
+  const { task, subtasks } = node;
+  if (task.parent || from === to || subtasks.some(child =>
+    child.parent !== task.id || child.listId !== task.listId)) return;
+  const before = subtasks.map(child => child.id);
+  const source = before.indexOf(from);
+  const target = before.indexOf(to);
+  if (source < 0 || target < 0) return;
+  const order = [...before];
+  order.splice(source, 1);
+  order.splice(target, 0, from);
+  return { before, order, previousId: order[target - 1] };
+}
 
 /** Leave a longest already-ordered subsequence in place, moving only the other siblings. */
 function retainedRows(group: readonly TaskDraft[]): Set<TaskDraft> {

@@ -1,9 +1,10 @@
 import { parseAttachmentNotes } from '../domain/AttachmentNotes';
+import { planSubtaskMove } from '../domain/SubtaskOrder';
 import { TagParser } from '../domain/TagParser';
 import { t } from '../i18n/i18n';
 import type { TaskPatch } from '../shared/messages';
 import { sameTaskForDeletion } from '../shared/taskDeletion';
-import type { TaskItem } from '../shared/types';
+import type { TaskItem, TaskTreeNode } from '../shared/types';
 import { RepositoryError, type TaskRepository } from './TaskRepository';
 import type { TaskStore } from './TaskStore';
 
@@ -62,6 +63,7 @@ interface Pending {
 /** Each task has at most one PATCH in flight and one batch waiting for its ETag. */
 export class TaskMutationService {
   private readonly pending = new Map<string, Pending>();
+  private readonly siblingMoves = new Map<string, Promise<void>>();
   // A draft can be opened from an optimistic card before its server version arrives.
   private readonly acknowledged = new WeakMap<TaskItem, TaskItem>();
 
@@ -107,6 +109,8 @@ export class TaskMutationService {
 
   /** Explicit Save and other direct actions send any pending tag changes immediately. */
   patch(task: TaskItem, patch: TaskPatch): Promise<TaskItem> {
+    const moving = task.parent && this.pendingSubtaskMove(task);
+    if (moving) return moving.then(() => this.patch(task, patch));
     return this.enqueue(this.baseline(task), patch, false);
   }
 
@@ -154,6 +158,11 @@ export class TaskMutationService {
 
   /** Finish quick edits before a move or deletion changes IDs for the whole family. */
   async flushTree(task: TaskItem): Promise<void> {
+    await this.waitForSubtaskMoves(task);
+    await this.flushEdits(task);
+  }
+
+  private async flushEdits(task: TaskItem): Promise<void> {
     while (this.pending.size) {
       const writes: Promise<TaskItem>[] = [];
       for (const entry of this.pending.values()) {
@@ -186,6 +195,50 @@ export class TaskMutationService {
     return !task.etag && latest.etag ? { ...task, etag: latest.etag } : task;
   }
 
+  private pendingSubtaskMove(task: TaskItem): Promise<void> | undefined {
+    return this.siblingMoves.get(JSON.stringify([task.listId, task.parent ?? task.id]));
+  }
+
+  async waitForSubtaskMoves(task: TaskItem): Promise<void> {
+    let moving = this.pendingSubtaskMove(task);
+    while (moving) {
+      await moving;
+      moving = this.pendingSubtaskMove(task);
+    }
+  }
+
+  /** Queue only siblings of the same parent. A rapid second drop is relative to
+   * the first preview, so cancel dependent moves if its write fails. */
+  async reorderSubtask(node: TaskTreeNode, from: string, to: string): Promise<void> {
+    if (from === to) return;
+    const parent = node.task;
+    const plan = planSubtaskMove(node, from, to);
+    if (!plan) throw conflict();
+    if (this.store.hasPendingDeleteInTree(parent)) throw new Error(t('task.delete.movePending'));
+    const id = key(parent);
+    const previous = this.siblingMoves.get(id) ?? Promise.resolve();
+    const write = previous.then(async () => {
+      await this.flushEdits(parent);
+      let source = this.store.getTaskById(parent.listId, from);
+      if (!source || source.parent !== parent.id) throw conflict();
+      if (!source.etag) source = await this.verify(source);
+      if (!source.etag || !this.store.getParentTask(source) || this.store.hasPendingDeleteInTree(parent) ||
+          !this.store.hasSubtaskOrder(parent, plan.before)) throw conflict();
+      await this.moveSubtask(source, plan.previousId);
+      if (!this.store.hasSubtaskOrder(parent, plan.order)) throw conflict();
+    });
+    this.siblingMoves.set(id, write);
+    this.store.previewSubtaskOrder(parent, plan.order);
+    try {
+      await write;
+    } finally {
+      if (this.siblingMoves.get(id) === write) {
+        this.siblingMoves.delete(id);
+        this.store.previewSubtaskOrder(parent, undefined);
+      }
+    }
+  }
+
   /** Do not resurrect a row removed in another tab while Google was moving it. */
   async moveSubtask(task: TaskItem, previousId?: string): Promise<TaskItem> {
     const current = () => this.store.getTaskById(task.listId, task.id);
@@ -195,6 +248,7 @@ export class TaskMutationService {
     const latest = current();
     if (!latest || (!sameVersion(latest, task) && !sameVersion(latest, moved))) throw conflict();
     const confirmed = { ...moved, starred: latest.starred, listTitle: latest.listTitle };
+    this.acknowledged.set(before, confirmed);
     this.store.upsertTask(confirmed);
     return confirmed;
   }

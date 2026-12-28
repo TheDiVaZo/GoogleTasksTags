@@ -1,4 +1,4 @@
-import { buildTaskTree } from '../domain/TaskTreeBuilder';
+import { buildTaskTree, compareByPosition } from '../domain/TaskTreeBuilder';
 import { mergeTaskUpdates } from './taskUpdates';
 import type { TaskChangeEvent } from '../shared/messages';
 import { changeHiddenTags } from '../settings/TagMetadata';
@@ -143,6 +143,7 @@ export class TaskStore {
   private tasks: TaskItem[] = [];
   private readonly nativeTasks = new NativeTaskIndex();
   private readonly pendingDeletes = new Set<string>();
+  private readonly pendingSubtaskOrders = new Map<string, ReadonlyMap<string, number>>();
   private displayTasks?: TaskItem[];
   private sidebarListVisibility: SidebarListVisibilityEntry[] | null = null;
   private orderedLists: GoogleTaskList[] = [];
@@ -319,19 +320,44 @@ export class TaskStore {
     return matches.length === 1 ? matches[0] : undefined;
   }
 
+  /** Compare against confirmed Google positions, independent of previews and board filters. */
+  hasSubtaskOrder(parent: TaskItem, ids: readonly string[]): boolean {
+    const siblings = this.tasks.filter(t => t.listId === parent.listId && t.parent === parent.id);
+    return siblings.length === ids.length && siblings.sort(compareByPosition).every((task, i) => task.id === ids[i]);
+  }
+
+  /** Keep optimistic order out of task records, version checks and editor drafts. */
+  previewSubtaskOrder(parent: TaskItem, ids?: readonly string[]): void {
+    const key = JSON.stringify([parent.listId, parent.id]);
+    if (ids) {
+      this.pendingSubtaskOrders.set(key, new Map(ids.map((id, i) => [id, i])));
+    } else {
+      const previous = this.pendingSubtaskOrders.get(key);
+      this.pendingSubtaskOrders.delete(key);
+      if (!previous || this.hasSubtaskOrder(parent, [...previous.keys()])) return;
+    }
+    this.emit();
+  }
+
   /** Bypass only sidebar visibility. Pending deletions stay masked even in global search. */
   getTaskTree(showHiddenTasks = false): TaskTreeNode[] {
     const { tasks } = this.getDisplaySnapshot();
-    if (!this.hiddenListIds.size && !this.hiddenTags.size) return buildTaskTree(tasks);
-
+    const hasHidden = this.hiddenListIds.size || this.hiddenTags.size;
     const hidden = (task: TaskItem) => this.isListHiddenBySidebar(task.listId) ||
       (!task.parent && task.tags.some(tag => this.hiddenTags.has(tag)));
-    if (!showHiddenTasks) return buildTaskTree(tasks.filter(task => !hidden(task)));
-
-    // A task can appear on multiple boards with different visibility settings.
-    const tree = buildTaskTree(tasks);
-    for (const node of tree) {
-      if (hidden(node.task)) node.hiddenBySidebar = true;
+    const tree = buildTaskTree(hasHidden && !showHiddenTasks ? tasks.filter(task => !hidden(task)) : tasks);
+    if (hasHidden && showHiddenTasks) {
+      for (const node of tree) {
+        if (hidden(node.task)) node.hiddenBySidebar = true;
+      }
+    }
+    if (this.pendingSubtaskOrders.size) {
+      for (const { task, subtasks } of tree) {
+        const order = this.pendingSubtaskOrders.get(JSON.stringify([task.listId, task.id]));
+        if (order && order.size === subtasks.length && subtasks.every(child => order.has(child.id))) {
+          subtasks.sort((a, b) => order.get(a.id)! - order.get(b.id)!);
+        }
+      }
     }
     return tree;
   }
