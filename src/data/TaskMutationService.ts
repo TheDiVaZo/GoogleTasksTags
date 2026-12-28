@@ -2,7 +2,7 @@ import { parseAttachmentNotes } from '../domain/AttachmentNotes';
 import { TagParser } from '../domain/TagParser';
 import { t } from '../i18n/i18n';
 import type { TaskPatch } from '../shared/messages';
-import { sameSubtaskForDeletion } from '../shared/subtaskDeletion';
+import { sameTaskForDeletion } from '../shared/taskDeletion';
 import type { TaskItem } from '../shared/types';
 import { RepositoryError, type TaskRepository } from './TaskRepository';
 import type { TaskStore } from './TaskStore';
@@ -78,6 +78,13 @@ export class TaskMutationService {
   /** A quick edit may have been acknowledged since the editor took its snapshot. */
   matchesVersion(original: TaskItem, current: TaskItem): boolean {
     return sameVersion(this.baseline(original), current);
+  }
+
+  /** Include our own quick edits, but never silently accept a replacement from a refresh. */
+  deletionSource(clicked: TaskItem): TaskItem {
+    const entry = this.pending.get(key(clicked));
+    if (entry && sameVersion(clicked, entry.confirmed)) return entry.visible;
+    return this.baseline(clicked);
   }
 
   /** An overlapping refresh may confirm the old version before the PATCH completes. */
@@ -161,7 +168,7 @@ export class TaskMutationService {
   }
 
   /** Preflight each resource in a multi-step edit before applying the first change. */
-  async verify(task: TaskItem, purpose: 'edit' | 'deleteSubtask' = 'edit'): Promise<TaskItem> {
+  async verify(task: TaskItem, purpose: 'edit' | 'delete' = 'edit'): Promise<TaskItem> {
     task = this.baseline(task);
     const entry = this.pending.get(key(task));
     if (entry) {
@@ -171,8 +178,8 @@ export class TaskMutationService {
       task = await batch.promise;
     }
     const latest = await this.repository.getTask(task);
-    if (purpose === 'deleteSubtask') {
-      if (!latest.etag || !sameSubtaskForDeletion(task, latest)) throw conflict();
+    if (purpose === 'delete') {
+      if (!latest.etag || !sameTaskForDeletion(task, latest)) throw conflict();
       return latest;
     }
     if (!sameVersion(task, latest)) throw conflict();

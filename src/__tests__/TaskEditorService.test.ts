@@ -479,7 +479,7 @@ describe('saving reordered subtasks', () => {
     expect(insert.mock.calls[0]?.[4]).toBe('a');
     expect(reposition).toHaveBeenCalledExactlyOnceWith(revised, 'new');
     expect(remove).toHaveBeenCalledExactlyOnceWith({
-      listId: list.id, taskId: 'b', etag: 'b1', subtaskFingerprint: expect.any(String),
+      listId: list.id, taskId: 'b', etag: 'b1', subtask: true, fingerprint: expect.any(String),
     });
     expect(ids()).toEqual(['a', 'new', 'd', 'c']);
     expect(editorChanged(draft)).toBe(false);
@@ -686,7 +686,7 @@ describe('TaskEditorService', () => {
     expect(store.getTaskById('l1', 'p')).toEqual(parent);
     await service.save(draft);
     expect(remove).toHaveBeenCalledExactlyOnceWith({
-      listId: 'l1', taskId: 's', etag: '"s1"', subtaskFingerprint: expect.any(String),
+      listId: 'l1', taskId: 's', etag: '"s1"', subtask: true, fingerprint: expect.any(String),
     });
     expect(move).toHaveBeenCalledTimes(2);
     expect(editorChanged(draft)).toBe(false);

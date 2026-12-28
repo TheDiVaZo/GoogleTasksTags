@@ -8,8 +8,9 @@ export interface TaskDeleteTarget {
   listId: string;
   taskId: string;
   etag: string;
-  /** Only a subtask is eligible for a conditional retry after sibling changes. */
-  subtaskFingerprint?: string;
+  /** Without a captured snapshot we never retry with a different version. */
+  fingerprint?: string;
+  subtask?: boolean;
 }
 
 /** A missing parent promotes a child to the top level. Only previous may be omitted. */

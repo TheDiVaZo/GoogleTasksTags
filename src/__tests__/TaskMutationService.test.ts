@@ -272,10 +272,10 @@ describe('per-task mutations', () => {
       new Promise((_, onError) => { reject = onError; }));
     const edit = service.removeTag(parent, 'a');
     const deletion = service.deleteTask(parent);
-    await vi.advanceTimersByTimeAsync(1);
+    await vi.waitFor(() => expect(remove).toHaveBeenCalledOnce(), { interval: 0 });
     expect((await edit).ok).toBe(true);
     expect(remove).toHaveBeenCalledExactlyOnceWith({
-      listId: parent.listId, taskId: parent.id, etag: 'v2',
+      listId: parent.listId, taskId: parent.id, etag: 'v2', subtask: false, fingerprint: expect.any(String),
     }, expect.any(String));
     expect(store.getDisplaySnapshot().tasks).toEqual([other]);
     const unrelated = service.removeTag(other, 'b');

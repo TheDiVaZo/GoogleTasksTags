@@ -1,6 +1,6 @@
 import { isCalendarDay } from '../shared/dateUtils';
 import type { AllTasksPayload, TaskDeleteTarget, TaskInsert, TaskPatch } from '../shared/messages';
-import { subtaskFingerprint } from '../shared/subtaskDeletion';
+import { deletionFingerprint } from '../shared/taskDeletion';
 import type { GoogleTaskList, GoogleTaskRaw } from '../shared/types';
 import type { AccountAuth } from './auth';
 
@@ -10,6 +10,10 @@ export class GoogleTasksApiError extends Error {
   constructor(readonly status: number, detail: string) {
     super(`Google Tasks API error (${detail})`);
   }
+}
+
+function validVersion(value?: string): value is string {
+  return !!value?.trim() && value.trim() !== '*';
 }
 
 /** Only the REST boundary uses Google's nested date. PATCH omits unchanged
@@ -235,22 +239,23 @@ export class GoogleTasksApiClient {
     );
   }
 
-  async deleteTask({ listId, taskId, etag, subtaskFingerprint: expected }: TaskDeleteTarget): Promise<void> {
+  async deleteTask({ listId, taskId, etag, fingerprint, subtask }: TaskDeleteTarget): Promise<void> {
     const url = `/lists/${encodeURIComponent(listId)}/tasks/${encodeURIComponent(taskId)}`;
-    const validVersion = (value?: string): value is string => !!value?.trim() && value.trim() !== '*';
+    if (!validVersion(etag)) throw new GoogleTasksApiError(412, 'Missing task version');
     const remove = (version: string) => this.request<void>(url, {
       method: 'DELETE', headers: { 'If-Match': version },
     });
-    if (!validVersion(etag)) throw new GoogleTasksApiError(412, 'Missing task version');
     try {
       await remove(etag);
     } catch (error) {
-      if (!expected || !(error instanceof GoogleTasksApiError) || ![409, 412].includes(error.status)) throw error;
-      // Reindexing siblings may change the version. Never retry a changed,
-      // moved or archived subtask, or override a second concurrent change.
-      const current = await this.getTask(listId, taskId);
-      if (current.id !== taskId || !current.parent || current.hidden || current.deleted ||
-          !validVersion(current.etag) || current.etag === etag || await subtaskFingerprint(listId, current) !== expected) {
+      if (!fingerprint || !(error instanceof GoogleTasksApiError) || ![409, 412].includes(error.status)) throw error;
+      // A single task GET can't show newly added/edited children. Only a parent
+      // conflict needs a fresh list; a subtask needs just its own resource.
+      const rows = subtask ? [await this.getTask(listId, taskId)] : await this.listTasks(listId);
+      const current = rows.find(row => row.id === taskId);
+      if (!current || current.hidden || current.deleted || !!current.parent !== subtask ||
+          !validVersion(current.etag) || current.etag === etag ||
+          await deletionFingerprint(listId, current, rows) !== fingerprint) {
         throw error;
       }
       await remove(current.etag);

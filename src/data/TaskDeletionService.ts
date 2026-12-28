@@ -1,7 +1,7 @@
 import { t } from '../i18n/i18n';
 import { collectCandidateDomIds } from '../integration/DomBridge';
 import { TASK_DELETE_UNDO_MS } from '../shared/messages';
-import { sameSubtaskForDeletion } from '../shared/subtaskDeletion';
+import { sameTaskForDeletion } from '../shared/taskDeletion';
 import type { TaskItem } from '../shared/types';
 import { showTaskDeleteUndo } from '../ui/TaskDeleteUndo';
 import type { TaskMutationService } from './TaskMutationService';
@@ -38,14 +38,17 @@ export class TaskDeletionService {
     const conflict = () => ({ ok: false, message: t(task.parent ? 'task.delete.subtaskConflict' : 'task.delete.conflict') });
     this.pending.set(key, entry);
     try {
+      const clicked = this.mutations.deletionSource(task);
       await this.mutations.flushTree(task);
       const source = this.store.getTaskById(listId, id);
-      if (!source || source.parent !== task.parent || (task.parent && !sameSubtaskForDeletion(task, source))) {
+      if (!source || !sameTaskForDeletion(this.mutations.deletionSource(clicked), source)) {
         return conflict();
       }
-      const verified = source.etag ? source : await this.mutations.verify(source, source.parent ? 'deleteSubtask' : 'edit');
-      const target = await deletionTarget(verified);
-      if (this.disposed || this.pending.get(key) !== entry || this.store.isPendingDelete(source)) {
+      const verified = source.etag ? source : await this.mutations.verify(source, 'delete');
+      const target = await deletionTarget(verified, this.store.getSnapshot().tasks);
+      const current = this.store.getTaskById(listId, id);
+      if (this.disposed || this.pending.get(key) !== entry || this.store.isPendingDelete(source) ||
+          !current || !sameTaskForDeletion(verified, current)) {
         return conflict();
       }
 

@@ -32,7 +32,7 @@ describe('conditional subtask deletion', () => {
   it('sends one conditional DELETE without a preflight when the version matches', async () => {
     const { api, requests } = fixture(status(204));
     const target = await deletionTarget(child);
-    expect(target).toEqual({ listId: child.listId, taskId: child.id, etag: raw.etag, subtaskFingerprint: expect.any(String) });
+    expect(target).toEqual({ listId: child.listId, taskId: child.id, etag: raw.etag, subtask: true, fingerprint: expect.any(String) });
     await api.deleteTask(target);
     expect(requests.map(r => [r.method, r.headers.get('If-Match')])).toEqual([['DELETE', raw.etag]]);
   });
@@ -78,14 +78,51 @@ describe('conditional subtask deletion', () => {
     expect(requests.map(r => r.method)).toEqual(['DELETE', 'GET', 'DELETE']);
   });
 
-  it('does not retry a top-level task or send a wildcard or empty version', async () => {
+  it('does not retry without a snapshot or send a wildcard or empty version', async () => {
     const { api, requests } = fixture(status(412));
-    const target = await deletionTarget({ ...child, parent: undefined });
+    const target = { listId: child.listId, taskId: child.id, etag: 'version' };
     await expect(api.deleteTask(target)).rejects.toMatchObject({ status: 412 });
     for (const etag of ['*', '', '  ']) {
       await expect(api.deleteTask({ ...target, etag })).rejects.toMatchObject({ status: 412 });
     }
     expect(requests.map(r => r.method)).toEqual(['DELETE']);
+  });
+});
+
+describe('conditional top-level deletion', () => {
+  const raw: GoogleTaskRaw = { id: 'a', title: 'Review', status: 'needsAction', etag: 'v1', notes: ':tags:a' };
+  const current = { ...raw, position: 'z', etag: 'v2', updated: '2026-12-29T00:00:00Z' };
+  const child = { ...raw, parent: raw.id, id: 'b' };
+  const map = (task: GoogleTaskRaw) => mapRawTask(task, 'list', 'Home', false);
+  const conflict = () => new Response(null, { status: 412 });
+
+  it('only reads the list on conflict, includes every page and ignores reordering', async () => {
+    const { api, requests } = fixture(conflict(),
+      Response.json({ items: [current], nextPageToken: 'next' }),
+      Response.json({ items: [{ ...child, position: 'z', etag: 'new' }] }),
+      new Response(null, { status: 204 }));
+    await api.deleteTask(await deletionTarget(map(raw), [map(child)]));
+    expect(requests.map(r => [r.method, r.headers.get('If-Match')])).toEqual([
+      ['DELETE', 'v1'], ['GET', null], ['GET', null], ['DELETE', 'v2'],
+    ]);
+  });
+
+  it('deletes a standalone task after a version-only change', async () => {
+    const { api, requests } = fixture(conflict(), Response.json({ items: [current] }), new Response(null, { status: 204 }));
+    await api.deleteTask(await deletionTarget(map(raw)));
+    expect(requests.map(r => r.method)).toEqual(['DELETE', 'GET', 'DELETE']);
+  });
+
+  it.each([
+    [{ ...current, notes: ':tags:b' }, child], [{ ...current, title: 'edited' }, child],
+    [{ ...current, due: '2026-12-31' }, child], [{ ...current, status: 'completed' }, child],
+    [{ ...current, parent: 'new' }, child], [{ ...current, hidden: true }, child],
+    [current, { ...child, title: 'edited' }], [current, child, { ...child, id: 'extra' }], [current],
+    [{ ...current, etag: '*' }, child],
+  ].map(items => ({ items })))('preserves a changed task or family %#', async ({ items }) => {
+    const { api, requests } = fixture(conflict(), Response.json({ items }));
+    await expect(api.deleteTask(await deletionTarget(map(raw), [map(child)]))).rejects.toMatchObject({ status: 412 });
+    expect(requests.map(r => r.method)).toEqual(['DELETE', 'GET']);
   });
 });
 

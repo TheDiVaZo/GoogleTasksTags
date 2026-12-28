@@ -242,7 +242,7 @@ export class TaskEditorService {
       for (let i = 0; i < rows.length; i += 4) {
         await Promise.all(rows.slice(i, i + 4).map(async row => {
           row.original = row.deleted
-            ? await this.mutations.verify(row.original!, 'deleteSubtask').catch(subtaskDeletionFailed)
+            ? await this.mutations.verify(row.original!, 'delete').catch(subtaskDeletionFailed)
             : await this.mutations.verify(row.original!);
         }));
       }

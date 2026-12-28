@@ -37,8 +37,9 @@ afterEach(() => vi.useRealTimers());
 
 describe('quick delete', () => {
   it('keeps a family hidden across refreshes, then restores the latest rows on undo', async () => {
-    const { service, store, notify, remove } = setup();
+    const { service, store, notify, remove, schedule } = setup();
     const deletion = service.deleteTask(parent);
+    await vi.waitFor(() => expect(schedule).toHaveBeenCalledOnce(), { interval: 0 });
     await vi.advanceTimersByTimeAsync(4999);
     expect(service.isDeleted('nativeParent', '~default')).toBe(true);
     expect(service.isDeleted(parent.id, 'other-list')).toBe(false);
@@ -60,7 +61,7 @@ describe('quick delete', () => {
     const first = service.deleteTask(child);
     await service.deleteTask(child);
     const second = service.deleteTask(other);
-    // The browser computes the subtask digest before starting its undo window.
+    // The browser computes the digest before starting each undo window.
     await vi.waitFor(() => expect(schedule).toHaveBeenCalledTimes(2), { interval: 0 });
     await vi.advanceTimersByTimeAsync(4999);
     expect(schedule).toHaveBeenCalledTimes(2);
@@ -75,8 +76,9 @@ describe('quick delete', () => {
   });
 
   it('honors a confirmed deletion in another tab even if the local attempt is cancelled', async () => {
-    const { service, store, notify } = setup();
+    const { service, store, notify, schedule } = setup();
     const deletion = service.deleteTask(parent);
+    await vi.waitFor(() => expect(schedule).toHaveBeenCalledOnce(), { interval: 0 });
     await vi.advanceTimersByTimeAsync(1);
     service.confirmExternal(list.id, parent.id);
     await notify.mock.calls[0]![1]();
@@ -86,8 +88,9 @@ describe('quick delete', () => {
   });
 
   it('leaves scheduled deletion with the worker when the UI closes', async () => {
-    const { service, store, notify, cancel, remove } = setup();
+    const { service, store, notify, cancel, remove, schedule } = setup();
     const deletion = service.deleteTask(parent);
+    await vi.waitFor(() => expect(schedule).toHaveBeenCalledOnce(), { interval: 0 });
     await vi.advanceTimersByTimeAsync(1);
     service.dispose();
     expect(notify.mock.results[0]!.value).toHaveBeenCalledOnce();
@@ -138,12 +141,19 @@ describe('quick delete', () => {
     expect(schedule).not.toHaveBeenCalled();
   });
 
+  it('does not silently delete a parent edited between the click and the lookup', async () => {
+    const { service, store, schedule } = setup();
+    store.upsertTask({ ...parent, title: 'Renamed', etag: 'v2' });
+    expect(await service.deleteTask(parent)).toEqual({ ok: false, message: t('task.delete.conflict') });
+    expect(schedule).not.toHaveBeenCalled();
+  });
+
   it('uses the page language for a worker conflict and restores the subtask', async () => {
     const { service, store, schedule } = setup();
     schedule.mockRejectedValueOnce(new RepositoryError('Worker error in another language', 'CONFLICT'));
     expect(await service.deleteTask(child)).toEqual({ ok: false, message: t('task.delete.subtaskConflict') });
     expect(schedule.mock.calls[0]![0]).toEqual({
-      listId: child.listId, taskId: child.id, etag: child.etag, subtaskFingerprint: expect.stringMatching(/^[a-f0-9]{64}$/),
+      listId: child.listId, taskId: child.id, etag: child.etag, subtask: true, fingerprint: expect.stringMatching(/^[a-f0-9]{64}$/),
     });
     expect(store.getDisplaySnapshot().tasks).toContain(child);
     expect(service.isDeleted(child.id, list.id)).toBe(false);

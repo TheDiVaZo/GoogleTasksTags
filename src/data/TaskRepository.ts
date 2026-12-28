@@ -2,7 +2,7 @@ import { accountSender } from '../shared/account';
 import { mapRawTask, mergeTaskUpdates } from './taskUpdates';
 import { t } from '../i18n/i18n';
 import { validSubtaskMove } from '../shared/messages';
-import { subtaskFingerprint } from '../shared/subtaskDeletion';
+import { deletionFingerprint } from '../shared/taskDeletion';
 import type {
   AllTasksPayload, BackgroundErrorCode, BackgroundRequest, BackgroundResponse, BoardChangeEvent,
   ListDeletionResult, TagChangeResult, TaskChangeEvent, TaskDeleteTarget, TaskInsert, TaskPatch,
@@ -21,11 +21,14 @@ export class RepositoryError extends Error {
   }
 }
 
-export async function deletionTarget(task: TaskItem): Promise<TaskDeleteTarget> {
+export async function deletionTarget(
+  task: TaskItem, rows: readonly TaskItem[] = [],
+): Promise<TaskDeleteTarget> {
   const { listId, id: taskId, etag } = task;
   if (!etag) throw new RepositoryError(t('task.delete.conflict'), 'CONFLICT');
-  const target: TaskDeleteTarget = { listId, taskId, etag };
-  if (task.parent) target.subtaskFingerprint = await subtaskFingerprint(listId, task);
+  const target: TaskDeleteTarget = {
+    listId, taskId, etag, subtask: !!task.parent, fingerprint: await deletionFingerprint(listId, task, rows),
+  };
   return target;
 }
 
