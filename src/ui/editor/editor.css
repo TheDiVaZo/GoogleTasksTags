@@ -209,6 +209,39 @@ dialog.gtt-editor.gtt-editor-confirm {
 .gtt-editor-confirm p { margin: 0; color: var(--gtt-editor-muted); }
 .gtt-editor-confirm .gtt-editor-actions { border-top: 0; padding: 8px 0 0; }
 
+.gtt-editor-compact .gtt-editor-top { padding-block: 8px 4px; }
+.gtt-editor-compact .gtt-editor-body { padding-block: 4px 12px; }
+.gtt-editor-compact .gtt-editor-title { margin-bottom: 12px; }
+dialog.gtt-editor-compact :is(.gtt-editor-description, .gtt-attachments, .gtt-editor-subtasks) {
+  margin-top: 10px;
+  padding-top: 10px;
+}
+.gtt-editor-compact .gtt-editor-actions { padding-block: 8px; }
+
+/* Keep the title and notes full width. Attachments and subtasks share the last row. */
+dialog.gtt-editor-wide { width: min(1360px, 94vw); }
+dialog.gtt-editor-wide.gtt-editor-child { width: min(940px, 92vw); }
+.gtt-editor-wide:not(.gtt-editor-child) .gtt-editor-body {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+  grid-auto-rows: max-content;
+  column-gap: 48px;
+  align-items: start;
+}
+.gtt-editor-wide :is(.gtt-editor-title, .gtt-editor-properties, .gtt-editor-description) {
+  grid-column: 1 / -1;
+}
+.gtt-editor-wide:not(.gtt-editor-child) .gtt-editor-properties {
+  grid-template-columns: subgrid;
+  grid-template-rows: repeat(3, auto);
+  grid-auto-flow: column;
+  column-gap: inherit;
+}
+.gtt-editor-wide:not(.gtt-editor-child) .gtt-editor-property {
+  grid-template-columns: 140px minmax(0, 1fr);
+  column-gap: 8px;
+}
+
 @media (max-width: 540px) {
   dialog.gtt-editor { --gtt-editor-padding: 16px; }
   .gtt-editor .gtt-editor-row { margin-inline-start: -12px; }

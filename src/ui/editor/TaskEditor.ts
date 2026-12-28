@@ -15,6 +15,7 @@ import { Icons } from '../icons';
 import { closeAllFloatingPopups } from '../popupManager';
 import { button, element, ModalManager } from './ModalManager';
 import { AttachmentPanel } from './AttachmentPanel';
+import { fitEditorLayout } from './editorLayout';
 import { SubtaskListEditor } from './SubtaskListEditor';
 import { TaskDescriptionEditor } from './TaskDescriptionEditor';
 import { TaskProperties } from './TaskProperties';
@@ -260,9 +261,11 @@ export class TaskEditor {
     this.modals.show(dialog, () => {
       if (!properties.closePopup()) cancel();
     }, () => void save());
-    fitTitle();
+    fitEditorLayout(dialog, body, () => {
+      fitTitle();
+      description.resize();
+    });
     title.setSelectionRange(title.value.length, title.value.length);
-    description.refresh();
     if ((mode.kind === 'edit' && trigger.hasAttribute('data-gtt-attachments')) ||
         (mode.kind === 'child' && mode.focusAttachments)) attachments.focus();
 

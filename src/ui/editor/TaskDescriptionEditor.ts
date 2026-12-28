@@ -46,7 +46,7 @@ export class TaskDescriptionEditor {
     }
   }
 
-  private resize(): void {
+  resize(): void {
     if (!this.textarea.isConnected || CSS.supports('field-sizing', 'content')) return;
     this.textarea.style.height = 'auto';
     this.textarea.style.height = `${this.textarea.scrollHeight}px`;
