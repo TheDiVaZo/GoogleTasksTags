@@ -149,6 +149,7 @@ export class TaskStore {
   private visibleLists: GoogleTaskList[] = [];
   private readonly hiddenListIds = new Set<string>();
   private hiddenTags = new Set<string>();
+  private manualTags = new Set<string>();
   private lastSyncedAt = 0;
   private readonly listeners = new Set<StoreListener>();
 
@@ -208,6 +209,16 @@ export class TaskStore {
     return this.hiddenTags;
   }
 
+  getManualTags(): ReadonlySet<string> {
+    return this.manualTags;
+  }
+
+  setManualTags(tags: ReadonlySet<string>): void {
+    if (tags.size === this.manualTags.size && [...tags].every(tag => this.manualTags.has(tag))) return;
+    this.manualTags = new Set(tags);
+    this.emit();
+  }
+
   applyRemoteChanges(event: TaskChangeEvent): TaskItem[] {
     const before = this.tasks;
     const { tasks, previous } = mergeTaskUpdates(before, event);
@@ -244,10 +255,11 @@ export class TaskStore {
 
   /**
    * Counts active (non-completed) parent tasks per tag across all lists in store.
-   * Tags that exist only on completed parent tasks are still included with count 0.
+   * Manually created tags and tags on completed parents remain available at count 0.
    */
   getAllTagCounts(): Map<string, number> {
     const counts = new Map<string, number>();
+    for (const tag of this.manualTags) counts.set(tag, 0);
     for (const task of this.getDisplaySnapshot().tasks) {
       if (task.parent || task.tags.length === 0) {
         continue;

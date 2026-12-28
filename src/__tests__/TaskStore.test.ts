@@ -20,6 +20,23 @@ function makeTask(overrides: Partial<TaskItem> & { id: string; title: string }):
 }
 
 describe('TaskStore', () => {
+  it('keeps manually created names through refresh without double counting or adding tasks', () => {
+    const store = new TaskStore();
+    const changed = vi.fn();
+    store.subscribe(changed);
+    store.setManualTags(new Set(['empty', 'used']));
+    store.setManualTags(new Set(['used', 'empty']));
+    expect(changed).toHaveBeenCalledOnce();
+    const task = makeTask({ id: '1', title: 'One', tags: ['used', 'other'] });
+    store.replaceAll([], [task]);
+    expect(Object.fromEntries(store.getAllTagCounts())).toEqual({ empty: 0, used: 1, other: 1 });
+    expect(store.getSnapshot().tasks).toEqual([task]);
+    store.replaceAll([], []);
+    expect(Object.fromEntries(store.getAllTagCounts())).toEqual({ empty: 0, used: 0 });
+    store.setManualTags(new Set());
+    expect(store.getAllTagCounts().size).toBe(0);
+  });
+
   it('identifies list columns by ID, retaining the system list even with identical names', () => {
     const store = new TaskStore();
     const other = { id: btoa('another-id'), title: 'Default', isDefault: false };

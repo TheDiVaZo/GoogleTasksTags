@@ -25,7 +25,7 @@ export interface SettingsDocument {
   fields: Record<string, Field>;
 }
 
-const colorPrefix = 'color/';
+const tagProperties = Object.values(TagProperty);
 // Chrome storage may reorder object keys. Arrays (especially sort priority) remain ordered.
 function same(a: unknown, b: unknown): boolean {
   if (a === b) return true;
@@ -49,7 +49,7 @@ function flatten(values: SettingsValues, stored?: SettingsDocument['fields']): S
     for (const [key, value] of Object.entries(actions)) fields['action/' + tab + '/' + key] = value;
   }
   for (const [name, meta] of parseMetadata(values[TAG_METADATA_KEY])) {
-    fields[colorPrefix + name] = meta.getProperty(TagProperty.COLOR);
+    for (const [property, value] of Object.entries(meta.toJSON())) fields[property + '/' + name] = value;
   }
   for (const board of boards) {
     const { filters, hideEmpty, sorting, groupBySort, showHiddenTasks } =
@@ -79,9 +79,17 @@ export function preferences(doc: SettingsDocument): SettingsValues {
   if (settings.persistHiddenTags && hidden.length) result[HIDDEN_TAGS_STORAGE_KEY] = hidden;
   const order = parseTagOrder(doc.fields.order?.value);
   if (order.length) result[TAG_ORDER_KEY] = order;
-  const colors = entries.filter(([key, field]) => key.startsWith(colorPrefix) && field.value !== null)
-    .map(([key, field]) => [key.slice(colorPrefix.length), { color: field.value }]);
-  if (colors.length) result[TAG_METADATA_KEY] = colors;
+  const metadata = new Map<string, SettingsValues>();
+  for (const [key, field] of entries) {
+    if (field.value === null) continue;
+    const property = tagProperties.find(prop => key.startsWith(prop + '/'));
+    if (!property) continue;
+    const name = key.slice(property.length + 1);
+    const properties = metadata.get(name) ?? {};
+    properties[property] = field.value;
+    metadata.set(name, properties);
+  }
+  if (metadata.size) result[TAG_METADATA_KEY] = [...metadata];
   for (const board of boards) {
     result[BOARD_STORAGE_KEYS[board]] = {
       showHiddenTasks: defaultBoardSettings(board).showHiddenTasks,
@@ -114,7 +122,7 @@ export function editDocument(doc: SettingsDocument, change: SettingsWrite, devic
   const stamp = revision(doc);
   let changed = false;
   for (const key of new Set([...Object.keys(base), ...Object.keys(next)])) {
-    // Missing color means an explicit deletion. Keep a version so an offline PC cannot revive it.
+    // Keep a revision for removed tag properties so an offline PC cannot revive them.
     const value = next[key] ?? null;
     if (same(base[key], next[key]) || same(fields[key]?.value, value)) continue;
     fields[key] = { revision: stamp, device, value };
@@ -161,7 +169,8 @@ export function parseDocument(raw: unknown): SettingsDocument {
   for (const [key, field] of Object.entries(doc.fields)) {
     if (!Number.isSafeInteger(field?.revision) || field.revision < 1 || field.revision >= Number.MAX_SAFE_INTEGER ||
         typeof field.device !== 'string' || !field.device || Object.keys(field).length !== 3) throw invalid();
-    if (key.startsWith(colorPrefix) && field.value === null && TagParser.isValidTag(key.slice(colorPrefix.length))) continue;
+    if (field.value === null && tagProperties.some(prop =>
+      key.startsWith(prop + '/') && TagParser.isValidTag(key.slice(prop.length + 1)))) continue;
     if (!Object.hasOwn(expected, key) || !same(field.value, expected[key])) throw invalid();
     delete expected[key];
   }

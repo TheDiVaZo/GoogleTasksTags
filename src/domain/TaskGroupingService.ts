@@ -11,6 +11,7 @@ interface TagGroupingOptions {
   includeUntagged?: boolean;
   emptyColumns?: {
     tasks: readonly TaskItem[];
+    manualTags?: ReadonlySet<string>;
     hiddenTags: ReadonlySet<string>;
     showHiddenTasks: boolean;
   };
@@ -58,13 +59,15 @@ export class TaskGroupingService {
     };
     // A hidden list removes cards, but only an unchecked tag hides its own column.
     if (emptyColumns) {
-      const { tasks, hiddenTags, showHiddenTasks } = emptyColumns;
+      const { tasks, manualTags, hiddenTags, showHiddenTasks } = emptyColumns;
+      const addEmpty = (tag: string | null) => {
+        const hidden = tag !== null && hiddenTags.has(tag);
+        if (!hidden || showHiddenTasks) columnFor(tag, hidden || undefined);
+      };
+      manualTags?.forEach(addEmpty);
       for (const task of tasks) {
         if (task.parent) continue;
-        for (const tag of keys(task.tags)) {
-          const hidden = tag !== null && hiddenTags.has(tag);
-          if (!hidden || showHiddenTasks) columnFor(tag, hidden || undefined);
-        }
+        for (const tag of keys(task.tags)) addEmpty(tag);
       }
     }
 

@@ -79,7 +79,7 @@ class ElementStub extends EventTarget {
 }
 
 async function popup() {
-  const { store, publish, publishOrder, local } = storage();
+  const { store, publish, publishOrder, update, local } = storage();
   // Tag b is available through synced metadata before discovery adds it to the catalog.
   local[TAG_NAMES_KEY] = ['a'];
   const elements = new Map<string, ElementStub>();
@@ -115,7 +115,7 @@ async function popup() {
     dialog.children[2]!.children[color ? 2 : 0]!.click();
   };
   return {
-    rows, dialog, settings, send, select, swatch, replies, publish, notice: element('tagNotice'),
+    rows, dialog, settings, send, select, swatch, replies, publish, update, notice: element('tagNotice'),
     move, publishOrder, onResetStateChange, restore: element('restoreTagOrder'),
     orderError: element('tagOrderError'), names: () => rows.children.map(row => row.dataset.gttTag),
   };
@@ -174,6 +174,19 @@ describe('popup tag order', () => {
     expect(settings.customOrder).toBe(false);
     expect(restore.disabled).toBe(true);
     replies[2]!({ ok: true, data: [] });
+    settings.stop();
+  });
+
+  it('shows a synced manual tag without a color, including after resetting the palette', async () => {
+    const { names, update, settings } = await popup();
+    const base = metadata('#AAAAAA');
+    update({ [key]: [...base, ['manual', { keepEmpty: true }]] });
+    expect(names()).toEqual(['a', 'b', 'manual']);
+    update({ [key]: [...base, ['manual', { keepEmpty: true, color: '#123456' }]] });
+    update({ [key]: [...base, ['manual', { keepEmpty: true }]] });
+    expect(names()).toEqual(['a', 'b', 'manual']);
+    update({ [key]: base });
+    expect(names()).toEqual(['a', 'b']);
     settings.stop();
   });
 
@@ -268,10 +281,15 @@ describe('tag color changes', () => {
     const query = vi.fn(() => chips);
     vi.stubGlobal('document', { querySelectorAll: query });
     vi.stubGlobal('CSS', { escape: (name: string) => name });
-    const stop = watchTagColors();
+    const onChange = vi.fn();
+    const stop = watchTagColors(onChange);
     await vi.waitFor(() => expect(query).toHaveBeenCalledOnce());
+    update({ [key]: [...metadata('#AAAAAA'), ['manual', { keepEmpty: true }]] });
+    expect(onChange).toHaveBeenLastCalledWith(new Set(['manual']));
+    expect(query).toHaveBeenCalledOnce();
     const [a, b] = chips.map(chip => chip.style.setProperty.mockClear());
     publish('#112233');
+    expect(onChange).toHaveBeenLastCalledWith(new Set());
     expect(query).toHaveBeenLastCalledWith('[data-gtt-color-tag="a"]');
     expect(a).toHaveBeenCalledWith('--gtt-tag-bg', '#112233');
     publish('#FF0000');

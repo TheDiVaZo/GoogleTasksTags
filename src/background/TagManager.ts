@@ -244,21 +244,38 @@ export class TagManager {
     if (this.storage.areaFor(TAG_METADATA_KEY) === 'memory') throw new Error(t('tags.error.storage'));
   }
 
+  create(tag: string, color: string | null): Promise<void> {
+    const epoch = this.accountEpoch;
+    // Serialize with renames, but never scan or modify tasks just to create an empty tag.
+    return this.mutations.run(() => this.writeTag(tag.trim(), color, true, epoch));
+  }
+
   setColor(tag: string, color: string | null): Promise<void> {
+    return this.writeTag(tag, color, false, this.accountEpoch);
+  }
+
+  private writeTag(tag: string, color: string | null, create: boolean, epoch: number): Promise<void> {
     return this.catalog.run(async () => {
-      if (!TagParser.isValidTag(tag) || (color !== null && !isTagColor(color))) {
-        throw new Error(t('tags.error.color'));
-      }
+      this.checkAccount(epoch);
+      if (!TagParser.isValidTag(tag)) throw new Error(t('tag_picker.hint.invalid'));
+      if (color !== null && !isTagColor(color)) throw new Error(t('tags.error.color'));
       const metadata = await loadMetadata(this.storage, { forUpdate: true }).catch(error => {
         throw new Error(t('tags.error.storage'), { cause: error });
       });
       const item = metadata.get(tag) ?? new TagMetadata();
+      if (create) {
+        if (metadata.has(tag) || this.index?.has(tag) || (await cachedTagNames(this.storage.accountId)).includes(tag)) {
+          throw new Error(t('tags.error.exists'));
+        }
+        item.setProperty(TagProperty.KEEP_EMPTY, true);
+      }
       if (color === null) item.removeProperty(TagProperty.COLOR);
       else item.setProperty(TagProperty.COLOR, color.toUpperCase());
       if (Object.keys(item.toJSON()).length) metadata.set(tag, item);
       else metadata.delete(tag);
+      this.checkAccount(epoch);
       await this.saveMetadata(metadata);
-      if (color) await this.updateOrder(metadata.keys()).catch(() => {});
+      if (color || create) await this.updateOrder(metadata.keys()).catch(() => {});
     });
   }
 
@@ -370,6 +387,11 @@ export class TagManager {
       if (to) {
         names.add(to);
         if (!merged && source && !metadata.has(to)) metadata.set(to, source);
+        else if (source?.getProperty(TagProperty.KEEP_EMPTY)) {
+          const target = metadata.get(to) ?? new TagMetadata();
+          target.setProperty(TagProperty.KEEP_EMPTY, true);
+          metadata.set(to, target);
+        }
       }
       if (complete) {
         names.delete(from);

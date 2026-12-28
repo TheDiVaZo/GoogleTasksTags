@@ -249,7 +249,10 @@ class GoogleTasksTagsApp {
     }
     this.isRouteMounted = true;
     this.deletions.start();
-    this.stopTagColors = watchTagColors(() => { this.lastTagSettingsChange = Date.now(); });
+    this.stopTagColors = watchTagColors(manualTags => {
+      this.lastTagSettingsChange = Date.now();
+      this.store.setManualTags(manualTags);
+    });
     chrome.runtime.onMessage.addListener(this.handleTaskChange);
 
     this.settingsLoaded = false;
@@ -518,6 +521,7 @@ class GoogleTasksTagsApp {
         }
       }
     } else {
+      for (const tag of this.store.getManualTags()) counts.set(tag, 0);
       for (const [tag, count] of this.domTagCounts) {
         counts.set(tag, count);
       }

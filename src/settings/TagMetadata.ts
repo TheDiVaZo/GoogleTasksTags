@@ -7,10 +7,12 @@ export const TAG_NAMES_KEY = 'gtt_tag_names_v1';
 
 export enum TagProperty {
   COLOR = 'color',
+  KEEP_EMPTY = 'keepEmpty',
 }
 
 interface TagProperties {
   [TagProperty.COLOR]: string;
+  [TagProperty.KEEP_EMPTY]: true;
 }
 
 export function isTagColor(value: unknown): value is string {
@@ -49,6 +51,7 @@ export function parseMetadata(raw: unknown): Map<string, TagMetadata> {
     if (typeof name !== 'string' || !TagParser.isValidTag(name)) continue;
     const metadata = new TagMetadata();
     if (isTagColor(props?.color)) metadata.setProperty(TagProperty.COLOR, props.color);
+    if (props?.keepEmpty === true) metadata.setProperty(TagProperty.KEEP_EMPTY, true);
     if (Object.keys(metadata.toJSON()).length) result.set(name, metadata);
   }
   return result;

@@ -111,6 +111,9 @@ export function createAccountServices(
           return { ok: true, data: await tagManager.move(message.from, message.to, message.names) };
         case 'RESET_TAG_ORDER':
           return { ok: true, data: await tagManager.resetOrder() };
+        case 'CREATE_TAG':
+          await tagManager.create(message.tag, message.color);
+          return { ok: true, data: null };
         case 'SET_TAG_COLOR':
           await tagManager.setColor(message.tag, message.color);
           return { ok: true, data: null };

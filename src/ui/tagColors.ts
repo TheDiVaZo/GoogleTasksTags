@@ -1,7 +1,7 @@
 import { SettingsRepository } from '../settings/SettingsRepository';
 import { loadMetadata, parseMetadata, TAG_METADATA_KEY, TagProperty, type TagMetadata } from '../settings/TagMetadata';
 
-let colors = new Map<string, TagMetadata>();
+let metadata = new Map<string, TagMetadata>();
 
 export function tagForeground(hex: string): string {
   const [r, g, b] = [1, 3, 5].map(start => {
@@ -17,8 +17,12 @@ export function bindTagColor(element: HTMLElement, name: string): void {
   paintTagColor(element, name);
 }
 
+export function tagColor(name: string): string | undefined {
+  return metadata.get(name)?.getProperty(TagProperty.COLOR);
+}
+
 function paintTagColor(element: HTMLElement, name: string): void {
-  const color = colors.get(name)?.getProperty(TagProperty.COLOR);
+  const color = tagColor(name);
   element.classList.toggle('gtt-colored-tag', Boolean(color));
   if (color) {
     element.style.setProperty('--gtt-tag-bg', color);
@@ -65,12 +69,16 @@ export function changedTagColors(previous: Map<string, TagMetadata>, next: Map<s
 }
 
 // Repaint only matching chips. Avoid a large selector list on the initial load.
-export function watchTagColors(onChange?: () => void): () => void {
+export function watchTagColors(onChange?: (manualTags: ReadonlySet<string>) => void): () => void {
   const stop = watchTagMetadata(next => {
-    const changed = changedTagColors(colors, next);
-    colors = next;
+    const changed = changedTagColors(metadata, next);
+    metadata = next;
+    const manualTags = new Set<string>();
+    for (const [name, meta] of next) {
+      if (meta.getProperty(TagProperty.KEEP_EMPTY)) manualTags.add(name);
+    }
+    onChange?.(manualTags);
     if (!changed.length) return;
-    onChange?.();
     const selector = changed.length === 1
       ? `[data-gtt-color-tag="${CSS.escape(changed[0]!)}"]`
       : '[data-gtt-color-tag]';
@@ -82,6 +90,6 @@ export function watchTagColors(onChange?: () => void): () => void {
   });
   return () => {
     stop();
-    colors.clear();
+    metadata.clear();
   };
 }

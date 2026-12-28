@@ -87,6 +87,72 @@ function fixture() {
 
 afterEach(() => vi.unstubAllGlobals());
 
+describe('tags created in the sidebar', () => {
+  it('creates a durable tag without touching Google Tasks, keeps it after a color reset and appends it to a custom order', async () => {
+    const { manager, storage, values, fetchAllTasks, patchTask } = fixture();
+    values[TAG_ORDER_KEY] = ['b', 'a', 'unused'];
+    await manager.create('  Дела  ', '#abc123');
+    expect((await loadMetadata(storage)).get('Дела')?.toJSON()).toEqual({ keepEmpty: true, color: '#ABC123' });
+    expect(values[TAG_ORDER_KEY]).toEqual(['b', 'a', 'unused', 'Дела']);
+    await manager.setColor('Дела', null);
+    expect((await loadMetadata(storage)).get('Дела')?.toJSON()).toEqual({ keepEmpty: true });
+    expect(fetchAllTasks).not.toHaveBeenCalled();
+    expect(patchTask).not.toHaveBeenCalled();
+    const restarted = new TagManager({ fetchAllTasks, patchTask }, vi.fn(), storage);
+    expect(await restarted.list()).toContain('Дела');
+  });
+
+  it('rejects invalid input and duplicates without replacing the existing color', async () => {
+    const { manager, storage, write } = fixture();
+    await expect(manager.create('bad name', null)).rejects.toThrow();
+    await expect(manager.create('new', '#abc')).rejects.toThrow();
+    await expect(manager.create('a', '#123456')).rejects.toThrow();
+    await expect(manager.create('unused', null)).rejects.toThrow();
+    expect(write).not.toHaveBeenCalled();
+    const first = manager.create('new', null);
+    const duplicate = manager.create('new', '#AA4455');
+    await first;
+    await expect(duplicate).rejects.toThrow();
+    const metadata = await loadMetadata(storage);
+    expect(metadata.get('a')?.toJSON()).toEqual({ color: '#000000' });
+    expect(metadata.get('new')?.toJSON()).toEqual({ keepEmpty: true });
+  });
+
+  it('renames an empty tag and asks for confirmation to remove it with a count of zero', async () => {
+    const { manager, storage, patchTask } = fixture();
+    await manager.create('new', '#123456');
+    expect(await manager.change('new', 'test')).toEqual({ kind: 'done', count: 0, failed: 0 });
+    const metadata = await loadMetadata(storage);
+    expect(metadata.has('new')).toBe(false);
+    expect(metadata.get('test')?.toJSON()).toEqual({ color: '#123456', keepEmpty: true });
+    const preview = await manager.change('test', null);
+    if (preview.kind !== 'confirm') throw new Error('Missing deletion confirmation');
+    expect(preview.count).toBe(0);
+    expect(await manager.list()).toContain('test');
+    await manager.change('test', null, preview.confirmation);
+    expect(await manager.list()).not.toContain('test');
+    expect((await loadMetadata(storage)).has('test')).toBe(false);
+    expect(patchTask).not.toHaveBeenCalled();
+  });
+
+  it('keeps a manually created tag visible after merging, preserving the destination color', async () => {
+    const { manager, storage } = fixture();
+    await manager.create('new', '#123456');
+    const preview = await manager.change('new', 'b');
+    if (preview.kind !== 'confirm') throw new Error('Missing merge confirmation');
+    await manager.change('new', 'b', preview.confirmation);
+    expect((await loadMetadata(storage)).get('b')?.toJSON()).toEqual({ keepEmpty: true, color: '#FFFFFF' });
+  });
+
+  it('prevents a queued creation after the account changes', async () => {
+    const { manager, write } = fixture();
+    const creation = manager.create('new', '#ABC123');
+    manager.invalidateAccount();
+    await expect(creation).rejects.toThrow();
+    expect(write).not.toHaveBeenCalled();
+  });
+});
+
 describe('shared tag order', () => {
   it('handles move and reset messages without Google access and includes names outside the current view', async () => {
     const id = '100000000000000000001';

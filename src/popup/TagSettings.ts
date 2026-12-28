@@ -78,8 +78,10 @@ export class TagSettings {
     chrome.storage.onChanged.addListener(this.onStorageChange);
     this.stopMetadata = watchTagMetadata(metadata => {
       const changed = changedTagColors(this.metadata, metadata);
+      const namesChanged = metadata.size !== this.metadata.size ||
+        [...metadata.keys()].some(tag => !this.metadata.has(tag));
       this.metadata = metadata;
-      if (changed.some(tag => !this.catalog.has(tag))) this.updateNames();
+      if (namesChanged) this.updateNames();
       for (const tag of changed) {
         if (!this.pendingColors.has(tag)) this.updateSwatch(tag);
       }

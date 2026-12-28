@@ -198,6 +198,16 @@ export class TaskRepository {
     return response.data.cancelled;
   }
 
+  async createTag(tag: string, color: string | null): Promise<void> {
+    const response = await this.sendMessage<null>({ type: 'CREATE_TAG', tag, color });
+    if (!response.ok) throw new RepositoryError(response.error, response.code);
+  }
+
+  async setTagColor(tag: string, color: string | null): Promise<void> {
+    const response = await this.sendMessage<null>({ type: 'SET_TAG_COLOR', tag, color });
+    if (!response.ok) throw new RepositoryError(response.error, response.code);
+  }
+
   async changeTag(from: string, to: string | null, confirmation?: string): Promise<TagChangeResult> {
     const response = await this.sendMessage<TagChangeResult>({ type: 'CHANGE_TAG', from, to, confirmation });
     if (!response.ok) throw new RepositoryError(response.error, response.code);

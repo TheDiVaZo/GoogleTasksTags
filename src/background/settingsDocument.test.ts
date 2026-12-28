@@ -30,6 +30,32 @@ function edit(doc: SettingsDocument, device: string, key: string, value: unknown
 }
 
 describe('settings snapshots', () => {
+  it('keeps manually created names independently from colors and respects tag deletion across devices', () => {
+    const empty = ['Новый', { keepEmpty: true }];
+    const colored = ['Новый', { keepEmpty: true, color: '#123456' }];
+    const initial = initialDocument({ [metadata]: [empty], [boards.tags]: {
+      sorting: [{ field: 'status', direction: 'desc' }], groupBySort: true,
+    } }, 'pc');
+    const restored = preferences(roundTrip(initial));
+    expect(restored[metadata]).toEqual([empty]);
+    expect(restored[boards.tags]).toMatchObject({
+      sorting: [{ field: 'status', direction: 'desc' }], groupBySort: true,
+    });
+    expect(initial.fields['color/Новый']).toBeUndefined();
+    const painted = edit(initial, 'pc', metadata, [colored]);
+    const cleared = edit(painted, 'phone', metadata, [empty]);
+    expect(cleared.fields['keepEmpty/Новый']).toEqual(initial.fields['keepEmpty/Новый']);
+    expect(preferences(roundTrip(mergeDocuments(cleared, painted)))[metadata]).toEqual([empty]);
+    const removed = edit(cleared, 'pc', metadata, []);
+    expect(removed.fields['keepEmpty/Новый']?.value).toBeNull();
+    expect(preferences(roundTrip(mergeDocuments(removed, painted)))[metadata]).toBeUndefined();
+    for (const [key, value] of [['keepEmpty/Новый', false], ['keepEmpty/bad name', null]] as const) {
+      const bad = structuredClone(initial);
+      bad.fields[key] = { revision: 1, device: 'pc', value };
+      expect(() => roundTrip(bad)).toThrow();
+    }
+  });
+
   it('round-trips preferences and all five boards without caching tasks, search or navigation history', () => {
     const board = { filters, sorting, groupBySort: true, hideEmpty: false, showHiddenTasks: true };
     const doc = initialDocument({

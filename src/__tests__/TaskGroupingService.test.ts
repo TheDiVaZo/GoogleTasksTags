@@ -35,6 +35,18 @@ function emptyColumns(tree: TaskTreeNode[], hiddenTags: string[] = [], showHidde
 describe('TaskGroupingService', () => {
   const service = new TaskGroupingService();
 
+  it('includes manual tags only when empty columns and sidebar visibility allow them', () => {
+    const used = makeNode('1', 'Task', ['used']);
+    const tagOrder = ['unused', 'used', 'stale'];
+    const manualTags = new Set(['unused', 'hidden', 'used']);
+    const group = (showHiddenTasks: boolean) => service.groupByTags([used], {
+      tagOrder, emptyColumns: { ...emptyColumns([used], ['hidden'], showHiddenTasks), manualTags },
+    });
+    expect(group(false)).toEqual([{ tag: 'unused', nodes: [] }, { tag: 'used', nodes: [used] }]);
+    expect(group(true).at(-1)).toEqual({ tag: 'hidden', nodes: [], hiddenBySidebar: true });
+    expect(service.groupByTags([used], { tagOrder })).toEqual([{ tag: 'used', nodes: [used] }]);
+  });
+
   it('marks a column only when showing hidden tasks reveals the column itself', () => {
     const hidden = { ...makeNode('1', 'Hidden', ['private', 'shared']), hiddenBySidebar: true };
     const visible = makeNode('2', 'Visible', ['shared']);

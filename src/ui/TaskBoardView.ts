@@ -268,6 +268,7 @@ export class TaskBoardView {
           includeUntagged: board.id === 'starred',
           emptyColumns: hideEmpty ? undefined : {
             tasks: store.getDisplaySnapshot().tasks,
+            manualTags: store.getManualTags(),
             hiddenTags: store.getHiddenTags(),
             showHiddenTasks,
           },
