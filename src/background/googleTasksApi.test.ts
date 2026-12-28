@@ -1,4 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { deletionTarget } from '../data/TaskRepository';
+import { mapRawTask } from '../data/taskUpdates';
+import type { GoogleTaskRaw } from '../shared/types';
 import { AccountAuth } from './auth';
 import { GoogleTasksApiClient } from './googleTasksApi';
 
@@ -15,6 +18,76 @@ function fixture(...responses: Response[]) {
   const auth = { getAuthToken: async () => 'test-token', invalidateAuthToken: vi.fn() };
   return { api: new GoogleTasksApiClient(auth), requests };
 }
+
+describe('conditional subtask deletion', () => {
+  const raw: GoogleTaskRaw = {
+    id: 'child/1', parent: 'parent', title: 'Review', etag: '"v1"', position: 'a',
+    notes: 'Draft\n:attachment:https://example.com/first.pdf', status: 'needsAction',
+    due: '2026-12-29T00:00:00.000Z', deadline: { date: { year: 2026, month: 12, day: 30 } },
+  };
+  const child = mapRawTask(raw, 'list/a', 'Home', false);
+  const reindexed = { ...raw, position: 'b', updated: '2026-12-28T09:00:00Z', etag: '"v2"' };
+  const status = (code: number) => new Response(null, { status: code });
+
+  it('sends one conditional DELETE without a preflight when the version matches', async () => {
+    const { api, requests } = fixture(status(204));
+    const target = await deletionTarget(child);
+    expect(target).toEqual({ listId: child.listId, taskId: child.id, etag: raw.etag, subtaskFingerprint: expect.any(String) });
+    await api.deleteTask(target);
+    expect(requests.map(r => [r.method, r.headers.get('If-Match')])).toEqual([['DELETE', raw.etag]]);
+  });
+
+  it.each([409, 412])('retries once after %i with the fresh ETag of the same reindexed subtask', async code => {
+    const { api, requests } = fixture(status(code), Response.json(reindexed), status(204));
+    await api.deleteTask(await deletionTarget(child));
+    expect(requests.map(r => [r.method, r.headers.get('If-Match')])).toEqual([
+      ['DELETE', raw.etag], ['GET', null], ['DELETE', reindexed.etag],
+    ]);
+    expect(requests[1]!.cache).toBe('no-store');
+    for (const request of requests) {
+      expect(new URL(request.url).pathname).toBe('/tasks/v1/lists/list%2Fa/tasks/child%2F1');
+    }
+  });
+
+  it.each([
+    { id: 'different' }, { parent: 'other' }, { parent: undefined }, { hidden: true }, { deleted: true },
+    { title: 'Revised' }, { notes: 'Draft\n:attachment:https://example.com/second.pdf' },
+    { status: 'completed' }, { completed: '2026-12-28T10:00:00Z' }, { due: undefined }, { deadline: undefined },
+    { etag: raw.etag }, { etag: undefined }, { etag: '*' },
+  ])('does not retry after an unsafe version or changed subtask (%o)', async change => {
+    const { api, requests } = fixture(status(412), Response.json({ ...reindexed, ...change }));
+    await expect(api.deleteTask(await deletionTarget(child))).rejects.toMatchObject({ status: 412 });
+    expect(requests.map(r => r.method)).toEqual(['DELETE', 'GET']);
+  });
+
+  it.each([404, 410, 403, 429, 500])('does not retry or read the task after HTTP %i', async code => {
+    const { api, requests } = fixture(status(code));
+    await expect(api.deleteTask(await deletionTarget(child))).rejects.toMatchObject({ status: code });
+    expect(requests.map(r => r.method)).toEqual(['DELETE']);
+  });
+
+  it('stops if the subtask disappears while resolving a conflict', async () => {
+    const { api, requests } = fixture(status(412), status(404));
+    await expect(api.deleteTask(await deletionTarget(child))).rejects.toMatchObject({ status: 404 });
+    expect(requests.map(r => r.method)).toEqual(['DELETE', 'GET']);
+  });
+
+  it('propagates a second conflict without a third delete', async () => {
+    const { api, requests } = fixture(status(409), Response.json(reindexed), status(412));
+    await expect(api.deleteTask(await deletionTarget(child))).rejects.toMatchObject({ status: 412 });
+    expect(requests.map(r => r.method)).toEqual(['DELETE', 'GET', 'DELETE']);
+  });
+
+  it('does not retry a top-level task or send a wildcard or empty version', async () => {
+    const { api, requests } = fixture(status(412));
+    const target = await deletionTarget({ ...child, parent: undefined });
+    await expect(api.deleteTask(target)).rejects.toMatchObject({ status: 412 });
+    for (const etag of ['*', '', '  ']) {
+      await expect(api.deleteTask({ ...target, etag })).rejects.toMatchObject({ status: 412 });
+    }
+    expect(requests.map(r => r.method)).toEqual(['DELETE']);
+  });
+});
 
 describe('Google Tasks list requests', () => {
   it('requests web completions on every page without adding archived or deleted rows to boards', async () => {

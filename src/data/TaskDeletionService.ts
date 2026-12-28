@@ -1,10 +1,11 @@
 import { t } from '../i18n/i18n';
 import { collectCandidateDomIds } from '../integration/DomBridge';
 import { TASK_DELETE_UNDO_MS } from '../shared/messages';
+import { sameSubtaskForDeletion } from '../shared/subtaskDeletion';
 import type { TaskItem } from '../shared/types';
 import { showTaskDeleteUndo } from '../ui/TaskDeleteUndo';
 import type { TaskMutationService } from './TaskMutationService';
-import type { TaskRepository } from './TaskRepository';
+import { deletionTarget, RepositoryError, type TaskRepository } from './TaskRepository';
 import type { TaskActionFeedback } from './TaskService';
 import type { TaskStore } from './TaskStore';
 
@@ -34,14 +35,18 @@ export class TaskDeletionService {
     const key = JSON.stringify([listId, id]);
     if (this.pending.has(key) || this.store.isPendingDelete(task)) return { ok: true };
     const entry: PendingDelete = {};
+    const conflict = () => ({ ok: false, message: t(task.parent ? 'task.delete.subtaskConflict' : 'task.delete.conflict') });
     this.pending.set(key, entry);
     try {
       await this.mutations.flushTree(task);
       const source = this.store.getTaskById(listId, id);
-      if (!source || source.parent !== task.parent) return { ok: false, message: t('editor.conflict') };
-      const etag = source.etag || (await this.mutations.verify(source)).etag;
-      if (!etag || this.disposed || this.pending.get(key) !== entry || this.store.isPendingDelete(source)) {
-        return { ok: false, message: t('editor.conflict') };
+      if (!source || source.parent !== task.parent || (task.parent && !sameSubtaskForDeletion(task, source))) {
+        return conflict();
+      }
+      const verified = source.etag ? source : await this.mutations.verify(source, source.parent ? 'deleteSubtask' : 'edit');
+      const target = await deletionTarget(verified);
+      if (this.disposed || this.pending.get(key) !== entry || this.store.isPendingDelete(source)) {
+        return conflict();
       }
 
       const token = crypto.randomUUID();
@@ -56,13 +61,15 @@ export class TaskDeletionService {
         }
       };
       entry.resume();
-      const deleted = await this.repository.scheduleTaskDelete(listId, id, token, etag);
+      const deleted = await this.repository.scheduleTaskDelete(target, token);
       if (deleted) this.confirmExternal(listId, id);
       return { ok: true };
     } catch (error) {
+      if (error instanceof RepositoryError && error.code === 'CONFLICT') return conflict();
       return {
         ok: false,
-        message: error instanceof Error ? error.message : t('service.error.delete_task'),
+        message: error instanceof Error && !(error instanceof RepositoryError && error.code === 'API_ERROR')
+          ? error.message : t('service.error.delete_task'),
       };
     } finally {
       if (this.pending.get(key) === entry) {

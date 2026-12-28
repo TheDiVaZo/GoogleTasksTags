@@ -1,5 +1,6 @@
 import { isCalendarDay } from '../shared/dateUtils';
-import type { AllTasksPayload, TaskInsert, TaskPatch } from '../shared/messages';
+import type { AllTasksPayload, TaskDeleteTarget, TaskInsert, TaskPatch } from '../shared/messages';
+import { subtaskFingerprint } from '../shared/subtaskDeletion';
 import type { GoogleTaskList, GoogleTaskRaw } from '../shared/types';
 import type { AccountAuth } from './auth';
 
@@ -234,11 +235,26 @@ export class GoogleTasksApiClient {
     );
   }
 
-  async deleteTask(listId: string, taskId: string, etag?: string): Promise<void> {
-    await this.request<void>(
-      `/lists/${encodeURIComponent(listId)}/tasks/${encodeURIComponent(taskId)}`,
-      { method: 'DELETE', headers: etag ? { 'If-Match': etag } : undefined },
-    );
+  async deleteTask({ listId, taskId, etag, subtaskFingerprint: expected }: TaskDeleteTarget): Promise<void> {
+    const url = `/lists/${encodeURIComponent(listId)}/tasks/${encodeURIComponent(taskId)}`;
+    const validVersion = (value?: string): value is string => !!value?.trim() && value.trim() !== '*';
+    const remove = (version: string) => this.request<void>(url, {
+      method: 'DELETE', headers: { 'If-Match': version },
+    });
+    if (!validVersion(etag)) throw new GoogleTasksApiError(412, 'Missing task version');
+    try {
+      await remove(etag);
+    } catch (error) {
+      if (!expected || !(error instanceof GoogleTasksApiError) || ![409, 412].includes(error.status)) throw error;
+      // Reindexing siblings may change the version. Never retry a changed,
+      // moved or archived subtask, or override a second concurrent change.
+      const current = await this.getTask(listId, taskId);
+      if (current.id !== taskId || !current.parent || current.hidden || current.deleted ||
+          !validVersion(current.etag) || current.etag === etag || await subtaskFingerprint(listId, current) !== expected) {
+        throw error;
+      }
+      await remove(current.etag);
+    }
   }
 
   async moveTask(

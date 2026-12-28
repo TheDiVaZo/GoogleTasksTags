@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TaskDeleteQueue } from '../background/TaskDeleteQueue';
 import { TaskDeletionService } from '../data/TaskDeletionService';
 import { TaskMutationService } from '../data/TaskMutationService';
-import { TaskRepository } from '../data/TaskRepository';
+import { RepositoryError, TaskRepository } from '../data/TaskRepository';
+import { t } from '../i18n/i18n';
 import { TaskStore } from '../data/TaskStore';
 import { DomBridge } from '../integration/DomBridge';
 import type { TaskItem } from '../shared/types';
@@ -24,8 +25,8 @@ function setup() {
   const repository = new TaskRepository(store, new DomBridge());
   const queue = new TaskDeleteQueue();
   const remove = vi.fn(async (_listId: string, _id: string, _etag?: string) => {});
-  const schedule = vi.spyOn(repository, 'scheduleTaskDelete').mockImplementation((listId, id, token, etag) =>
-    queue.schedule(token, () => remove(listId, id, etag)));
+  const schedule = vi.spyOn(repository, 'scheduleTaskDelete').mockImplementation(({ listId, taskId, etag }, token) =>
+    queue.schedule(token, () => queue.run(listId, () => remove(listId, taskId, etag))));
   const cancel = vi.spyOn(repository, 'cancelTaskDelete').mockImplementation(async token => queue.cancel(token));
   const notify = vi.fn<typeof showTaskDeleteUndo>(() => vi.fn());
   const service = new TaskDeletionService(store, repository, new TaskMutationService(repository, store), notify);
@@ -59,11 +60,13 @@ describe('quick delete', () => {
     const first = service.deleteTask(child);
     await service.deleteTask(child);
     const second = service.deleteTask(other);
+    // The browser computes the subtask digest before starting its undo window.
+    await vi.waitFor(() => expect(schedule).toHaveBeenCalledTimes(2), { interval: 0 });
     await vi.advanceTimersByTimeAsync(4999);
     expect(schedule).toHaveBeenCalledTimes(2);
     expect(remove).not.toHaveBeenCalled();
     expect(store.getTaskTree()).toEqual([{ task: parent, subtasks: [] }]);
-    expect(await notify.mock.calls[1]![1]()).toBe(true);
+    expect(await notify.mock.calls.find(([row]) => row.id === other.id)![1]()).toBe(true);
     await vi.advanceTimersByTimeAsync(1);
     await Promise.all([first, second]);
     expect(remove).toHaveBeenCalledExactlyOnceWith(list.id, child.id, child.etag);
@@ -98,6 +101,7 @@ describe('quick delete', () => {
   it('restores only the remaining undo time on remount and permits a fresh deletion afterwards', async () => {
     const { service, store, notify, schedule } = setup();
     const deletion = service.deleteTask(child);
+    await vi.waitFor(() => expect(schedule).toHaveBeenCalledOnce(), { interval: 0 });
     await vi.advanceTimersByTimeAsync(500);
     service.dispose();
     await vi.advanceTimersByTimeAsync(2000);
@@ -108,6 +112,7 @@ describe('quick delete', () => {
     await notify.mock.calls[1]![1]();
     await deletion;
     const again = service.deleteTask(child);
+    await vi.waitFor(() => expect(schedule).toHaveBeenCalledTimes(2), { interval: 0 });
     await vi.advanceTimersByTimeAsync(5000);
     await again;
     expect(schedule).toHaveBeenCalledTimes(2);
@@ -124,5 +129,23 @@ describe('quick delete', () => {
     expect((await service.deleteTask(unversioned)).ok).toBe(false);
     expect(schedule).not.toHaveBeenCalled();
     expect(notify).not.toHaveBeenCalled();
+  });
+
+  it('does not silently retarget a stale board click after a subtask edit', async () => {
+    const { service, store, schedule } = setup();
+    store.upsertTask({ ...child, notes: 'Changed elsewhere', etag: 'v2' });
+    expect(await service.deleteTask(child)).toEqual({ ok: false, message: t('task.delete.subtaskConflict') });
+    expect(schedule).not.toHaveBeenCalled();
+  });
+
+  it('uses the page language for a worker conflict and restores the subtask', async () => {
+    const { service, store, schedule } = setup();
+    schedule.mockRejectedValueOnce(new RepositoryError('Worker error in another language', 'CONFLICT'));
+    expect(await service.deleteTask(child)).toEqual({ ok: false, message: t('task.delete.subtaskConflict') });
+    expect(schedule.mock.calls[0]![0]).toEqual({
+      listId: child.listId, taskId: child.id, etag: child.etag, subtaskFingerprint: expect.stringMatching(/^[a-f0-9]{64}$/),
+    });
+    expect(store.getDisplaySnapshot().tasks).toContain(child);
+    expect(service.isDeleted(child.id, list.id)).toBe(false);
   });
 });

@@ -2,9 +2,10 @@ import { accountSender } from '../shared/account';
 import { mapRawTask, mergeTaskUpdates } from './taskUpdates';
 import { t } from '../i18n/i18n';
 import { validSubtaskMove } from '../shared/messages';
+import { subtaskFingerprint } from '../shared/subtaskDeletion';
 import type {
   AllTasksPayload, BackgroundErrorCode, BackgroundRequest, BackgroundResponse, BoardChangeEvent,
-  ListDeletionResult, TagChangeResult, TaskChangeEvent, TaskInsert, TaskPatch,
+  ListDeletionResult, TagChangeResult, TaskChangeEvent, TaskDeleteTarget, TaskInsert, TaskPatch,
 } from '../shared/messages';
 import type { GoogleTaskList, GoogleTaskRaw, TaskItem } from '../shared/types';
 import { type DomBridge, matchesTaskInDomIdSet } from '../integration/DomBridge';
@@ -18,6 +19,14 @@ export class RepositoryError extends Error {
     super(message);
     this.name = 'RepositoryError';
   }
+}
+
+export async function deletionTarget(task: TaskItem): Promise<TaskDeleteTarget> {
+  const { listId, id: taskId, etag } = task;
+  if (!etag) throw new RepositoryError(t('task.delete.conflict'), 'CONFLICT');
+  const target: TaskDeleteTarget = { listId, taskId, etag };
+  if (task.parent) target.subtaskFingerprint = await subtaskFingerprint(listId, task);
+  return target;
 }
 
 export class TaskRepository {
@@ -165,19 +174,14 @@ export class TaskRepository {
     return mapRawTask(moved, listId, current.listTitle, current.starred);
   }
 
-  async deleteTask(listId: string, taskId: string, etag?: string): Promise<void> {
-    await this.write({
-      type: 'DELETE_TASK',
-      listId,
-      taskId,
-      etag,
-    });
-    this.domBridge.cancelPendingStar(taskId);
+  async deleteTask(target: TaskDeleteTarget): Promise<void> {
+    await this.write({ type: 'DELETE_TASK', ...target });
+    this.domBridge.cancelPendingStar(target.taskId);
   }
 
-  async scheduleTaskDelete(listId: string, taskId: string, token: string, etag?: string): Promise<boolean> {
+  async scheduleTaskDelete(target: TaskDeleteTarget, token: string): Promise<boolean> {
     const response = await this.sendMessage<{ deleted: boolean }>({
-      type: 'SCHEDULE_TASK_DELETE', listId, taskId, token, etag,
+      type: 'SCHEDULE_TASK_DELETE', ...target, token,
     });
     if (!response.ok) throw new RepositoryError(response.error, response.code);
     return response.data.deleted;

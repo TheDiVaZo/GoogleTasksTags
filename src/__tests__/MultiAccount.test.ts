@@ -125,7 +125,7 @@ it('retires all senders and drops late replies on A → B → A, even with ident
   const close = bindAccount({ accountId: A, sessionId: 'third' }, () => true, vi.fn());
   finish({ ok: true, data: ['private'] });
   expect(await late).toMatchObject({ ok: false, code: 'ACCOUNT_CHANGED' });
-  expect(await send({ type: 'DELETE_TASK', listId: 'list', taskId: 'task' })).toMatchObject({
+  expect(await send({ type: 'DELETE_TASK', listId: 'list', taskId: 'task', etag: 'version' })).toMatchObject({
     ok: false, code: 'ACCOUNT_CHANGED',
   });
   expect(sendMessage).toHaveBeenCalledTimes(3);

@@ -2,6 +2,7 @@ import { parseAttachmentNotes } from '../domain/AttachmentNotes';
 import { TagParser } from '../domain/TagParser';
 import { t } from '../i18n/i18n';
 import type { TaskPatch } from '../shared/messages';
+import { sameSubtaskForDeletion } from '../shared/subtaskDeletion';
 import type { TaskItem } from '../shared/types';
 import { RepositoryError, type TaskRepository } from './TaskRepository';
 import type { TaskStore } from './TaskStore';
@@ -160,7 +161,7 @@ export class TaskMutationService {
   }
 
   /** Preflight each resource in a multi-step edit before applying the first change. */
-  async verify(task: TaskItem): Promise<TaskItem> {
+  async verify(task: TaskItem, purpose: 'edit' | 'deleteSubtask' = 'edit'): Promise<TaskItem> {
     task = this.baseline(task);
     const entry = this.pending.get(key(task));
     if (entry) {
@@ -170,6 +171,10 @@ export class TaskMutationService {
       task = await batch.promise;
     }
     const latest = await this.repository.getTask(task);
+    if (purpose === 'deleteSubtask') {
+      if (!latest.etag || !sameSubtaskForDeletion(task, latest)) throw conflict();
+      return latest;
+    }
     if (!sameVersion(task, latest)) throw conflict();
     return !task.etag && latest.etag ? { ...task, etag: latest.etag } : task;
   }

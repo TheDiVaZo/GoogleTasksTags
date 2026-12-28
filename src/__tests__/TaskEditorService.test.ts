@@ -412,6 +412,35 @@ describe('saving reordered subtasks', () => {
     return { ...fixture, tasks, ids, rows: fixture.draft.subtasks };
   }
 
+  it('uses the verified versions when siblings were renumbered before saving', async () => {
+    const { draft, rows, service, get, remove, ids } = siblings();
+    for (const row of rows.slice(0, 3)) row.deleted = true;
+    get.mockImplementation(async row => row.parent
+      ? { ...row, position: 'new-' + row.id, etag: row.id + '2', updated: '2026-12-28T10:00:00Z' }
+      : row);
+    await service.save(draft);
+    expect(remove.mock.calls.map(([target]) => [target.taskId, target.etag])).toEqual([
+      ['a', 'a2'], ['b', 'b2'], ['c', 'c2'],
+    ]);
+    expect(ids()).toEqual(['d']);
+    expect(editorChanged(draft)).toBe(false);
+  });
+
+  it('resumes a partially saved deletion without repeating the first successful DELETE', async () => {
+    const { draft, rows, service, get, remove, ids } = siblings();
+    for (const row of rows.slice(0, 3)) row.deleted = true;
+    remove.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new RepositoryError('stale version', 'CONFLICT'));
+    await expect(service.save(draft)).rejects.toMatchObject({
+      name: 'EditorConflictError', message: t('task.delete.subtaskConflict'),
+    });
+    expect(ids()).toEqual(['b', 'c', 'd']);
+    expect(draft.subtasks.filter(row => row.deleted).map(row => row.original?.id)).toEqual(['b', 'c']);
+    get.mockImplementation(async row => row.parent ? { ...row, position: 'new-' + row.id, etag: row.id + '2' } : row);
+    await service.save(draft);
+    expect(remove.mock.calls.map(([target]) => target.etag)).toEqual(['a1', 'b1', 'b2', 'c2']);
+    expect(ids()).toEqual(['d']);
+  });
+
   it.each([
     { from: 3, to: 0, after: undefined, position: '0', expected: ['d', 'a', 'b', 'c'] },
     { from: 0, to: 3, after: 'd', position: 'e', expected: ['b', 'c', 'd', 'a'] },
@@ -449,7 +478,9 @@ describe('saving reordered subtasks', () => {
     await service.save(draft);
     expect(insert.mock.calls[0]?.[4]).toBe('a');
     expect(reposition).toHaveBeenCalledExactlyOnceWith(revised, 'new');
-    expect(remove).toHaveBeenCalledExactlyOnceWith(list.id, 'b', 'b1');
+    expect(remove).toHaveBeenCalledExactlyOnceWith({
+      listId: list.id, taskId: 'b', etag: 'b1', subtaskFingerprint: expect.any(String),
+    });
     expect(ids()).toEqual(['a', 'new', 'd', 'c']);
     expect(editorChanged(draft)).toBe(false);
   });
@@ -557,13 +588,19 @@ describe('TaskEditorService', () => {
     expect(store.getTaskById('l1', 's')?.tags).toEqual([]);
   });
 
-  it('detects a concurrent subtask edit before any destructive action or star click', async () => {
+  it.each([
+    { title: 'Edited elsewhere' }, { notes: 'New notes' }, { parent: 'new parent' },
+    { listId: other.id }, { due: '2026-12-31T00:00:00Z' }, { deadline: '2026-12-31' },
+    { status: 'completed' as const }, { completed: '2026-12-26T14:00:00Z' },
+  ])('detects a concurrent subtask edit before any destructive action or star click (%o)', async change => {
     const { service, draft, get, patch, remove, star } = setup();
     draft.task.starred = true;
     draft.task.title = 'Changed';
     draft.subtasks[0]!.deleted = true;
-    get.mockResolvedValueOnce(parent).mockResolvedValueOnce({ ...child, etag: '"s2"' });
-    await expect(service.save(draft)).rejects.toThrow(EditorConflictError);
+    get.mockResolvedValueOnce(parent).mockResolvedValueOnce({ ...child, etag: '"s2"', ...change });
+    await expect(service.save(draft)).rejects.toMatchObject({
+      name: 'EditorConflictError', message: t('task.delete.subtaskConflict'),
+    });
     expect(star).not.toHaveBeenCalled();
     expect(patch).not.toHaveBeenCalled();
     expect(remove).not.toHaveBeenCalled();
@@ -648,7 +685,9 @@ describe('TaskEditorService', () => {
     expect(store.getTaskById('l1', 's')).toBeUndefined();
     expect(store.getTaskById('l1', 'p')).toEqual(parent);
     await service.save(draft);
-    expect(remove).toHaveBeenCalledExactlyOnceWith('l1', 's', '"s1"');
+    expect(remove).toHaveBeenCalledExactlyOnceWith({
+      listId: 'l1', taskId: 's', etag: '"s1"', subtaskFingerprint: expect.any(String),
+    });
     expect(move).toHaveBeenCalledTimes(2);
     expect(editorChanged(draft)).toBe(false);
   });

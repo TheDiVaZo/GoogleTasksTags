@@ -8,14 +8,21 @@ import type { TaskInsert, TaskPatch } from '../shared/messages';
 import type { GoogleTaskList, TaskItem } from '../shared/types';
 import { TaskMutationService } from './TaskMutationService';
 import { AttachmentService, type UploadProgress } from './AttachmentService';
-import { RepositoryError, type TaskRepository } from './TaskRepository';
+import { deletionTarget, RepositoryError, type TaskRepository } from './TaskRepository';
 import type { TaskStore } from './TaskStore';
 
 export class EditorConflictError extends Error {
-  constructor() {
-    super(t('editor.conflict'));
+  constructor(message = t('editor.conflict')) {
+    super(message);
     this.name = 'EditorConflictError';
   }
+}
+
+function subtaskDeletionFailed(error: unknown): never {
+  if (error instanceof RepositoryError && error.code === 'CONFLICT') {
+    throw new EditorConflictError(t('task.delete.subtaskConflict'));
+  }
+  throw error;
 }
 
 export interface PreparedEdit {
@@ -234,7 +241,9 @@ export class TaskEditorService {
       const rows = mode === 'inserted' ? [] : [task, ...Array.from(touched).filter(child => child.original)];
       for (let i = 0; i < rows.length; i += 4) {
         await Promise.all(rows.slice(i, i + 4).map(async row => {
-          row.original = await this.mutations.verify(row.original!);
+          row.original = row.deleted
+            ? await this.mutations.verify(row.original!, 'deleteSubtask').catch(subtaskDeletionFailed)
+            : await this.mutations.verify(row.original!);
         }));
       }
 
@@ -279,8 +288,9 @@ export class TaskEditorService {
 
       for (const child of children) {
         if (!child.deleted || !child.original) continue;
-        const { listId, id, etag } = child.original;
-        await this.repository.deleteTask(listId, id, etag);
+        const { listId, id } = child.original;
+        const target = await deletionTarget(child.original);
+        await this.repository.deleteTask(target).catch(subtaskDeletionFailed);
         subtasks.splice(subtasks.indexOf(child), 1);
         this.store.removeTask(listId, id);
       }

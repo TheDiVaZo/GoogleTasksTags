@@ -413,7 +413,7 @@ describe('TaskRepository refresh ordering', () => {
     expect(await moving).toMatchObject({ id: moved.id, starred: true });
     expect(cancel).toHaveBeenCalledExactlyOnceWith(task.id);
     expect(queue).toHaveBeenCalledExactlyOnceWith(moved);
-    const deleting = repository.deleteTask(destination.id, moved.id);
+    const deleting = repository.deleteTask({ listId: destination.id, taskId: moved.id, etag: moved.etag });
     writes[1]!({ ok: true, data: { deleted: true } });
     await deleting;
     expect(cancel).toHaveBeenLastCalledWith(moved.id);
@@ -435,7 +435,7 @@ describe('TaskRepository refresh ordering', () => {
   it('starts a fresh read after deletion and keeps it shared when the stale request settles', async () => {
     const { store, repository, reads, writes, respond } = setup();
     const stale = repository.refreshAll();
-    const deleting = repository.deleteTask(list.id, task.id, task.etag);
+    const deleting = repository.deleteTask({ listId: list.id, taskId: task.id, etag: task.etag });
     writes[0]!({ ok: true, data: { deleted: true } });
     await deleting;
     const latest = repository.refreshAll();
@@ -453,7 +453,7 @@ describe('TaskRepository refresh ordering', () => {
   it('keeps the current refresh if a write was rejected', async () => {
     const { store, repository, reads, writes, respond } = setup();
     const pending = repository.refreshAll();
-    const deleting = repository.deleteTask(list.id, task.id, task.etag);
+    const deleting = repository.deleteTask({ listId: list.id, taskId: task.id, etag: task.etag });
     writes[0]!({ ok: false, error: 'Conflict', code: 'CONFLICT' });
     await expect(deleting).rejects.toMatchObject({ code: 'CONFLICT' });
     const shared = repository.refreshAll();

@@ -274,7 +274,9 @@ describe('per-task mutations', () => {
     const deletion = service.deleteTask(parent);
     await vi.advanceTimersByTimeAsync(1);
     expect((await edit).ok).toBe(true);
-    expect(remove).toHaveBeenCalledExactlyOnceWith(parent.listId, parent.id, expect.any(String), 'v2');
+    expect(remove).toHaveBeenCalledExactlyOnceWith({
+      listId: parent.listId, taskId: parent.id, etag: 'v2',
+    }, expect.any(String));
     expect(store.getDisplaySnapshot().tasks).toEqual([other]);
     const unrelated = service.removeTag(other, 'b');
     mutations.flushAll();

@@ -4,6 +4,14 @@ import type { GoogleTaskList, GoogleTaskRaw, TaskStatus } from './types';
 
 export const TASK_DELETE_UNDO_MS = 5_000;
 
+export interface TaskDeleteTarget {
+  listId: string;
+  taskId: string;
+  etag: string;
+  /** Only a subtask is eligible for a conditional retry after sibling changes. */
+  subtaskFingerprint?: string;
+}
+
 /** A missing parent promotes a child to the top level. Only previous may be omitted. */
 export function validSubtaskMove(
   listId: string, taskId: string, parentTaskId: string | undefined, previousTaskId?: string,
@@ -48,7 +56,7 @@ export type BackgroundRequest =
   | { type: 'CHANGE_TAG'; from: string; to: string | null; confirmation?: string }
   | { type: 'RENAME_TASK_LIST'; listId: string; title: string; nextTitle: string }
   | { type: 'DELETE_TASK_LIST'; listId: string; confirmation?: string }
-  | { type: 'SCHEDULE_TASK_DELETE'; listId: string; taskId: string; etag?: string; token: string }
+  | ({ type: 'SCHEDULE_TASK_DELETE'; token: string } & TaskDeleteTarget)
   | { type: 'CANCEL_TASK_DELETE'; token: string }
   | {
       type: 'PATCH_TASK';
@@ -65,12 +73,7 @@ export type BackgroundRequest =
       previousTaskId?: string;
       task: TaskInsert;
     }
-  | {
-      type: 'DELETE_TASK';
-      listId: string;
-      taskId: string;
-      etag?: string;
-    }
+  | ({ type: 'DELETE_TASK' } & TaskDeleteTarget)
   | {
       type: 'MOVE_SUBTASK';
       listId: string;

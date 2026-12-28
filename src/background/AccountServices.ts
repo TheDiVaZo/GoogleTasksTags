@@ -2,7 +2,7 @@ import { t } from '../i18n/i18n';
 import { SettingsSync } from './SettingsSync';
 import { SettingsRepository } from '../settings/SettingsRepository';
 import {
-  validSubtaskMove, type BackgroundRequest, type BackgroundResponse, type BoardChangeEvent, type TaskUpdate,
+  validSubtaskMove, type BackgroundRequest, type BackgroundResponse, type BoardChangeEvent, type TaskDeleteTarget, type TaskUpdate,
 } from '../shared/messages';
 import type { GoogleTaskRaw } from '../shared/types';
 import { AuthError, AccountAuth } from './auth';
@@ -38,9 +38,10 @@ export function createAccountServices(
     await broadcastChanges({ type: 'TASKS_PATCHED', changed: [update] }, senderTabId);
   }
 
-  function deleteTask(listId: string, taskId: string, etag?: string, senderTabId?: number): Promise<void> {
+  function deleteTask(target: TaskDeleteTarget, senderTabId?: number): Promise<void> {
+    const { listId, taskId } = target;
     return deletions.run(listId, async () => {
-      await apiClient.deleteTask(listId, taskId, etag);
+      await apiClient.deleteTask(target);
       tagManager.recordDeletion(listId, taskId);
       void broadcastChanges({ type: 'TASK_DELETED', listId, taskId }, senderTabId);
     });
@@ -128,12 +129,11 @@ export function createAccountServices(
           return { ok: true, data: moved };
         }
         case 'DELETE_TASK': {
-          await deleteTask(message.listId, message.taskId, message.etag, senderTabId);
+          await deleteTask(message, senderTabId);
           return { ok: true, data: { deleted: true } };
         }
         case 'SCHEDULE_TASK_DELETE': {
-          const deleted = await deletions.schedule(message.token, () =>
-            deleteTask(message.listId, message.taskId, message.etag, senderTabId));
+          const deleted = await deletions.schedule(message.token, () => deleteTask(message, senderTabId));
           return { ok: true, data: { deleted } };
         }
         case 'CANCEL_TASK_DELETE':
