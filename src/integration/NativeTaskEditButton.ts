@@ -108,8 +108,8 @@ export class NativeTaskActionButtons {
     if (header && !header.querySelector(selector)) header.appendChild(node);
   }
 
-  clear(): void {
-    for (const button of document.querySelectorAll<HTMLElement>(this.selector)) {
+  clear(root: ParentNode = document): void {
+    for (const button of root.querySelectorAll<HTMLElement>(this.selector)) {
       this.owners.delete(button);
       button.remove();
     }

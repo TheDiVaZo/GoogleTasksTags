@@ -132,6 +132,7 @@ class GoogleTasksTagsApp {
       },
       getFallbackTagsByTaskId: (taskId) => this.store.getTaskTagsById(taskId),
       getAvailableTags: () => this.getKnownTags(),
+      getStoredParentId: lookup => this.store.findNativeTaskById(lookup)?.parent,
       onEdit: (lookup, trigger, target) => this.handleNativeTask(lookup, trigger, target ?? 'task'),
       onDelete: (lookup, trigger) => this.handleNativeTask(lookup, trigger, 'delete'),
       isDeleted: (id, listId) => this.deletions.isDeleted(id, listId),
@@ -607,13 +608,23 @@ class GoogleTasksTagsApp {
     if (this.pendingNativeEdit) return;
     this.pendingNativeEdit = trigger;
     try {
-      const resolveTarget = () => {
-        const row = this.store.findNativeTaskById(lookup);
-        return action === 'parent' && row ? this.store.getParentTask(row) : row;
+      // The trigger belongs to the child. Google can omit that row from a
+      // subsequent list response after moving it to the completed section.
+      const resolveTarget = (row = this.store.findNativeTaskById(lookup)) => {
+        if (action !== 'parent') return row;
+        if (row?.parent) return this.store.getParentTask(row);
+        const link = this.nativeTagRenderer.parentLookup(lookup);
+        const parent = link && this.store.findNativeTaskById(link);
+        if (parent && !parent.parent && !this.store.isPendingDelete(parent)) return parent;
       };
-      let task = resolveTarget();
-      if (!task || (action === 'delete' && this.nativeChangedWhileAway)) {
+      const source = this.store.findNativeTaskById(lookup);
+      let task = resolveTarget(source);
+      // The DOM changes before the debounced observer runs. Don't open a
+      // stale checkbox or allow an edit against its pre-completion ETag.
+      const statusChanged = source?.parent && this.nativeTagRenderer.completionChanged(trigger, source);
+      if (!task || statusChanged || (action === 'delete' && this.nativeChangedWhileAway)) {
         if (!await this.refreshForNativeAction()) return;
+        if (statusChanged) await this.repository.reconcileNativeCompletion(source);
         task = resolveTarget();
       }
       // Google can reuse a card or switch boards while the user signs in.

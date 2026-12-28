@@ -17,6 +17,22 @@ function fixture(...responses: Response[]) {
 }
 
 describe('Google Tasks list requests', () => {
+  it('requests web completions on every page without adding archived or deleted rows to boards', async () => {
+    const child = { id: 'child', parent: 'parent', status: 'completed' };
+    const { api, requests } = fixture(
+      Response.json({ items: [{ ...child, id: 'archived', hidden: true }], nextPageToken: 'more' }),
+      Response.json({ items: [child, { ...child, id: 'removed', deleted: true }] }),
+    );
+    expect(await api.listTasks('list')).toEqual([child]);
+    expect(requests).toHaveLength(2);
+    for (const request of requests) {
+      const { searchParams } = new URL(request.url);
+      expect(searchParams.get('showCompleted')).toBe('true');
+      expect(searchParams.get('showHidden')).toBe('true');
+      expect(searchParams.has('fields')).toBe(false);
+    }
+  });
+
   it('never sends a second write when the replacement token after a 401 belongs to another account', async () => {
     const id = '111111111111111111111';
     const getAuthToken = vi.fn().mockResolvedValueOnce({ token: 'old' }).mockResolvedValueOnce({ token: 'other' });

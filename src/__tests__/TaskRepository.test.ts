@@ -35,6 +35,49 @@ function setup() {
 describe('TaskRepository refresh ordering', () => {
   afterEach(() => vi.unstubAllGlobals());
 
+  it('recovers a native completion missing from the list only from a confirmed individual read', async () => {
+    const { store, repository, requests, writes } = setup();
+    const parent = mapRawTask(task, list.id, list.title, false);
+    const raw = { ...task, id: 'child', parent: task.id };
+    const source = mapRawTask(raw, list.id, list.title, false);
+    store.replaceAll([list], [parent]);
+    const pending = repository.reconcileNativeCompletion(source);
+    expect(requests[0]).toMatchObject({ type: 'GET_TASK', listId: list.id, taskId: raw.id });
+    expect(store.getSnapshot().tasks).toEqual([parent]);
+    const done = { ...raw, status: 'completed', etag: '"v2"' };
+    writes[0]!({ ok: true, data: done });
+    await pending;
+    expect(store.getTaskById(list.id, raw.id)).toMatchObject(done);
+    await repository.reconcileNativeCompletion(source);
+    expect(requests).toHaveLength(1);
+  });
+
+  it.each([{ hidden: true }, { deleted: true }, { parent: 'other' }, { id: 'other' }])(
+    'does not restore an inaccessible or mismatched subtask from a native shortcut (%o)', async change => {
+      const { store, repository, writes } = setup();
+      const parent = mapRawTask(task, list.id, list.title, false);
+      const raw = { ...task, id: 'child', parent: task.id };
+      store.replaceAll([list], [parent]);
+      const pending = repository.reconcileNativeCompletion(mapRawTask(raw, list.id, list.title, false));
+      writes[0]!({ ok: true, data: { ...raw, status: 'completed', ...change } });
+      await pending;
+      expect(store.getSnapshot().tasks).toEqual([parent]);
+    },
+  );
+
+  it('does not replace a concurrent edit while checking a native completion', async () => {
+    const { store, repository, writes } = setup();
+    const parent = mapRawTask(task, list.id, list.title, false);
+    const raw = { ...task, id: 'child', parent: task.id };
+    const child = mapRawTask(raw, list.id, list.title, false);
+    store.replaceAll([list], [parent, child]);
+    const pending = repository.reconcileNativeCompletion(child);
+    store.patchTaskLocal(list.id, child.id, { title: 'Newer' });
+    writes[0]!({ ok: true, data: { ...raw, status: 'completed' } });
+    await pending;
+    expect(store.getTaskById(list.id, child.id)?.title).toBe('Newer');
+  });
+
   it('only updates Google list labels and visibility after a confirmed change', async () => {
     const { store, repository, writes, onListChange } = setup();
     store.replaceAll([list], []);

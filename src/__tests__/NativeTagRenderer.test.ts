@@ -290,6 +290,24 @@ describe('native task editor', () => {
     expect(card.classList.toggle).toHaveBeenLastCalledWith('gtt-native-task-hidden', true);
   });
 
+  it.each(['', 'parent'])('leaves only Google delete on completion and restores quick delete on undo (parent %s)', parentId => {
+    const dom = setup(vi.fn(), { onDelete: vi.fn() });
+    const { card, renderer, header, pencil, trash, notify } = dom;
+    card.parentId = parentId;
+    card.classList.contains = name => name === 'meoBpd';
+    renderer.refreshLocale();
+    expect(trash.parentNode).toBeNull();
+    notify([{ ...dom.removed, target: header, removedNodes: [trash] }]);
+    expect(card.querySelectorAll(NATIVE_DELETE)).toHaveLength(0);
+    expect(pencil.parentNode).toBe(header);
+    if (parentId) expect(dom.openParent.parentNode).toBe(header);
+
+    card.classList.contains = () => false;
+    renderer.refreshLocale();
+    expect(card.querySelectorAll(NATIVE_DELETE)).toHaveLength(1);
+    expect(dom.trash.title).toBe(t(parentId ? 'task.delete.subtask' : 'task.delete.task'));
+  });
+
   it('opens the current task only once and uses its new ID and label after recycling as a subtask', async () => {
     const edit = vi.fn(async () => {});
     const { pencil, card, renderer } = setup(edit);
@@ -339,6 +357,82 @@ describe('native task editor', () => {
     expect(openParent.parentNode).toBeNull();
     expect(pencil.parentNode).toBe(header);
     expect(trash.parentNode).toBe(header);
+  });
+
+  it('keeps the parent shortcut when Google moves a subtask to the flat completed section', () => {
+    vi.stubGlobal('CSS', {});
+    const syncBoard = vi.spyOn(NativeBoard.prototype, 'sync');
+    const edit = vi.fn(async () => {});
+    const getStoredParentId = vi.fn(({ domTaskId, domListId }) =>
+      domTaskId === 'child' && domListId === 'list' ? 'a' : undefined);
+    const dom = setup(edit, {
+      getStoredParentId, onDelete: vi.fn(),
+      board: {
+        id: 'native', getSettings: defaultBoardSettings, getQuery: () => '', getTags: () => [], getLists: () => [],
+        onQueryChange: vi.fn(), onApply: vi.fn(),
+      },
+    });
+    const { card, renderer, header, pencil, trash } = dom;
+    card.dataset.taskId = 'child';
+    card.parentId = 'a';
+    renderer.refreshLocale();
+    expect(getStoredParentId).not.toHaveBeenCalled();
+
+    card.parentId = '';
+    card.classList.contains = name => name === 'meoBpd';
+    renderer.refreshLocale();
+    const { openParent } = dom;
+    expect(openParent.parentNode).toBe(header);
+    expect(pencil.title).toBe(t('editor.editSubtask'));
+    expect(trash.parentNode).toBeNull();
+    expect(card.querySelectorAll(NATIVE_DELETE)).toHaveLength(0);
+    expect(syncBoard.mock.calls.at(-1)?.[1].values().next().value?.[0]).toMatchObject({
+      id: 'child', completed: true,
+    });
+    openParent.dispatchEvent(new Event('click'));
+    expect(edit).toHaveBeenCalledWith({ domTaskId: 'child', domListId: 'list' }, openParent, 'parent');
+
+    getStoredParentId.mockReturnValue(undefined);
+    renderer.refreshLocale();
+    expect(openParent.parentNode).toBe(header);
+    expect(renderer.parentLookup({ domTaskId: 'child', domListId: 'list' }))
+      .toEqual({ domTaskId: 'a', domListId: 'list' });
+    expect(renderer.parentLookup({ domTaskId: 'child', domListId: 'other' })).toBeUndefined();
+    card.dataset.taskId = 'completed-parent';
+    renderer.refreshLocale();
+    expect(openParent.parentNode).toBeNull();
+    expect(pencil.title).toBe(t('editor.editTask'));
+  });
+
+  it('adds the completed subtask shortcut when the initial snapshot arrives after the native card', () => {
+    const getStoredParentId = vi.fn<NonNullable<NativeTagRendererOptions['getStoredParentId']>>();
+    const dom = setup(vi.fn(), { getStoredParentId });
+    dom.card.classList.contains = name => name === 'meoBpd';
+    dom.renderer.refreshLocale();
+    expect(dom.openParent).toBeUndefined();
+    getStoredParentId.mockReturnValue('parent');
+    dom.renderer.refreshLocale();
+    expect(dom.openParent.parentNode).toBe(dom.header);
+  });
+
+  it('remembers the native relationship through repeated toggles, clearing it on promotion', () => {
+    const dom = setup(vi.fn());
+    const { card, renderer } = dom;
+    const lookup = { domTaskId: 'a', domListId: 'list' };
+    for (const id of ['first', 'second']) {
+      card.classList.contains = () => false;
+      card.parentId = id;
+      renderer.refreshLocale();
+      card.classList.contains = name => name === 'meoBpd';
+      card.parentId = '';
+      renderer.refreshLocale();
+      expect(dom.openParent.parentNode).toBe(dom.header);
+      expect(renderer.parentLookup(lookup)).toEqual({ domTaskId: id, domListId: 'list' });
+    }
+    card.classList.contains = () => false;
+    renderer.refreshLocale();
+    expect(renderer.parentLookup(lookup)).toBeUndefined();
+    expect(dom.openParent.parentNode).toBeNull();
   });
 
   it('recovers both subtask editor actions independently and clears them with the editor setting', () => {

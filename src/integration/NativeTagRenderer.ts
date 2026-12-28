@@ -74,6 +74,10 @@ interface PendingTagOverride {
   expiresAt: number;
 }
 
+function nativeKey(listId: string, taskId: string): string {
+  return JSON.stringify([listId, taskId]);
+}
+
 function isOwnTagNode(node: Node): boolean {
   // A cloned or relocated lists toolbar must trigger reconciliation even on its own.
   return (
@@ -126,6 +130,7 @@ export interface NativeTagRendererSettings {
 
 export interface NativeTagRendererOptions {
   board?: BoardToolbarOptions;
+  getStoredParentId?: (lookup: NativeTaskLookup) => string | undefined;
   onEdit?: NativeEditHandler;
   onDelete?: NativeEditHandler;
   isDeleted?: (domTaskId: string, domListId?: string) => boolean;
@@ -168,6 +173,8 @@ export class NativeTagRenderer {
   };
   private lastDomTagsSignature = '';
   private readonly tagOwners = new WeakMap<HTMLElement, { taskEl: HTMLElement; taskId: string }>();
+  private readonly nativeParents = new Map<string, string>();
+  private readonly cardCompletion = new WeakMap<HTMLElement, boolean>();
   private readonly pendingTagOverrides = new Map<string, PendingTagOverride>();
   private readonly staleNativeTags = new Map<string, Set<string>>();
 
@@ -237,7 +244,8 @@ export class NativeTagRenderer {
           // Ignore control updates but reconcile a replaced heading or search bar.
           if (mutation.type !== 'childList' || (target !== toolbar && target?.parentElement !== toolbar)) continue;
         }
-        // Ignore frequent style changes within tasks. Only board visibility affects the toolbar.
+        // Google can toggle completion on the same card before replacing its
+        // header. Ignore hover/focus classes without missing that transition.
         if (
           target &&
           mutation.attributeName &&
@@ -245,6 +253,10 @@ export class NativeTagRenderer {
           !target.matches(BOARD_PARTS) &&
           !target.querySelector(BOARD_PARTS)
         ) {
+          if (mutation.attributeName === 'class' && target instanceof HTMLElement) {
+            const previous = this.cardCompletion.get(target);
+            if (previous !== undefined && previous !== this.isCompletedTaskElement(target)) this.scheduleSync();
+          }
           continue;
         }
         if (
@@ -319,6 +331,7 @@ export class NativeTagRenderer {
     closeActiveTagPicker();
     this.pendingTagOverrides.clear();
     this.staleNativeTags.clear();
+    this.nativeParents.clear();
     this.lastDomTagsSignature = '';
     document
       .querySelectorAll(
@@ -445,10 +458,7 @@ export class NativeTagRenderer {
       if (taskEl.parentElement?.closest('[data-task-id]')) {
         continue;
       }
-      const isSubtask = this.isSubtaskElement(taskEl);
-      if (this.settings.showNativeTaskEditor) this.editButtons?.sync(taskEl, isSubtask);
-      if (this.settings.showNativeQuickDelete !== false) this.deleteButtons?.sync(taskEl, isSubtask);
-      if (isSubtask) {
+      if (this.isSubtaskElement(taskEl)) {
         subtasks.push(taskEl);
       } else {
         parentTasks.push(taskEl);
@@ -464,7 +474,14 @@ export class NativeTagRenderer {
     for (const taskEl of parentTasks) {
       const taskId = taskEl.getAttribute('data-task-id')?.trim() ?? '';
       const column = taskEl.closest<HTMLElement>(NATIVE_COLUMN);
-      if (this.options.isDeleted?.(taskId, column?.dataset.taskListId)) {
+      const isCompleted = this.isCompletedTaskElement(taskEl);
+      // Google flattens completed subtasks and drops data-parent-task-id. Recover
+      // their actions only, keeping each row in the native completed section.
+      const domListId = column?.dataset.taskListId;
+      const completedSubtask = !!taskId && !!domListId &&
+        this.trackCompletedParent(taskId, domListId, isCompleted);
+      this.syncTaskActions(taskEl, completedSubtask, isCompleted);
+      if (this.options.isDeleted?.(taskId, domListId)) {
         this.setTaskHidden(taskEl, true);
         continue;
       }
@@ -474,9 +491,10 @@ export class NativeTagRenderer {
         closeActiveTagPicker();
       }
 
-      const { tags, rawNotes } = this.resolveTagsForElement(taskEl, taskId);
+      const { tags, rawNotes } = completedSubtask
+        ? { tags: [], rawNotes: this.extractDescriptionText(taskEl) }
+        : this.resolveTagsForElement(taskEl, taskId);
       this.syncCardDetails(taskEl, taskId, tags, rawNotes);
-      const isCompleted = this.isCompletedTaskElement(taskEl);
 
       if (tags.length > 0 && (this.options.includeInCatalog?.(taskId) ?? true)) {
         const increment = isCompleted ? 0 : 1;
@@ -509,10 +527,13 @@ export class NativeTagRenderer {
     }
 
     for (const subtaskEl of subtasks) {
+      const isCompleted = this.isCompletedTaskElement(subtaskEl);
+      this.syncTaskActions(subtaskEl, true, isCompleted);
       const parentId = subtaskEl.getAttribute('data-parent-task-id')?.trim() ?? '';
       const id = subtaskEl.dataset.taskId;
       const column = subtaskEl.closest<HTMLElement>(NATIVE_COLUMN);
       const listId = column?.dataset.taskListId;
+      if (parentId && id && listId) this.nativeParents.set(nativeKey(listId, id), parentId);
       if ((parentId && this.options.isDeleted?.(parentId, listId)) || (id && this.options.isDeleted?.(id, listId))) {
         this.setTaskHidden(subtaskEl, true);
         continue;
@@ -527,7 +548,7 @@ export class NativeTagRenderer {
           parentId,
           notes: rawNotes,
           tags: [],
-          completed: this.isCompletedTaskElement(subtaskEl),
+          completed: isCompleted,
           editing: this.isActivelyEditingTask(subtaskEl),
           hidden,
         });
@@ -551,6 +572,39 @@ export class NativeTagRenderer {
         this.options.onDomTagsChange(domTagCounts);
       }
     }
+  }
+
+  // Google replaces the DOM card on every completion and undo. Retain only
+  // IDs for navigation, never an old task or a version usable for writing.
+  private trackCompletedParent(domTaskId: string, domListId: string, completed: boolean): boolean {
+    const key = nativeKey(domListId, domTaskId);
+    if (!completed) {
+      this.nativeParents.delete(key);
+      return false;
+    }
+    const parent = this.options.getStoredParentId?.({ domTaskId, domListId });
+    if (parent) this.nativeParents.set(key, parent);
+    return this.nativeParents.has(key);
+  }
+
+  parentLookup({ domTaskId, domListId }: NativeTaskLookup): NativeTaskLookup | undefined {
+    if (!domListId) return;
+    const parent = this.nativeParents.get(nativeKey(domListId, domTaskId));
+    if (parent) return { domTaskId: parent, domListId };
+  }
+
+  completionChanged(trigger: HTMLElement, task: TaskItem): boolean {
+    const card = trigger.closest<HTMLElement>('[data-task-id]');
+    return !!card && this.isCompletedTaskElement(card) !== (task.status === 'completed');
+  }
+
+  private syncTaskActions(taskEl: HTMLElement, isSubtask: boolean, completed: boolean): void {
+    this.cardCompletion.set(taskEl, completed);
+    if (this.settings.showNativeTaskEditor) this.editButtons?.sync(taskEl, isSubtask);
+    if (this.settings.showNativeQuickDelete === false) return;
+    // Google supplies its own trash button once a task is completed.
+    if (completed) this.deleteButtons?.clear(taskEl);
+    else this.deleteButtons?.sync(taskEl, isSubtask);
   }
 
   private collectBoardRow(
@@ -626,8 +680,9 @@ export class NativeTagRenderer {
   private syncCardDetails(
     taskEl: HTMLElement, taskId: string, tags: string[], rawNotes: string, detached?: HTMLElement,
   ): void {
-    const column = taskEl.closest(NATIVE_COLUMN);
-    const showTags = !this.isSubtaskElement(taskEl) &&
+    const column = taskEl.closest<HTMLElement>(NATIVE_COLUMN);
+    const listId = column?.dataset.taskListId;
+    const showTags = !this.isSubtaskElement(taskEl) && !(listId && this.nativeParents.has(nativeKey(listId, taskId))) &&
       (column ? this.settings.showNativeTags : this.settings.showStarredTags);
     // A confirmed API edit can reach the store before Google's own view repaints.
     const count = column && taskId && this.settings.showNativeTaskEditor && this.options.onEdit

@@ -97,6 +97,22 @@ export class TaskRepository {
     return mapRawTask(response.data, task.listId, task.listTitle, task.starred);
   }
 
+  /** After a native toggle the list response can lag behind the individual
+   * task. Only a fresh, matching resource may fill in the missing child. */
+  async reconcileNativeCompletion(source: TaskItem): Promise<void> {
+    const { listId, id, parent } = source;
+    if (!parent || this.store.isPendingDelete(source)) return;
+    const current = this.store.getTaskById(listId, id);
+    if (current?.parent && (current.parent !== parent || current.status !== source.status)) return;
+    const owner = this.store.getTopLevelTask(listId, parent);
+    if (!owner) return;
+    const latest = await this.getTask(source).catch(() => undefined);
+    if (!latest || latest.id !== id || latest.parent !== parent || latest.status === source.status) return;
+    if (this.store.getTopLevelTask(listId, parent) !== owner ||
+        this.store.getTaskById(listId, id) !== current || this.store.isPendingDelete(source)) return;
+    this.store.upsertTask({ ...latest, listTitle: owner.listTitle });
+  }
+
   async patchTask(
     listId: string,
     listTitle: string,

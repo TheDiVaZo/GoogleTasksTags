@@ -152,7 +152,9 @@ export class GoogleTasksApiClient {
       const params = new URLSearchParams({
         maxResults: '100',
         showCompleted: 'true',
-        showHidden: String(includeArchived),
+        // Google requires both flags for completions made in its web and mobile
+        // clients. Filter actually archived items by item.hidden below.
+        showHidden: 'true',
         showDeleted: 'false',
       });
       if (includeArchived) {
