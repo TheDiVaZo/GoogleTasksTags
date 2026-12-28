@@ -23,7 +23,7 @@
 
       <main class="doc-card">
         <h1>Privacy Policy</h1>
-        <p class="meta">Effective December 26, 2026</p>
+        <p class="meta">Effective December 28, 2026</p>
 
         <p>
           <strong>TaskTags Extension</strong> adds a task and subtask editor, attachments, tag
@@ -91,16 +91,24 @@
         </p>
         <p>
           By default, TaskTags adds edit and quick delete buttons to task and subtask cards in
-          Google’s All Tasks view. To match a card to Google Tasks API data, TaskTags reads
-          task and list IDs from the page. It may ask you to sign in and refresh that data.
-          You can hide these buttons separately under <strong>Tabs → All Tasks</strong>.
+          Google’s All Tasks view. Completed cards keep Google’s own delete button. To match
+          a card to Google Tasks API data and open a subtask’s parent, TaskTags reads task and
+          list IDs from the page and keeps parent links in tab memory. It may ask you to sign in
+          and refresh that data. You can hide the extension’s buttons under <strong>Tabs → All Tasks</strong>.
         </p>
         <p>
           Quick delete hides a task and its subtasks immediately on your boards in the current
-          tab. Select <strong>Undo</strong> within five seconds to cancel the deletion before
+          tab. Select <strong>Undo</strong> within five seconds to cancel each deletion before
           TaskTags sends it to Google. The background worker holds the IDs, version
           identifier, timer, and cancellation token in memory. Closing the tab does not cancel
-          a scheduled deletion. This delay applies only to the trash button on a card.
+          a scheduled deletion. This delay applies only to the extension’s trash button on a card.
+        </p>
+        <p>
+          For subtask deletions from a card or the editor, TaskTags temporarily keeps a hash of
+          the list, task and parent IDs, title, raw notes, dates and completion status in memory.
+          If Google reports a version conflict, TaskTags can read the subtask again and retry the
+          deletion once when these values still match. The hash stays on your device and is
+          discarded after the operation.
         </p>
         <p>
           List column buttons use the Google Tasks API to rename or delete lists. Pressing Enter

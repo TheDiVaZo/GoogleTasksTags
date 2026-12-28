@@ -1,6 +1,6 @@
 # Privacy Policy — TaskTags Extension
 
-**Effective December 26, 2026**
+**Effective December 28, 2026**
 
 **TaskTags Extension** adds a task and subtask editor, attachments, tag management, grouping, counters, search, filtering, and sorting to Google Tasks in Chrome (`https://tasks.google.com/` and the full-screen Google Tasks view inside Google Calendar).
 
@@ -20,9 +20,11 @@ File uploads require separate consent for `https://www.googleapis.com/auth/drive
 
 On TaskTags boards, **Add task** opens a draft with editable defaults from the board, column, and your list preference. When you choose **Create**, TaskTags sends the new task to the Google Tasks API for the selected list. It then uses the returned task ID to create any subtasks. If a later operation fails, Google retains the items already created.
 
-By default, TaskTags adds edit and quick delete buttons to task and subtask cards in Google’s All Tasks view. To match a card to Google Tasks API data, TaskTags reads task and list IDs from the page. It may ask you to sign in and refresh that data. You can hide these buttons separately under **Tabs → All Tasks**.
+By default, TaskTags adds edit and quick delete buttons to task and subtask cards in Google’s All Tasks view. Completed cards keep Google’s own delete button. To match a card to Google Tasks API data and open a subtask’s parent, TaskTags reads task and list IDs from the page and keeps parent links in tab memory. It may ask you to sign in and refresh that data. You can hide the extension’s buttons under **Tabs → All Tasks**.
 
-Quick delete hides a task and its subtasks immediately on your boards in the current tab. Select **Undo** within five seconds to cancel the deletion before TaskTags sends it to Google. The background worker holds the IDs, version identifier, timer, and cancellation token in memory. Closing the tab does not cancel a scheduled deletion. This delay applies only to the trash button on a card.
+Quick delete hides a task and its subtasks immediately on your boards in the current tab. Select **Undo** within five seconds to cancel each deletion before TaskTags sends it to Google. The background worker holds the IDs, version identifier, timer, and cancellation token in memory. Closing the tab does not cancel a scheduled deletion. This delay applies only to the extension’s trash button on a card.
+
+For subtask deletions from a card or the editor, TaskTags temporarily keeps a hash of the list, task and parent IDs, title, raw notes, dates and completion status in memory. If Google reports a version conflict, TaskTags can read the subtask again and retry the deletion once when these values still match. The hash stays on your device and is discarded after the operation.
 
 List column buttons use the Google Tasks API to rename or delete lists. Pressing Enter or leaving the name field saves a rename. In All Tasks, TaskTags reads list IDs, names, and permissions from the page. It looks up Google’s default list to protect it from deletion. While Google refreshes the page, TaskTags keeps confirmed changes in tab memory to display the new name or hide a deleted list in the board and sidebar.
 
