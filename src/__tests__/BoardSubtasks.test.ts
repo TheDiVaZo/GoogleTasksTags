@@ -3,8 +3,10 @@ import { TaskMutationService } from '../data/TaskMutationService';
 import { RepositoryError, TaskRepository } from '../data/TaskRepository';
 import { TaskService } from '../data/TaskService';
 import { TaskStore } from '../data/TaskStore';
+import { defaultBoardSettings } from '../domain/BoardView';
 import { DomBridge } from '../integration/DomBridge';
 import type { TaskItem } from '../shared/types';
+import { SubtaskFolds } from '../ui/SubtaskFolds';
 
 const parent: TaskItem = {
   id: 'p', listId: 'l', listTitle: 'Home', title: 'Plan', status: 'needsAction', etag: 'v1',
@@ -154,5 +156,44 @@ describe('moving subtasks on a board', () => {
     expect(patch).toHaveBeenCalledWith('l', 'Home', 'a', expect.objectContaining({ status: 'completed' }), 'v2');
     expect(order()).toBe('bca');
     expect(node().subtasks[2]?.status).toBe('completed');
+  });
+});
+
+describe('board subtask visibility', () => {
+  it('shares a fold across tag columns and keeps boards, lists and parent IDs independent', () => {
+    const folds = new SubtaskFolds();
+    const first = vi.fn(), second = vi.fn(), other = vi.fn();
+    const toggle = folds.bind(parent, false, first);
+    folds.bind({ ...parent }, false, second);
+    folds.bind({ ...parent, listId: 'other' }, false, other);
+    folds.bind({ ...parent, id: 'other' }, false, other);
+    toggle(false);
+    expect(first).toHaveBeenLastCalledWith(false);
+    expect(second).toHaveBeenLastCalledWith(false);
+    expect(other.mock.calls).toEqual([[true], [true]]);
+    folds.beginRender('', defaultBoardSettings().filters);
+    folds.bind(parent, false, other);
+    expect(other).toHaveBeenLastCalledWith(false);
+    new SubtaskFolds().bind(parent, false, other);
+    expect(other).toHaveBeenLastCalledWith(true);
+  });
+
+  it('temporarily reveals search matches and remembers manual overrides until the query changes', () => {
+    const folds = new SubtaskFolds();
+    const show = vi.fn();
+    function render(query: string) {
+      folds.beginRender(query, defaultBoardSettings().filters);
+      return folds.bind(parent, !!query, show);
+    }
+    render('')(false);
+    const hide = render('draft');
+    expect(show).toHaveBeenLastCalledWith(true);
+    hide(false);
+    render('draft');
+    expect(show).toHaveBeenLastCalledWith(false);
+    render('updated');
+    expect(show).toHaveBeenLastCalledWith(true);
+    render('');
+    expect(show).toHaveBeenLastCalledWith(false);
   });
 });

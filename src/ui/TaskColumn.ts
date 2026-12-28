@@ -3,6 +3,7 @@ import type { SortGroup } from '../domain/BoardSorting';
 import { t } from '../i18n/i18n';
 import type { GoogleTaskList, TaskActionCapabilities, TaskTreeNode } from '../shared/types';
 import { TaskCard, type TaskEditHandler } from './TaskCard';
+import type { SubtaskFolds } from './SubtaskFolds';
 import { createGrip } from './tabReorder';
 import { columnActions } from './ColumnActions';
 import type { ColumnTarget } from './ColumnManager';
@@ -17,6 +18,7 @@ export interface TaskColumnProps {
   nodes: readonly TaskTreeNode[];
   groups?: readonly SortGroup[];
   expandedSubtasks: ReadonlySet<TaskTreeNode>;
+  subtaskFolds: SubtaskFolds;
   collapsedGroups: Set<string>;
   capabilities: TaskActionCapabilities;
   highlightQuery?: string;
@@ -120,6 +122,7 @@ export class TaskColumn {
           capabilities,
           highlightQuery,
           forceExpandSubtasks: expandedSubtasks.has(node),
+          subtaskFolds: this.props.subtaskFolds,
           showListBadge,
           showListBadgeIcon,
           showTags: this.props.showTags,

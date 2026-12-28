@@ -9,6 +9,7 @@ import { t } from '../i18n/i18n';
 import { V1_TASK_CAPABILITIES, type TaskTreeNode } from '../shared/types';
 import { BoardToolbar, type BoardToolbarOptions } from './BoardToolbar';
 import { BoardScroll } from './BoardScroll';
+import { SubtaskFolds } from './SubtaskFolds';
 import { Icons } from './icons';
 import type { ColumnTarget } from './ColumnManager';
 import type { TaskEditHandler } from './TaskCard';
@@ -57,6 +58,7 @@ export class TaskBoardView {
   private lastGrouping?: BoardGrouping;
   // Each view survives tab switches. Collapse choices never enter saved board settings.
   private readonly collapsedGroups = new Set<string>();
+  private readonly subtaskFolds = new SubtaskFolds();
   private controls: BoardToolbar;
   private display: BoardDisplay;
 
@@ -159,6 +161,7 @@ export class TaskBoardView {
     const settings = board.getSettings();
     const tree = store.getTaskTree(settings.showHiddenTasks);
     const query = board.getQuery();
+    this.subtaskFolds.beginRender(query, settings.filters);
     const resetScroll = this.lastQuery !== query || this.lastGrouping !== this.display.grouping;
     this.lastQuery = query;
     this.lastGrouping = this.display.grouping;
@@ -205,6 +208,7 @@ export class TaskBoardView {
         // In a tag column the sort key contains just the other tags on each task.
         ...sortColumn(nodes, settings, tag),
         expandedSubtasks: expanded,
+        subtaskFolds: this.subtaskFolds,
         collapsedGroups: this.collapsedGroups,
         highlightQuery: query,
         capabilities: { ...V1_TASK_CAPABILITIES, canDelete: this.display.showQuickDelete },

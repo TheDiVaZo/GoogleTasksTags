@@ -16,6 +16,9 @@ import { renderHighlightedText } from './highlight';
 import { Icons } from './icons';
 import { openListPickerPopup } from './ListPicker';
 import { openTagPickerPopup } from './TagPicker';
+import type { SubtaskFolds } from './SubtaskFolds';
+
+let nextSubtaskList = 0;
 
 export type TaskEditHandler = (task: TaskItem, trigger: HTMLButtonElement, target?: TaskEditTarget) => void;
 
@@ -25,6 +28,7 @@ export interface TaskCardProps {
   capabilities: TaskActionCapabilities;
   highlightQuery: string;
   forceExpandSubtasks: boolean;
+  subtaskFolds: SubtaskFolds;
   showListBadge: boolean;
   showListBadgeIcon?: boolean;
   showTags: boolean;
@@ -55,11 +59,14 @@ export class TaskCard {
 
     const subtaskFormSlot = document.createElement('div');
     subtaskFormSlot.className = 'gtt-subtask-form-slot';
+    const toggle = node.subtasks.length ? document.createElement('button') : undefined;
+    let expand: (() => void) | undefined;
 
     const parentRow = this.renderTaskRow(
       node.task,
       false,
       () => {
+        expand?.();
         this.toggleAddSubtaskForm(subtaskFormSlot, node.task);
       },
       (triggerBtn, metaRow) => {
@@ -68,24 +75,42 @@ export class TaskCard {
       (triggerBtn, metaRow) => {
         this.toggleListPicker(card, metaRow, triggerBtn, node.task);
       },
+      toggle,
     );
     card.appendChild(parentRow);
     card.appendChild(subtaskFormSlot);
 
-    if (node.subtasks.length > 0) {
-      const subtasksList = document.createElement('div');
-      subtasksList.className = 'gtt-subtasks-list';
-      if (this.props.forceExpandSubtasks) {
-        subtasksList.dataset.gttExpanded = 'true';
-      }
-
-      for (const subtask of node.subtasks) {
-        subtasksList.appendChild(this.renderTaskRow(subtask, true));
-      }
-      card.appendChild(subtasksList);
-    }
-
+    if (toggle) expand = this.appendSubtasks(card, toggle);
     return card;
+  }
+
+  private appendSubtasks(card: HTMLElement, toggle: HTMLButtonElement): () => void {
+    const { node, forceExpandSubtasks, subtaskFolds } = this.props;
+    const list = document.createElement('div');
+    list.className = 'gtt-subtasks-list';
+    list.id = 'gtt-subtasks-' + ++nextSubtaskList;
+    card.appendChild(list);
+    const total = node.subtasks.length;
+    const done = node.subtasks.filter(child => child.status === 'completed').length;
+    toggle.type = 'button';
+    toggle.className = 'gtt-subtask-toggle';
+    toggle.setAttribute('aria-controls', list.id);
+    toggle.append(Icons.chevronDown(16), `${done}/${total}`);
+
+    const show = subtaskFolds.bind(node.task, forceExpandSubtasks, expanded => {
+      toggle.title = t(expanded ? 'task.subtask.collapse' : 'task.subtask.expand', { done, total });
+      toggle.setAttribute('aria-label', toggle.title);
+      toggle.setAttribute('aria-expanded', String(expanded));
+      list.hidden = !expanded;
+      if (expanded && !list.childElementCount) {
+        for (const child of node.subtasks) list.appendChild(this.renderTaskRow(child, true));
+      }
+    });
+    toggle.addEventListener('click', event => {
+      event.stopPropagation();
+      show(list.hidden === true);
+    });
+    return () => { if (list.hidden) show(true); };
   }
 
   private renderTaskRow(
@@ -94,6 +119,7 @@ export class TaskCard {
     onRequestAddSubtask?: () => void,
     onRequestAddTag?: (triggerBtn: HTMLElement, anchorEl: HTMLElement) => void,
     onRequestChangeList?: (triggerBtn: HTMLElement, anchorEl: HTMLElement) => void,
+    subtaskToggle?: HTMLButtonElement,
   ): HTMLElement {
     const {
       capabilities,
@@ -151,6 +177,7 @@ export class TaskCard {
 
     const metaRow = document.createElement('div');
     metaRow.className = 'gtt-task-meta';
+    if (subtaskToggle) metaRow.appendChild(subtaskToggle);
     const count = parseAttachmentNotes(task.notes).attachments.length;
     if (count) metaRow.appendChild(attachmentBadge(count, trigger => this.props.onEdit(task, trigger)));
 

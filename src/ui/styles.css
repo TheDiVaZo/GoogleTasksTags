@@ -802,6 +802,26 @@
   padding-right: 34px;
 }
 
+.gtt-subtask-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 8px 2px 4px;
+  border: 1px solid var(--gtt-border);
+  border-radius: 12px;
+  background: transparent;
+  color: var(--gtt-text-muted);
+  font: inherit;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.gtt-subtask-toggle[aria-expanded="false"] svg { transform: rotate(-90deg); }
+.gtt-subtask-toggle[aria-expanded="false"] { color: var(--gtt-accent); }
+.gtt-subtask-toggle:is(:hover, :focus-visible) { background: var(--gtt-hover-bg); }
+.gtt-subtask-toggle:focus-visible { outline: 2px solid var(--gtt-accent); }
+
 .gtt-check-btn {
   position: relative;
   flex-shrink: 0;
