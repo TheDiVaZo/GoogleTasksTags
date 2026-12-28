@@ -6,6 +6,7 @@ import { Icons } from '../ui/icons';
 import { NavigationView } from '../ui/NavigationView';
 import { bindTagReorder, createTagGrip } from '../ui/tabReorder';
 import { bindTagColor } from '../ui/tagColors';
+import type { TagAction } from '../ui/TagDialog';
 import { isEditorMutation } from './editorMutations';
 import { isAllTasksBoardReady, NATIVE_LISTS_SCROLLER } from './NativeBoard';
 import { NativeNavigationBridge } from './NativeNavigationBridge';
@@ -17,6 +18,7 @@ interface NavigationOptions {
   onListVisibilityChange(entries: SidebarListVisibilityEntry[] | null): void;
   onWorkspaceCheck(): void;
   onTagToggle(tag: string): void;
+  onTagAction(action: TagAction): void;
   onTagMove(from: string, to: string): void;
   onError(message: string): void;
   onReorder(tabs: readonly TabPreference[]): void;
@@ -127,6 +129,7 @@ export class Navigation {
     if (this.tagsSectionEl) {
       this.tagsSectionEl.setAttribute('aria-label', t('nav.tags_section.title'));
       this.tagsSectionEl.querySelector('.gtt-tags-section-title')!.textContent = t('nav.tags_section.title');
+      this.tagsSectionEl.querySelector('.gtt-tag-create span')!.textContent = t('tags.create');
       this.tagsSectionEl.querySelector('.gtt-tags-section-toggle')?.setAttribute('aria-label', t('nav.tags_section.toggle_aria'));
     }
     this.tagsListEl?.setAttribute('aria-label', t('nav.tags_section.list_aria'));
@@ -260,6 +263,10 @@ export class Navigation {
     return style.display !== 'none' && style.visibility !== 'hidden';
   }
 
+  hasTag(name: string): boolean {
+    return this.tagFilterItems.some(item => item.tag === name);
+  }
+
   /**
    * Updates the list of tags rendered in the sidebar "Теги" visibility section.
    */
@@ -342,6 +349,18 @@ export class Navigation {
     bindTagReorder(listEl, this.options.onTagMove);
     listEl.addEventListener('keydown', event => event.stopPropagation());
 
+    const create = document.createElement('button');
+    create.type = 'button';
+    create.className = 'gtt-tag-create';
+    const caption = document.createElement('span');
+    caption.textContent = t('tags.create');
+    create.append(Icons.plus(20), caption);
+    create.addEventListener('keydown', event => event.stopPropagation());
+    create.addEventListener('click', event => {
+      event.stopPropagation();
+      this.options.onTagAction({ kind: 'create' });
+    });
+
     const toggleSection = (event: Event) => {
       event.preventDefault();
       event.stopPropagation();
@@ -353,8 +372,7 @@ export class Navigation {
 
     header.addEventListener('click', toggleSection);
 
-    section.appendChild(header);
-    section.appendChild(listEl);
+    section.append(header, listEl, create);
 
     listsAnchor.insertAdjacentElement('afterend', section);
 
@@ -522,6 +540,7 @@ export class Navigation {
       const label = document.createElement('span');
       label.className = 'gtt-tag-filter-label';
       label.textContent = item.tag;
+      label.title = item.tag;
       bindTagColor(label, item.tag);
 
       toggle.append(checkbox, label);
@@ -538,11 +557,34 @@ export class Navigation {
         this.options.onTagToggle(item.tag);
       });
 
+      const actions = document.createElement('div');
+      actions.className = 'gtt-tag-actions';
+      for (const [kind, title, icon] of [
+        ['color', 'tags.pick', Icons.palette(17)],
+        ['rename', 'tags.rename', Icons.edit(16)],
+        ['delete', 'tags.delete', Icons.trash(17)],
+      ] as const) {
+        const action = document.createElement('button');
+        action.type = 'button';
+        action.dataset.gttTagAction = kind;
+        action.title = t(title, { tag: item.tag });
+        action.setAttribute('aria-label', action.title);
+        action.append(icon);
+        action.addEventListener('click', event => {
+          event.stopPropagation();
+          this.options.onTagAction({ kind, tag: item.tag });
+        });
+        if (item.tag === focusedTag && active?.getAttribute('data-gtt-tag-action') === kind) refocus = action;
+        actions.append(action);
+      }
+
       const grip = createTagGrip(item.tag);
       grip.className = 'gtt-nav-grip';
       grip.disabled = this.tagFilterItems.length < 2;
-      if (item.tag === focusedTag) refocus = !grip.disabled && active?.hasAttribute('data-gtt-tag-grip') ? grip : toggle;
-      li.append(toggle, grip);
+      if (item.tag === focusedTag && !refocus) {
+        refocus = !grip.disabled && active?.hasAttribute('data-gtt-tag-grip') ? grip : toggle;
+      }
+      li.append(toggle, actions, grip);
       fragment.appendChild(li);
     }
 

@@ -311,13 +311,14 @@
 
 .gtt-tag-filter-item {
   display: flex;
+  flex: 1;
+  min-width: 0;
   align-items: center;
   gap: var(--gtt-tag-row-gap, 14px);
-  width: 100%;
   min-height: var(--gtt-tag-row-height, 32px);
   height: var(--gtt-tag-row-height, 32px);
   margin: 0;
-  padding: 0 max(32px, var(--gtt-tag-row-pr, 16px)) 0 var(--gtt-tag-row-pl, 16px);
+  padding: 0 4px 0 var(--gtt-tag-row-pl, 16px);
   border: none;
   border-radius: var(--gtt-tag-row-radius, 100px);
   background-color: transparent;
@@ -332,7 +333,7 @@
   transition: background-color 120ms ease;
 }
 
-.gtt-tag-filter-item:hover {
+.gtt-tags-sidebar-list .gtt-nav-row:hover {
   background-color: var(--gtt-hover-bg, rgba(31, 31, 31, 0.08));
 }
 

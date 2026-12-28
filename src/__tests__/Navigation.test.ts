@@ -55,7 +55,7 @@ describe('sidebar updates', () => {
     vi.stubGlobal('document', { body: new NodeStub(false), addEventListener: listen, querySelectorAll: () => [] });
     const navigation = new Navigation(new ThemeAdapter(), {
       onTabChange: vi.fn(), onListVisibilityChange: vi.fn(), onWorkspaceCheck: vi.fn(),
-      onTagToggle: vi.fn(), onTagMove: vi.fn(), onError: vi.fn(), onReorder: vi.fn(), onRemember: vi.fn(),
+      onTagToggle: vi.fn(), onTagAction: vi.fn(), onTagMove: vi.fn(), onError: vi.fn(), onReorder: vi.fn(), onRemember: vi.fn(),
     });
     navigation.start(null);
     const dialog = new NodeStub(true);

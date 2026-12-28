@@ -155,6 +155,7 @@ class GoogleTasksTagsApp {
       },
       onWorkspaceCheck: () => this.ensureCustomWorkspaceActive(),
       onTagToggle: tag => this.handleTagToggle(tag),
+      onTagAction: action => this.columns.tagAction(action, tag => this.navigation.hasTag(tag)),
       onTagMove,
       onError: message => this.showToast(message, 'error'),
       onReorder: tabs => { void this.settingsStore.update({ tabs }); },
