@@ -7,9 +7,25 @@ import type { AccountAuth } from './auth';
 const TASKS_API_BASE = 'https://tasks.googleapis.com/tasks/v1';
 
 export class GoogleTasksApiError extends Error {
-  constructor(readonly status: number, detail: string) {
+  constructor(readonly status: number, detail: string, readonly retryAfter?: string | null) {
     super(`Google Tasks API error (${detail})`);
   }
+}
+
+function retryDelay(error: unknown): number | undefined {
+  if (error instanceof GoogleTasksApiError) {
+    if (![408, 429, 500, 502, 503, 504].includes(error.status)) return;
+    const value = error.retryAfter?.trim();
+    if (value) {
+      const delay = /^\d+$/.test(value) ? Number(value) * 1000 : Date.parse(value) - Date.now();
+      // Don't block the rest of the list or retry earlier than Google permits.
+      if (delay > 5000) return;
+      if (Number.isFinite(delay)) return Math.max(0, delay);
+    }
+  } else if (!(error instanceof TypeError || (error instanceof Error && error.name === 'TimeoutError'))) {
+    return;
+  }
+  return 500 + Math.floor(Math.random() * 250);
 }
 
 function validVersion(value?: string): value is string {
@@ -80,7 +96,7 @@ export class GoogleTasksApiClient {
       } catch {
         // Ignore non-JSON error payloads
       }
-      throw new GoogleTasksApiError(response.status, detail);
+      throw new GoogleTasksApiError(response.status, detail, response.headers.get('Retry-After'));
     }
 
     if (response.status === 204) {
@@ -149,7 +165,7 @@ export class GoogleTasksApiClient {
     return ids;
   }
 
-  async listTasks(listId: string, includeArchived = false): Promise<GoogleTaskRaw[]> {
+  async listTasks(listId: string, includeArchived = false, signal?: AbortSignal): Promise<GoogleTaskRaw[]> {
     const tasks: GoogleTaskRaw[] = [];
     let pageToken: string | undefined;
 
@@ -171,6 +187,7 @@ export class GoogleTasksApiClient {
       }
       const data = await this.request<TasksResponse>(
         `/lists/${encodeURIComponent(listId)}/tasks?${params.toString()}`,
+        { signal },
       );
       if (data.items) {
         for (const item of data.items) {
@@ -197,10 +214,10 @@ export class GoogleTasksApiClient {
     return { lists, tasksByList };
   }
 
-  async getTask(listId: string, taskId: string): Promise<GoogleTaskRaw> {
+  async getTask(listId: string, taskId: string, signal?: AbortSignal): Promise<GoogleTaskRaw> {
     return this.request<GoogleTaskRaw>(
       `/lists/${encodeURIComponent(listId)}/tasks/${encodeURIComponent(taskId)}`,
-      { cache: 'no-store' },
+      { cache: 'no-store', signal },
     );
   }
 
@@ -242,16 +259,33 @@ export class GoogleTasksApiClient {
   async deleteTask({ listId, taskId, etag, fingerprint, subtask }: TaskDeleteTarget): Promise<void> {
     const url = `/lists/${encodeURIComponent(listId)}/tasks/${encodeURIComponent(taskId)}`;
     if (!validVersion(etag)) throw new GoogleTasksApiError(412, 'Missing task version');
-    const remove = (version: string) => this.request<void>(url, {
-      method: 'DELETE', headers: { 'If-Match': version },
-    });
+    // Share one transient retry between the DELETE and its optional verification read.
+    // A lost response must never turn a conditional write into an unconditional one.
+    let retried = false;
+    const attempt = async <T>(run: (signal: AbortSignal) => Promise<T>): Promise<T> => {
+      for (;;) {
+        try {
+          return await run(AbortSignal.timeout(10_000));
+        } catch (error) {
+          const delay = retried ? undefined : retryDelay(error);
+          if (delay === undefined) throw error;
+          retried = true;
+          await new Promise(resolve => setTimeout(resolve, delay));
+        }
+      }
+    };
+    const remove = (version: string) => attempt(signal => this.request<void>(url, {
+      method: 'DELETE', headers: { 'If-Match': version }, signal,
+    }));
     try {
       await remove(etag);
     } catch (error) {
       if (!fingerprint || !(error instanceof GoogleTasksApiError) || ![409, 412].includes(error.status)) throw error;
       // A single task GET can't show newly added/edited children. Only a parent
       // conflict needs a fresh list; a subtask needs just its own resource.
-      const rows = subtask ? [await this.getTask(listId, taskId)] : await this.listTasks(listId);
+      const rows = await attempt(async signal => subtask
+        ? [await this.getTask(listId, taskId, signal)]
+        : this.listTasks(listId, false, signal));
       const current = rows.find(row => row.id === taskId);
       if (!current || current.hidden || current.deleted || !!current.parent !== subtask ||
           !validVersion(current.etag) || current.etag === etag ||

@@ -60,7 +60,7 @@ describe('conditional subtask deletion', () => {
     expect(requests.map(r => r.method)).toEqual(['DELETE', 'GET']);
   });
 
-  it.each([404, 410, 403, 429, 500])('does not retry or read the task after HTTP %i', async code => {
+  it.each([404, 410, 403])('does not retry or read the task after HTTP %i', async code => {
     const { api, requests } = fixture(status(code));
     await expect(api.deleteTask(await deletionTarget(child))).rejects.toMatchObject({ status: code });
     expect(requests.map(r => r.method)).toEqual(['DELETE']);
