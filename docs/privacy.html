@@ -104,11 +104,20 @@
           a scheduled deletion. This delay applies only to the extension’s trash button on a card.
         </p>
         <p>
-          For subtask deletions from a card or the editor, TaskTags temporarily keeps a hash of
-          the list, task and parent IDs, title, raw notes, dates and completion status in memory.
-          If Google reports a version conflict, TaskTags can read the subtask again and retry the
-          deletion once when these values still match. The hash stays on your device and is
-          discarded after the operation.
+          For task and subtask deletions, TaskTags temporarily keeps a hash of the list, task and
+          parent IDs, title, raw notes, dates and completion status in memory. For a parent task,
+          this includes its unarchived subtasks. If Google reports a version conflict, TaskTags
+          reads the subtask or the parent’s list again and retries once with the new version only
+          if these values still match. A temporary network or server error can also trigger one
+          retry with the same version. The hash stays on your device and is discarded after the operation.
+        </p>
+        <p>
+          Local builds with deletion diagnostics enabled keep the last 200 events per account in
+          <code>chrome.storage.session</code>. Each event records the time, a random operation ID,
+          the interface used, the processing step and, when available, the task type and HTTP error
+          code. The log excludes account and task IDs, task content and credentials. You can clear
+          it or download it as JSON in the extension popup. TaskTags does not send the log anywhere.
+          A downloaded copy stays on your device until you delete it.
         </p>
         <p>
           List column buttons use the Google Tasks API to rename or delete lists. Pressing Enter
