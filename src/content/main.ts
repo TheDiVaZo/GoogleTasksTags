@@ -10,7 +10,7 @@ import { i18n, t } from '../i18n/i18n';
 import { DomBridge } from '../integration/DomBridge';
 import { NativeTagRenderer } from '../integration/NativeTagRenderer';
 import { NativeListActions } from '../integration/NativeListActions';
-import { nativeEditTarget } from '../integration/NativeTaskEditButton';
+import { nativeDeleteTarget, NativeTaskActions } from '../integration/NativeTaskActions';
 import { Navigation } from '../integration/Navigation';
 import { acceptsEvent, accountSender, type AccountBinding } from '../shared/account';
 import { AccountController } from './AccountController';
@@ -113,7 +113,7 @@ class GoogleTasksTagsApp {
   private wasHidden = false;
   private lastTagSettingsChange = 0;
   private nativeChangedWhileAway = false;
-  private pendingNativeEdit: HTMLButtonElement | null = null;
+  private readonly nativeActions = new NativeTaskActions(() => this.refreshForNativeAction());
 
   constructor(switched: boolean) {
     this.repository.setPendingTransform(tasks => this.mutations.overlay(tasks));
@@ -306,7 +306,7 @@ class GoogleTasksTagsApp {
     }
     this.isRouteMounted = false;
     this.flushChanges();
-    this.pendingNativeEdit = null;
+    this.nativeActions.cancel();
     if (this.toastTimer !== null) window.clearTimeout(this.toastTimer);
     this.toastEl?.remove();
     this.editor.dispose();
@@ -605,8 +605,8 @@ class GoogleTasksTagsApp {
   private async handleNativeTask(
     lookup: NativeTaskLookup, trigger: HTMLButtonElement, action: TaskEditTarget | 'delete',
   ): Promise<void> {
-    if (this.pendingNativeEdit) return;
-    this.pendingNativeEdit = trigger;
+    const pending = this.nativeActions.begin(lookup, action);
+    if (!pending) return;
     try {
       // The trigger belongs to the child. Google can omit that row from a
       // subsequent list response after moving it to the completed section.
@@ -621,18 +621,20 @@ class GoogleTasksTagsApp {
       let task = resolveTarget(source);
       // The DOM changes before the debounced observer runs. Don't open a
       // stale checkbox or allow an edit against its pre-completion ETag.
-      const statusChanged = source?.parent && this.nativeTagRenderer.completionChanged(trigger, source);
+      const statusChanged = source && (source.parent || action === 'delete') &&
+        this.nativeTagRenderer.completionChanged(trigger, source);
       if (!task || statusChanged || (action === 'delete' && this.nativeChangedWhileAway)) {
-        if (!await this.refreshForNativeAction()) return;
-        if (statusChanged) await this.repository.reconcileNativeCompletion(source);
+        if (!await this.nativeActions.refresh()) return;
+        if (!pending.active()) return;
+        if (statusChanged && source.parent) await this.repository.reconcileNativeCompletion(source);
         task = resolveTarget();
       }
       // Google can reuse a card or switch boards while the user signs in.
-      const current = nativeEditTarget(trigger);
-      if (
-        this.pendingNativeEdit !== trigger || this.navigation.getActiveTab() !== null ||
-        current?.domTaskId !== lookup.domTaskId || current.domListId !== lookup.domListId
-      ) return;
+      if (!pending.active() || this.navigation.getActiveTab() !== null) return;
+      if (!pending.matches(trigger)) {
+        if (action === 'delete') this.showToast(t('task.delete.conflict'), 'error');
+        return;
+      }
       if (!task) {
         this.showToast(t(action === 'parent' ? 'editor.parentUnavailable' : 'editor.unavailable'), 'error');
         return;
@@ -647,12 +649,17 @@ class GoogleTasksTagsApp {
         } : undefined;
         this.editor.open(task, trigger, { refresh });
       } else {
-        void this.taskService.deleteTask(task).then(result => {
+        const target = nativeDeleteTarget(source, task);
+        if (!target || this.nativeTagRenderer.completionChanged(trigger, task)) {
+          this.showToast(t('task.delete.conflict'), 'error');
+          return;
+        }
+        void this.taskService.deleteTask(target).then(result => {
           if (!result.ok && this.isRouteMounted) this.showToast(result.message ?? t('service.error.delete_task'), 'error');
         });
       }
     } finally {
-      if (this.pendingNativeEdit === trigger) this.pendingNativeEdit = null;
+      pending.finish();
     }
   }
 
@@ -699,7 +706,7 @@ class GoogleTasksTagsApp {
   };
 
   private handleTabChange(tab: ExtensionTab): void {
-    this.pendingNativeEdit = null;
+    this.nativeActions.cancel();
     this.nativeLists.setEnabled(tab === null && this.settingsStore.get().tabActions.all.showColumnActions);
     closeAllFloatingPopups();
     if (tab === null) {
