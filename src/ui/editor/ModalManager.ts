@@ -83,20 +83,41 @@ export class ModalManager {
     while (this.stack.length) this.stack.pop()?.release();
   }
 
+  confirmOpenParent(onSave: () => void, onDiscard: () => void, canSave: boolean): void {
+    this.confirmChanges(t('editor.saveBeforeParent'), t('editor.saveBeforeParentInfo'), onDiscard, {
+      save: onSave, canSave,
+    });
+  }
+
   confirmDiscard(onDiscard: () => void, reload = false): void {
+    this.confirmChanges(t(reload ? 'editor.reloadTitle' : 'editor.discardTitle'), t('editor.discardInfo'), onDiscard, {
+      reload,
+    });
+  }
+
+  private confirmChanges(
+    title: string, info: string, onDiscard: () => void,
+    options: { save?: () => void; canSave?: boolean; reload?: boolean },
+  ): void {
     const dialog = element('dialog', 'gtt-editor gtt-editor-confirm');
-    const title = t(reload ? 'editor.reloadTitle' : 'editor.discardTitle');
     dialog.setAttribute('aria-label', title);
     const cancel = () => this.dismiss(dialog);
+    const accept = (action: () => void) => () => {
+      cancel();
+      action();
+    };
     const actions = element('footer', 'gtt-editor-actions');
     actions.append(
-      button('gtt-editor-secondary', t('editor.continue'), cancel),
-      button('gtt-editor-danger', t(reload ? 'editor.reload' : 'editor.discard'), () => {
-        cancel();
-        onDiscard();
-      }),
+      button('gtt-editor-secondary', t(options.save ? 'task.subtask.cancel' : 'editor.continue'), cancel),
+      button('gtt-editor-danger', t(options.reload ? 'editor.reload' : 'editor.discard'), accept(onDiscard)),
     );
-    dialog.append(element('h2', '', title), element('p', '', t('editor.discardInfo')), actions);
-    this.show(dialog, cancel);
+    const save = options.save && accept(options.save);
+    if (save) {
+      const saveButton = button('gtt-editor-primary', t('editor.save'), save);
+      saveButton.disabled = !options.canSave;
+      actions.append(saveButton);
+    }
+    dialog.append(element('h2', '', title), element('p', '', info), actions);
+    this.show(dialog, cancel, options.canSave ? save : undefined);
   }
 }

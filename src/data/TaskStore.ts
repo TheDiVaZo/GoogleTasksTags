@@ -374,6 +374,18 @@ export class TaskStore {
     return this.tasks.find((item) => item.listId === listId && item.id === taskId);
   }
 
+  /** Follow only a current, visible relationship within the same Google list. */
+  getParentTask(child: TaskItem): TaskItem | undefined {
+    if (!child.parent || this.isPendingDelete(child)) return;
+    if (this.getTaskById(child.listId, child.id)?.parent !== child.parent) return;
+    return this.getTopLevelTask(child.listId, child.parent);
+  }
+
+  getTopLevelTask(listId: string, id: string): TaskItem | undefined {
+    const task = this.getTaskById(listId, id);
+    if (task && !task.parent && !this.isPendingDelete(task)) return task;
+  }
+
   findTaskById(taskId: string): TaskItem | undefined {
     return this.tasks.find((item) => item.id === taskId);
   }

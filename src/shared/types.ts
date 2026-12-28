@@ -63,6 +63,8 @@ export interface TaskTreeNode {
   hiddenBySidebar?: boolean;
 }
 
+export type TaskEditTarget = 'task' | 'parent';
+
 export interface TaskActionCapabilities {
   canToggleComplete: boolean;
   canSetDueDate: boolean;

@@ -19,7 +19,7 @@ import { BoardStore } from '../settings/BoardStore';
 import type { ExtensionSettings } from '../settings/settingsSchema';
 import { SettingsStore } from '../settings/SettingsStore';
 import { TagOrderStore } from '../settings/TagOrderStore';
-import type { ExtensionTab, TagFilterItem } from '../shared/types';
+import type { ExtensionTab, TagFilterItem, TaskEditTarget } from '../shared/types';
 import type { BackgroundRequest, BoardChangeEvent } from '../shared/messages';
 import { watchTagColors } from '../ui/tagColors';
 import { createAuthBanner } from '../ui/AuthBanner';
@@ -132,7 +132,7 @@ class GoogleTasksTagsApp {
       },
       getFallbackTagsByTaskId: (taskId) => this.store.getTaskTagsById(taskId),
       getAvailableTags: () => this.getKnownTags(),
-      onEdit: (lookup, trigger) => this.handleNativeTask(lookup, trigger, 'edit'),
+      onEdit: (lookup, trigger, target) => this.handleNativeTask(lookup, trigger, target ?? 'task'),
       onDelete: (lookup, trigger) => this.handleNativeTask(lookup, trigger, 'delete'),
       isDeleted: (id, listId) => this.deletions.isDeleted(id, listId),
       onAddTag: (lookup, tag) => this.handleNativeTagMutation(lookup, 'add', tag),
@@ -179,7 +179,11 @@ class GoogleTasksTagsApp {
       void this.loadTasks(true);
     };
 
-    const onEdit: TaskEditHandler = (task, trigger) => this.editor.open(task, trigger);
+    const onEdit: TaskEditHandler = (task, trigger, target) => {
+      const selected = target === 'parent' ? this.store.getParentTask(task) : task;
+      if (selected) this.editor.open(selected, trigger);
+      else this.showToast(t('editor.parentUnavailable'), 'error');
+    };
     const shared = {
       onEdit, onTagMove,
       onColumnChange: (target: ColumnTarget, title: string | null) => this.columns.change(target, title),
@@ -598,15 +602,19 @@ class GoogleTasksTagsApp {
   }
 
   private async handleNativeTask(
-    lookup: NativeTaskLookup, trigger: HTMLButtonElement, action: 'edit' | 'delete',
+    lookup: NativeTaskLookup, trigger: HTMLButtonElement, action: TaskEditTarget | 'delete',
   ): Promise<void> {
     if (this.pendingNativeEdit) return;
     this.pendingNativeEdit = trigger;
     try {
-      let task = this.store.findNativeTaskById(lookup);
+      const resolveTarget = () => {
+        const row = this.store.findNativeTaskById(lookup);
+        return action === 'parent' && row ? this.store.getParentTask(row) : row;
+      };
+      let task = resolveTarget();
       if (!task || (action === 'delete' && this.nativeChangedWhileAway)) {
         if (!await this.refreshForNativeAction()) return;
-        task = this.store.findNativeTaskById(lookup);
+        task = resolveTarget();
       }
       // Google can reuse a card or switch boards while the user signs in.
       const current = nativeEditTarget(trigger);
@@ -615,15 +623,18 @@ class GoogleTasksTagsApp {
         current?.domTaskId !== lookup.domTaskId || current.domListId !== lookup.domListId
       ) return;
       if (!task) {
-        this.showToast(t('editor.unavailable'), 'error');
+        this.showToast(t(action === 'parent' ? 'editor.parentUnavailable' : 'editor.unavailable'), 'error');
         return;
       }
-      if (action === 'edit') {
+      if (action !== 'delete') {
         // A change elsewhere on the page shouldn't block a known card on a full sync.
-        this.editor.open(task, trigger, this.nativeChangedWhileAway ? async () => {
+        const { listId, id } = task;
+        const refresh = this.nativeChangedWhileAway ? async () => {
           await this.refreshNativeData();
-          return this.store.findNativeTaskById(lookup);
-        } : undefined);
+          // Revalidate the actual open editor, independently of Google's trigger row.
+          return action === 'parent' ? this.store.getTopLevelTask(listId, id) : resolveTarget();
+        } : undefined;
+        this.editor.open(task, trigger, { refresh });
       } else {
         void this.taskService.deleteTask(task).then(result => {
           if (!result.ok && this.isRouteMounted) this.showToast(result.message ?? t('service.error.delete_task'), 'error');

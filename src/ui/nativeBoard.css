@@ -47,6 +47,10 @@
   --gtt-delete-space: 32px;
 }
 
+.I85i7:has(> [data-gtt-native-edit="parent"]) {
+  --gtt-parent-space: 32px;
+}
+
 :is([data-gtt-native-edit], [data-gtt-native-delete]) {
   --gtt-edit-bg: var(--tasks-editing-task-background, var(--gm3-sys-color-surface, Canvas));
   position: absolute;
@@ -72,6 +76,11 @@
 [data-gtt-native-edit] {
   right: calc(var(--gtt-edit-offset, 34px) + var(--gtt-delete-space, 0px));
   z-index: 3;
+}
+
+[data-gtt-native-edit="parent"] {
+  right: calc(var(--gtt-edit-offset, 34px) + var(--gtt-delete-space, 0px) + var(--gtt-parent-space));
+  z-index: 4;
 }
 
 [data-gtt-native-delete]:is(:hover, :focus-visible) {
@@ -130,7 +139,7 @@ button[data-gtt-native-edit][aria-busy]::after {
 @media (hover: none) {
   /* Permanently visible buttons need reserved space on touch screens. */
   .KYeDle:not(.YfT1Ke) .I85i7:has(> :is([data-gtt-native-edit], [data-gtt-native-delete])) > .lCEjKc {
-    max-width: calc(100% - var(--gtt-edit-offset, 34px) - 34px - var(--gtt-delete-space, 0px));
+    max-width: calc(100% - var(--gtt-edit-offset, 34px) - 34px - var(--gtt-delete-space, 0px) - var(--gtt-parent-space, 0px));
   }
 
   :is([data-gtt-native-edit], [data-gtt-native-delete]) {

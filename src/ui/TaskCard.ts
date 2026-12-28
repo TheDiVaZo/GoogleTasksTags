@@ -5,6 +5,7 @@ import { t } from '../i18n/i18n';
 import type {
   GoogleTaskList,
   TaskActionCapabilities,
+  TaskEditTarget,
   TaskItem,
   TaskTreeNode,
 } from '../shared/types';
@@ -16,7 +17,7 @@ import { Icons } from './icons';
 import { openListPickerPopup } from './ListPicker';
 import { openTagPickerPopup } from './TagPicker';
 
-export type TaskEditHandler = (task: TaskItem, trigger: HTMLButtonElement) => void;
+export type TaskEditHandler = (task: TaskItem, trigger: HTMLButtonElement, target?: TaskEditTarget) => void;
 
 export interface TaskCardProps {
   columnKey: string;
@@ -294,18 +295,8 @@ export class TaskCard {
     }
 
     if (capabilities.canEditTitle) {
-      const editBtn = document.createElement('button');
-      editBtn.type = 'button';
-      editBtn.className = 'gtt-icon-btn gtt-edit-btn';
-      editBtn.title = t(isSubtask ? 'editor.editSubtask' : 'editor.editTask');
-      editBtn.setAttribute('aria-label', editBtn.title);
-      editBtn.setAttribute('aria-haspopup', 'dialog');
-      editBtn.appendChild(Icons.edit(17));
-      editBtn.addEventListener('click', (event) => {
-        event.stopPropagation();
-        this.props.onEdit(task, editBtn);
-      });
-      actions.appendChild(editBtn);
+      if (isSubtask) actions.appendChild(this.editorButton(task, 'parent'));
+      actions.appendChild(this.editorButton(task, 'task'));
     }
 
     if (capabilities.canToggleStar && (!isCompleted || task.starred)) {
@@ -329,6 +320,23 @@ export class TaskCard {
 
     row.appendChild(actions);
     return row;
+  }
+
+  private editorButton(task: TaskItem, target: TaskEditTarget): HTMLButtonElement {
+    const parent = target === 'parent';
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = parent ? 'gtt-icon-btn gtt-open-parent-btn' : 'gtt-icon-btn gtt-edit-btn';
+    button.title = t(parent ? 'editor.openParent' : task.parent ? 'editor.editSubtask' : 'editor.editTask');
+    button.setAttribute('aria-label', button.title);
+    button.setAttribute('aria-haspopup', 'dialog');
+    button.appendChild(parent ? Icons.openParent(16) : Icons.edit(17));
+    button.addEventListener('click', event => {
+      event.stopPropagation();
+      if (parent) this.props.onEdit(task, button, 'parent');
+      else this.props.onEdit(task, button);
+    });
+    return button;
   }
 
   private toggleDatePopover(row: HTMLElement, anchor: HTMLElement, task: TaskItem, field: TaskDateField): void {

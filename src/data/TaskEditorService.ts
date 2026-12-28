@@ -65,6 +65,16 @@ export class TaskEditorService {
     private readonly attachments = new AttachmentService(),
   ) {}
 
+  /** An editor needs the whole task tree, including siblings hidden by board filters. */
+  async resolveParent(child: TaskItem): Promise<TaskItem> {
+    if (child.parent && !this.store.isPendingDelete(child) && !this.store.getTaskById(child.listId, child.parent)) {
+      await this.repository.refreshAll();
+    }
+    const parent = this.store.getParentTask(child);
+    if (!parent) throw new Error(t('editor.parentUnavailable'));
+    return parent;
+  }
+
   /** Capture the displayed versions separately from the mutable draft. */
   prepareEdit(task: TaskItem, trigger: HTMLElement): PreparedEdit {
     const current = this.store.getTaskById(task.listId, task.id) ?? task;

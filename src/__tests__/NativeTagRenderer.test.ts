@@ -46,14 +46,17 @@ function setup(onEdit?: NativeEditHandler, tagOptions: NativeTagRendererOptions 
     appendChild() {}
   }
   let pencil!: Pencil;
+  let openParent!: Pencil;
   let trash!: Pencil;
   const header = {
     querySelector: (selector: string) => {
-      const button = selector === NATIVE_DELETE ? trash : pencil;
+      const button = selector === NATIVE_DELETE ? trash :
+        selector === '[data-gtt-native-edit="parent"]' ? openParent : pencil;
       return button?.parentNode ? button : null;
     },
     appendChild: (node: Pencil) => {
       if (node.dataset.gttNativeDelete) trash = node;
+      else if (node.dataset.gttNativeEdit === 'parent') openParent = node;
       else pencil = node;
       node.parentElement = header;
     },
@@ -82,7 +85,7 @@ function setup(onEdit?: NativeEditHandler, tagOptions: NativeTagRendererOptions 
       if (selector === '[data-gtt-native-tags]' && row?.parentNode) return row;
       return null;
     },
-    querySelectorAll: (selector: string) => selector === NATIVE_EDIT && pencil?.parentNode ? [pencil] :
+    querySelectorAll: (selector: string) => selector === NATIVE_EDIT ? [pencil, openParent].filter(button => button?.parentNode) :
       selector === NATIVE_DELETE && trash?.parentNode ? [trash] :
       selector.includes('[data-gtt-native-tags]') && row?.parentNode ? [row] : [],
   };
@@ -103,7 +106,7 @@ function setup(onEdit?: NativeEditHandler, tagOptions: NativeTagRendererOptions 
   const removed = { type: 'childList', target: parent, removedNodes: [row], addedNodes: [] };
   return {
     card, row, renderer, frame, notify, removed, query, buttons, mount: meta.insertAdjacentElement,
-    header, get pencil() { return pencil; }, get trash() { return trash; }, Pencil,
+    header, get pencil() { return pencil; }, get openParent() { return openParent; }, get trash() { return trash; }, Pencil,
   };
 }
 
@@ -303,6 +306,57 @@ describe('native task editor', () => {
     expect(pencil.title).toBe(t('editor.editSubtask'));
     click();
     expect(edit).toHaveBeenLastCalledWith({ domTaskId: 'b', domListId: 'list' }, pencil);
+  });
+
+  it('opens the parent from the current subtask without changing pencil or delete actions', async () => {
+    const edit = vi.fn(async () => {});
+    const onDelete = vi.fn(async () => {});
+    const dom = setup(edit, { onDelete });
+    const { card, renderer, header, pencil, trash } = dom;
+    expect(dom.openParent).toBeUndefined();
+    card.dataset.taskId = 'child';
+    card.parentId = 'a';
+    renderer.refreshLocale();
+    const { openParent } = dom;
+    expect(openParent.parentNode).toBe(header);
+    expect(openParent.title).toBe(t('editor.openParent'));
+    expect(openParent.attributes.get('aria-label')).toBe(openParent.title);
+    expect(openParent.attributes.get('aria-haspopup')).toBe('dialog');
+    const click = () => openParent.dispatchEvent(new Event('click', { cancelable: true }));
+    expect(click()).toBe(false);
+    click();
+    expect(edit).toHaveBeenCalledOnce();
+    expect(edit).toHaveBeenCalledWith({ domTaskId: 'child', domListId: 'list' }, openParent, 'parent');
+    expect(onDelete).not.toHaveBeenCalled();
+    await Promise.resolve();
+    card.dataset.taskId = 'other';
+    renderer.refreshLocale();
+    expect(dom.openParent).toBe(openParent);
+    click();
+    expect(edit).toHaveBeenLastCalledWith({ domTaskId: 'other', domListId: 'list' }, openParent, 'parent');
+    card.parentId = '';
+    renderer.refreshLocale();
+    expect(openParent.parentNode).toBeNull();
+    expect(pencil.parentNode).toBe(header);
+    expect(trash.parentNode).toBe(header);
+  });
+
+  it('recovers both subtask editor actions independently and clears them with the editor setting', () => {
+    const dom = setup(vi.fn());
+    const { card, renderer, header, pencil, notify, removed, frame } = dom;
+    card.parentId = 'parent';
+    renderer.refreshLocale();
+    const { openParent } = dom;
+    for (const button of [openParent, pencil]) {
+      button.remove();
+      notify([{ ...removed, target: header, removedNodes: [button] }]);
+      expect(button.parentNode).toBe(header);
+      notify([{ ...removed, target: header, addedNodes: [button], removedNodes: [] }]);
+    }
+    expect(frame).not.toHaveBeenCalled();
+    renderer.setSettings({ ...DEFAULT_SETTINGS, showNativeTaskEditor: false });
+    expect(pencil.parentNode).toBeNull();
+    expect(openParent.parentNode).toBeNull();
   });
 
   it('repairs removals before paint and respects the editor setting independently of tags', () => {

@@ -93,6 +93,45 @@ describe('opening a task from memory', () => {
     expect(edit.draft.subtasks).toEqual([]);
     expect(edit.matches({ ...child, position: '2' })).toBe(false);
   });
+
+  it('opens the parent in the same list with the saved subtask and its siblings without fetching', async () => {
+    const { service, store, patch, refresh, get, dom } = setup();
+    vi.spyOn(dom, 'editorStar').mockReturnValue(undefined);
+    const sibling = { ...child, id: 'sibling' };
+    const duplicate = { ...parent, listId: other.id };
+    store.replaceAll([list, other], [duplicate, parent, child, sibling]);
+    const edit = service.prepareEdit(child, trigger);
+    edit.draft.task.title = 'Updated subtask';
+    patch.mockResolvedValueOnce({ ...child, title: edit.draft.task.title, etag: '"s2"' });
+    await service.save(edit.draft);
+    const target = await service.resolveParent(edit.draft.task.original!);
+    expect(target).toBe(parent);
+    const reopened = service.prepareEdit(target, trigger);
+    expect(reopened.draft.subtasks.map(row => row.title)).toEqual(expect.arrayContaining(['Updated subtask', sibling.title]));
+    expect(refresh).not.toHaveBeenCalled();
+    expect(get).not.toHaveBeenCalled();
+  });
+
+  it('refreshes a missing parent once and never uses a matching ID in another list', async () => {
+    const { service, store, refresh } = setup();
+    store.replaceAll([list, other], [{ ...parent, listId: other.id }, child]);
+    await expect(service.resolveParent(child)).rejects.toThrow(t('editor.parentUnavailable'));
+    expect(refresh).toHaveBeenCalledOnce();
+    refresh.mockImplementationOnce(async () => store.upsertTask(parent));
+    await expect(service.resolveParent(child)).resolves.toBe(parent);
+  });
+
+  it('rejects stale relationships and pending deletions', async () => {
+    const { service, store, refresh } = setup();
+    for (const task of [child, parent]) {
+      store.setPendingDelete(list.id, task.id, true);
+      await expect(service.resolveParent(child)).rejects.toThrow(t('editor.parentUnavailable'));
+      store.setPendingDelete(list.id, task.id, false);
+    }
+    store.upsertTask({ ...child, parent: 'different' });
+    await expect(service.resolveParent(child)).rejects.toThrow(t('editor.parentUnavailable'));
+    expect(refresh).not.toHaveBeenCalled();
+  });
 });
 
 describe('TaskEditorService creation', () => {

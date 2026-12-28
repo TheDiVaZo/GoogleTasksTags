@@ -20,10 +20,13 @@ import { SubtaskListEditor } from './SubtaskListEditor';
 import { TaskDescriptionEditor } from './TaskDescriptionEditor';
 import { TaskProperties } from './TaskProperties';
 
-type RefreshTask = () => Promise<TaskItem | undefined>;
+interface EditOptions {
+  refresh?: () => Promise<TaskItem | undefined>;
+  focusAttachments?: boolean;
+}
 
 type EditorMode =
-  | { kind: 'edit'; source: PreparedEdit; refresh?: RefreshTask }
+  | ({ kind: 'edit'; source: PreparedEdit } & EditOptions)
   | { kind: 'create'; onSaved: (task: TaskItem) => void }
   | { kind: 'child'; focusAttachments?: boolean; apply: (task: TaskDraft) => void };
 
@@ -51,11 +54,12 @@ export class TaskEditor {
     this.show({ task, subtasks: [] }, trigger, { kind: 'create', onSaved });
   }
 
-  open(task: TaskItem, trigger: HTMLButtonElement, refresh?: RefreshTask): void {
+  open(task: TaskItem, trigger: HTMLButtonElement, options: EditOptions = {}): void {
     if (this.modals.active) return;
     closeAllFloatingPopups();
     const source = this.service.prepareEdit(task, trigger);
-    this.show(source.draft, trigger, { kind: 'edit', source, refresh });
+    const focusAttachments = options.focusAttachments ?? trigger.hasAttribute('data-gtt-attachments');
+    this.show(source.draft, trigger, { kind: 'edit', source, refresh: options.refresh, focusAttachments });
   }
 
   dispose(): void {
@@ -139,20 +143,22 @@ export class TaskEditor {
       }, changed,
     );
 
+    const hasChanges = () => mode.kind === 'child'
+      ? !sameDraft(initial, task)
+      : editorChanged(draft, initial) || properties.hasPendingTag || !!children?.hasPendingTitle;
     const cancel = () => {
       if (busy) return;
-      const dirty = mode.kind === 'child' ? !sameDraft(initial, task) : editorChanged(draft, initial);
-      if (dirty || properties.hasPendingTag || children?.hasPendingTitle) this.modals.confirmDiscard(dismiss);
+      if (hasChanges()) this.modals.confirmDiscard(dismiss);
       else dismiss();
     };
     const saveText = () => t(mode.kind === 'child' ? 'editor.done' : !task.original ? 'editor.create' : 'editor.save');
     const submit = button('gtt-editor-primary', saveText(), () => void save());
     const cancelBtn = button('gtt-editor-secondary', t('task.subtask.cancel'), cancel);
-    const setBusy = (value: boolean) => {
+    const setBusy = (value: boolean, label = t('editor.saving')) => {
       busy = value;
       header.inert = body.inert = footer.inert = value;
       dialog.setAttribute('aria-busy', String(value));
-      submit.textContent = value ? t('editor.saving') : saveText();
+      submit.textContent = value ? label : saveText();
     };
 
     const showError = (text: string, conflict = false) => {
@@ -174,7 +180,7 @@ export class TaskEditor {
             return;
           }
           dismiss();
-          this.open(latest, trigger);
+          this.open(latest, trigger, { focusAttachments: mode.kind === 'edit' && mode.focusAttachments });
         } catch {
           showError(t('editor.reloadFailed'), true);
         } finally {
@@ -185,7 +191,26 @@ export class TaskEditor {
     error.append(message, reload);
 
     let checkLatest: (() => Promise<boolean>) | undefined;
-    const save = async () => {
+    let pendingCheck: Promise<boolean> | undefined;
+    const openParent = async () => {
+      if (!task.original || !dialog.isConnected) return;
+      const child = task.original;
+      setBusy(true, t('editor.openingParent'));
+      try {
+        // A native editor can still be checking a cached task when the user navigates.
+        if (pendingCheck) await pendingCheck;
+        if (!dialog.isConnected) return;
+        const parent = await this.service.resolveParent(child);
+        if (!dialog.isConnected) return;
+        dismiss();
+        this.open(parent, trigger, { focusAttachments: false });
+      } catch (cause) {
+        showError(cause instanceof Error ? cause.message : t('editor.parentUnavailable'), submit.disabled);
+      } finally {
+        setBusy(false);
+      }
+    };
+    const save = async (afterSave: () => void | Promise<void> = dismiss) => {
       if (busy || submit.disabled || !properties.flush()) return;
       children?.flush();
       importDirectives();
@@ -234,7 +259,7 @@ export class TaskEditor {
           }
         } else {
           await this.service.save(draft, progress);
-          if (dialog.isConnected) dismiss();
+          if (dialog.isConnected) await afterSave();
         }
       } catch (cause) {
         attachments.refresh();
@@ -249,7 +274,21 @@ export class TaskEditor {
       mode.kind === 'create' ? label : t(task.isSubtask ? 'editor.subtask' : 'editor.task'));
     breadcrumb.prepend(task.isSubtask ? Icons.addSubtask(18) : Icons.tasks(18));
     header.append(breadcrumb);
-    if (!task.isSubtask) {
+    if (task.isSubtask) {
+      const goToParent = () => {
+        if (busy) return;
+        if (mode.kind === 'child') {
+          // The parent draft is still mounted underneath this dialog.
+          if (hasChanges()) void save();
+          else dismiss();
+        } else if (hasChanges()) {
+          this.modals.confirmOpenParent(() => void save(openParent), openParent, !submit.disabled);
+        } else {
+          void openParent();
+        }
+      };
+      breadcrumb.append(button('gtt-editor-icon gtt-editor-parent', t('editor.openParent'), goToParent, Icons.openParent()));
+    } else {
       const available = mode.kind === 'create' || (mode.kind === 'edit' && mode.source.starAvailable);
       header.append(this.starButton(task, available, changed));
     }
@@ -266,16 +305,14 @@ export class TaskEditor {
       description.resize();
     });
     title.setSelectionRange(title.value.length, title.value.length);
-    if ((mode.kind === 'edit' && trigger.hasAttribute('data-gtt-attachments')) ||
-        (mode.kind === 'child' && mode.focusAttachments)) attachments.focus();
+    if (mode.kind !== 'create' && mode.focusAttachments) attachments.focus();
 
     if (mode.kind === 'edit' && mode.refresh) {
       const original = task.original!;
       const refresh = mode.refresh;
       // Share the background check with an early Save. After a network failure
       // the next Save retries the check without discarding the local draft.
-      let pending: Promise<boolean> | undefined;
-      checkLatest = () => pending ??= refresh().then(latest => {
+      checkLatest = () => pendingCheck ??= refresh().then(latest => {
         if (!dialog.isConnected) return false;
         if (!latest || latest.id !== original.id || latest.listId !== original.listId) {
           submit.disabled = true;
@@ -292,10 +329,10 @@ export class TaskEditor {
           return false;
         }
         dismiss();
-        this.open(latest, trigger);
+        this.open(latest, trigger, { focusAttachments: mode.focusAttachments });
         return false;
       }, () => {
-        pending = undefined;
+        pendingCheck = undefined;
         if (dialog.isConnected) showError(t('editor.reloadFailed'), true);
         return false;
       });
