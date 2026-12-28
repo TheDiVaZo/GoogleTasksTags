@@ -71,6 +71,10 @@ function copyStaticAssets() {
 
 const commonOptions = {
   bundle: true,
+  // Temporary local troubleshooting only. Neither packaging command enables it.
+  define: {
+    __DELETE_DIAGNOSTICS__: String(!webStore && process.argv.includes('--delete-diagnostics')),
+  },
   sourcemap: !isProd,
   minify: isProd,
   target: 'chrome120',

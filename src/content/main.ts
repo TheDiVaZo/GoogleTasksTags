@@ -13,6 +13,7 @@ import { NativeListActions } from '../integration/NativeListActions';
 import { nativeDeleteTarget, NativeTaskActions } from '../integration/NativeTaskActions';
 import { Navigation } from '../integration/Navigation';
 import { acceptsEvent, accountSender, type AccountBinding } from '../shared/account';
+import { startDeleteTrace } from '../shared/deleteDiagnostics';
 import { AccountController } from './AccountController';
 import { ThemeAdapter } from '../integration/ThemeAdapter';
 import { BoardStore } from '../settings/BoardStore';
@@ -605,8 +606,12 @@ class GoogleTasksTagsApp {
   private async handleNativeTask(
     lookup: NativeTaskLookup, trigger: HTMLButtonElement, action: TaskEditTarget | 'delete',
   ): Promise<void> {
+    const trace = action === 'delete' ? startDeleteTrace('native') : undefined;
     const pending = this.nativeActions.begin(lookup, action);
-    if (!pending) return;
+    if (!pending) {
+      trace?.event('duplicate');
+      return;
+    }
     try {
       // The trigger belongs to the child. Google can omit that row from a
       // subsequent list response after moving it to the completed section.
@@ -624,18 +629,30 @@ class GoogleTasksTagsApp {
       const statusChanged = source && (source.parent || action === 'delete') &&
         this.nativeTagRenderer.completionChanged(trigger, source);
       if (!task || statusChanged || (action === 'delete' && this.nativeChangedWhileAway)) {
-        if (!await this.nativeActions.refresh()) return;
-        if (!pending.active()) return;
+        trace?.event('refresh');
+        if (!await this.nativeActions.refresh()) {
+          trace?.event('refresh_failed');
+          return;
+        }
+        if (!pending.active()) {
+          trace?.event('target_lost');
+          return;
+        }
         if (statusChanged && source.parent) await this.repository.reconcileNativeCompletion(source);
         task = resolveTarget();
       }
       // Google can reuse a card or switch boards while the user signs in.
-      if (!pending.active() || this.navigation.getActiveTab() !== null) return;
+      if (!pending.active() || this.navigation.getActiveTab() !== null) {
+        trace?.event('target_lost');
+        return;
+      }
       if (!pending.matches(trigger)) {
+        trace?.event('target_lost');
         if (action === 'delete') this.showToast(t('task.delete.conflict'), 'error');
         return;
       }
       if (!task) {
+        trace?.event('unavailable');
         this.showToast(t(action === 'parent' ? 'editor.parentUnavailable' : 'editor.unavailable'), 'error');
         return;
       }
@@ -651,10 +668,11 @@ class GoogleTasksTagsApp {
       } else {
         const target = nativeDeleteTarget(source, task);
         if (!target || this.nativeTagRenderer.completionChanged(trigger, task)) {
+          trace?.event('changed');
           this.showToast(t('task.delete.conflict'), 'error');
           return;
         }
-        void this.taskService.deleteTask(target).then(result => {
+        void this.taskService.deleteTask(target, trace).then(result => {
           if (!result.ok && this.isRouteMounted) this.showToast(result.message ?? t('service.error.delete_task'), 'error');
         });
       }

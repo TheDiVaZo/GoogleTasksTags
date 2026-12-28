@@ -1,6 +1,7 @@
 import { isCalendarDay } from '../shared/dateUtils';
 import type { AllTasksPayload, TaskDeleteTarget, TaskInsert, TaskPatch } from '../shared/messages';
 import { deletionFingerprint } from '../shared/taskDeletion';
+import type { DeleteEvent } from '../shared/deleteDiagnostics';
 import type { GoogleTaskList, GoogleTaskRaw } from '../shared/types';
 import type { AccountAuth } from './auth';
 
@@ -256,25 +257,30 @@ export class GoogleTasksApiClient {
     );
   }
 
-  async deleteTask({ listId, taskId, etag, fingerprint, subtask }: TaskDeleteTarget): Promise<void> {
+  async deleteTask({ listId, taskId, etag, fingerprint, subtask }: TaskDeleteTarget, event?: DeleteEvent): Promise<void> {
     const url = `/lists/${encodeURIComponent(listId)}/tasks/${encodeURIComponent(taskId)}`;
     if (!validVersion(etag)) throw new GoogleTasksApiError(412, 'Missing task version');
     // Share one transient retry between the DELETE and its optional verification read.
     // A lost response must never turn a conditional write into an unconditional one.
     let retried = false;
-    const attempt = async <T>(run: (signal: AbortSignal) => Promise<T>): Promise<T> => {
+    const attempt = async <T>(stage: 'delete' | 'check_version', run: (signal: AbortSignal) => Promise<T>): Promise<T> => {
       for (;;) {
+        event?.(stage);
         try {
           return await run(AbortSignal.timeout(10_000));
         } catch (error) {
+          if (error instanceof GoogleTasksApiError) event?.('http_error', error.status);
+          else if (error instanceof TypeError) event?.('network');
+          else if (error instanceof Error && error.name === 'TimeoutError') event?.('timeout');
           const delay = retried ? undefined : retryDelay(error);
           if (delay === undefined) throw error;
           retried = true;
+          event?.('transient_retry');
           await new Promise(resolve => setTimeout(resolve, delay));
         }
       }
     };
-    const remove = (version: string) => attempt(signal => this.request<void>(url, {
+    const remove = (version: string) => attempt('delete', signal => this.request<void>(url, {
       method: 'DELETE', headers: { 'If-Match': version }, signal,
     }));
     try {
@@ -283,17 +289,20 @@ export class GoogleTasksApiClient {
       if (!fingerprint || !(error instanceof GoogleTasksApiError) || ![409, 412].includes(error.status)) throw error;
       // A single task GET can't show newly added/edited children. Only a parent
       // conflict needs a fresh list; a subtask needs just its own resource.
-      const rows = await attempt(async signal => subtask
+      const rows = await attempt('check_version', async signal => subtask
         ? [await this.getTask(listId, taskId, signal)]
         : this.listTasks(listId, false, signal));
       const current = rows.find(row => row.id === taskId);
       if (!current || current.hidden || current.deleted || !!current.parent !== subtask ||
           !validVersion(current.etag) || current.etag === etag ||
           await deletionFingerprint(listId, current, rows) !== fingerprint) {
+        event?.('changed');
         throw error;
       }
+      event?.('version_retry');
       await remove(current.etag);
     }
+    event?.('deleted');
   }
 
   async moveTask(

@@ -2,6 +2,7 @@ import { t } from '../i18n/i18n';
 import { collectCandidateDomIds } from '../integration/DomBridge';
 import { TASK_DELETE_UNDO_MS } from '../shared/messages';
 import { sameTaskForDeletion } from '../shared/taskDeletion';
+import { startDeleteTrace } from '../shared/deleteDiagnostics';
 import type { TaskItem } from '../shared/types';
 import { showTaskDeleteUndo } from '../ui/TaskDeleteUndo';
 import type { TaskMutationService } from './TaskMutationService';
@@ -30,22 +31,30 @@ export class TaskDeletionService {
     private readonly notify = showTaskDeleteUndo,
   ) {}
 
-  async deleteTask(task: TaskItem): Promise<TaskActionFeedback> {
+  async deleteTask(task: TaskItem, trace = startDeleteTrace('board')): Promise<TaskActionFeedback> {
     const { listId, id } = task;
     const key = JSON.stringify([listId, id]);
-    if (this.pending.has(key) || this.store.isPendingDelete(task)) return { ok: true };
+    if (this.pending.has(key) || this.store.isPendingDelete(task)) {
+      trace?.event('duplicate');
+      return { ok: true };
+    }
     const entry: PendingDelete = {};
-    const conflict = () => ({ ok: false, message: t(task.parent ? 'task.delete.subtaskConflict' : 'task.delete.conflict') });
+    const conflict = () => {
+      trace?.event('conflict');
+      return { ok: false, message: t(task.parent ? 'task.delete.subtaskConflict' : 'task.delete.conflict') };
+    };
     this.pending.set(key, entry);
     try {
+      trace?.event('flush');
       const clicked = this.mutations.deletionSource(task);
       await this.mutations.flushTree(task);
       const source = this.store.getTaskById(listId, id);
       if (!source || !sameTaskForDeletion(this.mutations.deletionSource(clicked), source)) {
         return conflict();
       }
+      if (!source.etag) trace?.event('preflight');
       const verified = source.etag ? source : await this.mutations.verify(source, 'delete');
-      const target = await deletionTarget(verified, this.store.getSnapshot().tasks);
+      const target = await deletionTarget(verified, this.store.getSnapshot().tasks, trace);
       const current = this.store.getTaskById(listId, id);
       if (this.disposed || this.pending.get(key) !== entry || this.store.isPendingDelete(source) ||
           !current || !sameTaskForDeletion(verified, current)) {
@@ -66,9 +75,11 @@ export class TaskDeletionService {
       entry.resume();
       const deleted = await this.repository.scheduleTaskDelete(target, token);
       if (deleted) this.confirmExternal(listId, id);
+      trace?.event(deleted ? 'applied' : 'cancelled');
       return { ok: true };
     } catch (error) {
       if (error instanceof RepositoryError && error.code === 'CONFLICT') return conflict();
+      trace?.event('failed');
       return {
         ok: false,
         message: error instanceof Error && !(error instanceof RepositoryError && error.code === 'API_ERROR')

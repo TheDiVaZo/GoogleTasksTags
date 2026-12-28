@@ -101,10 +101,13 @@ describe('conditional top-level deletion', () => {
       Response.json({ items: [current], nextPageToken: 'next' }),
       Response.json({ items: [{ ...child, position: 'z', etag: 'new' }] }),
       new Response(null, { status: 204 }));
-    await api.deleteTask(await deletionTarget(map(raw), [map(child)]));
+    const trace = vi.fn();
+    await api.deleteTask(await deletionTarget(map(raw), [map(child)]), trace);
     expect(requests.map(r => [r.method, r.headers.get('If-Match')])).toEqual([
       ['DELETE', 'v1'], ['GET', null], ['GET', null], ['DELETE', 'v2'],
     ]);
+    expect(trace.mock.calls).toEqual([['delete'], ['http_error', 412], ['check_version'],
+      ['version_retry'], ['delete'], ['deleted']]);
   });
 
   it('deletes a standalone task after a version-only change', async () => {

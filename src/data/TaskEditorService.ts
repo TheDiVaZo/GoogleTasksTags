@@ -4,6 +4,7 @@ import { compareByPosition } from '../domain/TaskTreeBuilder';
 import { t } from '../i18n/i18n';
 import type { DomBridge } from '../integration/DomBridge';
 import { extractYmdFromDue } from '../shared/dateUtils';
+import { startDeleteTrace } from '../shared/deleteDiagnostics';
 import type { TaskInsert, TaskPatch } from '../shared/messages';
 import type { GoogleTaskList, TaskItem } from '../shared/types';
 import { TaskMutationService } from './TaskMutationService';
@@ -213,6 +214,8 @@ export class TaskEditorService {
     const destination = moving ? this.store.getSnapshot().lists.find(list => list.id === task.listId) : undefined;
     if (moving && !destination) throw new EditorConflictError();
 
+    const traces = new Map(children.filter(row => row.deleted && row.original)
+      .map(row => [row, startDeleteTrace('editor')] as const));
     try {
       // A lost POST response can mean the server already created a child.
       // Never infer identity from a title or blindly insert a second copy.
@@ -241,6 +244,7 @@ export class TaskEditorService {
       const rows = mode === 'inserted' ? [] : [task, ...Array.from(touched).filter(child => child.original)];
       for (let i = 0; i < rows.length; i += 4) {
         await Promise.all(rows.slice(i, i + 4).map(async row => {
+          traces.get(row)?.event('preflight');
           row.original = row.deleted
             ? await this.mutations.verify(row.original!, 'delete').catch(subtaskDeletionFailed)
             : await this.mutations.verify(row.original!);
@@ -289,8 +293,11 @@ export class TaskEditorService {
       for (const child of children) {
         if (!child.deleted || !child.original) continue;
         const { listId, id } = child.original;
-        const target = await deletionTarget(child.original);
+        const trace = traces.get(child);
+        const target = await deletionTarget(child.original, [], trace);
         await this.repository.deleteTask(target).catch(subtaskDeletionFailed);
+        trace?.event('applied');
+        traces.delete(child);
         subtasks.splice(subtasks.indexOf(child), 1);
         this.store.removeTask(listId, id);
       }
@@ -298,6 +305,10 @@ export class TaskEditorService {
       // Google can reassign IDs when moving a whole task tree.
       if (destination) await this.move(draft, destination);
     } catch (error) {
+      for (const trace of traces.values()) {
+        trace?.event(error instanceof EditorConflictError || (error instanceof RepositoryError && error.code === 'CONFLICT')
+          ? 'conflict' : 'failed');
+      }
       if (error instanceof RepositoryError && error.code === 'CONFLICT') throw new EditorConflictError();
       if (error instanceof RepositoryError && error.code === 'API_ERROR') {
         throw new Error(t('editor.saveFailed'), { cause: error });

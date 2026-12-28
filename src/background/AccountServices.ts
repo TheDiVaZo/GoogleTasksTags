@@ -9,6 +9,8 @@ import { AuthError, AccountAuth } from './auth';
 import { GoogleTasksApiClient, GoogleTasksApiError } from './googleTasksApi';
 import { TagManager } from './TagManager';
 import { TaskDeleteQueue } from './TaskDeleteQueue';
+import { DELETE_DIAGNOSTICS, type DeleteEvent } from '../shared/deleteDiagnostics';
+import { DeleteLog } from './DeleteLog';
 import { TaskListService } from './TaskListService';
 import { AttachmentBackend } from './AttachmentBackend';
 
@@ -20,6 +22,7 @@ export function createAccountServices(
   const apiClient = new GoogleTasksApiClient(auth);
   const taskLists = new TaskListService(apiClient);
   const deletions = new TaskDeleteQueue();
+  const log = DELETE_DIAGNOSTICS ? new DeleteLog(id) : undefined;
   const attachments = new AttachmentBackend(auth);
   const sync = new SettingsSync(auth);
   const tagManager = new TagManager(apiClient, broadcastChanges, new SettingsRepository([], sync.store, id));
@@ -39,9 +42,18 @@ export function createAccountServices(
   }
 
   function deleteTask(target: TaskDeleteTarget, senderTabId?: number): Promise<void> {
-    const { listId, taskId } = target;
+    const { listId, taskId, trace } = target;
+    const event: DeleteEvent | undefined = log && trace
+      ? (stage, status) => log.record(trace, stage, status, target.subtask)
+      : undefined;
+    event?.('queued');
     return deletions.run(listId, async () => {
-      await apiClient.deleteTask(target);
+      try {
+        await apiClient.deleteTask(target, event);
+      } catch (error) {
+        event?.(error instanceof AuthError ? 'auth' : 'failed');
+        throw error;
+      }
       tagManager.recordDeletion(listId, taskId);
       void broadcastChanges({ type: 'TASK_DELETED', listId, taskId }, senderTabId);
     });
@@ -59,6 +71,14 @@ export function createAccountServices(
         return { ok: true, data: { authenticated: true, drive } };
       }
       switch (message.type) {
+        case 'DELETE_LOG_EVENT':
+          log?.record(message.trace, message.stage);
+          return { ok: true, data: null };
+        case 'GET_DELETE_LOG':
+          return { ok: true, data: log ? await log.read() : [] };
+        case 'CLEAR_DELETE_LOG':
+          await log?.clear();
+          return { ok: true, data: null };
         case 'ATTACHMENT':
           return { ok: true, data: await attachments.handle(message) };
         case 'AUTH_CHECK': {
@@ -133,6 +153,7 @@ export function createAccountServices(
           return { ok: true, data: { deleted: true } };
         }
         case 'SCHEDULE_TASK_DELETE': {
+          if (message.trace) log?.record(message.trace, 'pending', undefined, message.subtask);
           const deleted = await deletions.schedule(message.token, () => deleteTask(message, senderTabId));
           return { ok: true, data: { deleted } };
         }
@@ -198,6 +219,7 @@ export function createAccountServices(
 
   function dispose(): void {
     auth.invalidate();
+    void log?.clear().catch(() => {});
     sync.dispose();
     tagManager.invalidateAccount();
     attachments.reset();

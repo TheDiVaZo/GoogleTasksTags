@@ -2,6 +2,7 @@ import { TagParser } from '../domain/TagParser';
 import { t } from '../i18n/i18n';
 import type { DomActionResult, DomBridge } from '../integration/DomBridge';
 import type { TaskPatch } from '../shared/messages';
+import type { DeleteTrace } from '../shared/deleteDiagnostics';
 import type { GoogleTaskList, TaskItem, TaskStatus } from '../shared/types';
 import { TaskMutationService } from './TaskMutationService';
 import { TaskDeletionService } from './TaskDeletionService';
@@ -302,8 +303,8 @@ export class TaskService {
     }
   }
 
-  deleteTask(task: TaskItem): Promise<TaskActionFeedback> {
-    return this.deletions.deleteTask(task);
+  deleteTask(task: TaskItem, trace?: DeleteTrace): Promise<TaskActionFeedback> {
+    return this.deletions.deleteTask(task, trace);
   }
 
   private async updateTaskNotes(

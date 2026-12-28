@@ -1,5 +1,6 @@
 import type { SettingsWrite } from '../settings/SettingsRepository';
 import type { AttachmentRequest } from './attachments';
+import type { DeleteTraceRef, DeleteStage } from './deleteDiagnostics';
 import type { GoogleTaskList, GoogleTaskRaw, TaskStatus } from './types';
 
 export const TASK_DELETE_UNDO_MS = 5_000;
@@ -11,6 +12,7 @@ export interface TaskDeleteTarget {
   /** Without a captured snapshot we never retry with a different version. */
   fingerprint?: string;
   subtask?: boolean;
+  trace?: DeleteTraceRef;
 }
 
 /** A missing parent promotes a child to the top level. Only previous may be omitted. */
@@ -42,6 +44,8 @@ export interface TaskInsert {
 
 export type BackgroundRequest =
   | AttachmentRequest
+  | { type: 'DELETE_LOG_EVENT'; trace: DeleteTraceRef; stage: DeleteStage }
+  | { type: 'GET_DELETE_LOG' | 'CLEAR_DELETE_LOG' }
   | { type: 'SETTINGS_INIT' }
   | ({ type: 'SETTINGS_WRITE' } & SettingsWrite)
   | { type: 'SYNC_SETTINGS'; force?: boolean }

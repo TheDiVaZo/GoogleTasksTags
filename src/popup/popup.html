@@ -329,6 +329,17 @@
           <button type="button" class="tag-action" id="tagSignIn" hidden data-i18n="auth.banner.sign_in"></button>
           <div id="tagRows" class="tag-rows"></div>
         </section>
+
+        <section class="settings-card" id="deleteDiagnostics" aria-labelledby="downloadDeleteLog" hidden>
+          <div class="setting-desc" id="deleteLogHint" data-i18n="popup.deleteLog.hint"></div>
+          <div class="delete-log-actions">
+            <button type="button" class="reset-btn" id="downloadDeleteLog" aria-describedby="deleteLogHint"
+              data-i18n="popup.deleteLog.download"></button>
+            <button type="button" class="reset-btn" id="clearDeleteLog"
+              data-i18n="popup.deleteLog.clear" data-i18n-aria-label="popup.deleteLog.clearLabel"></button>
+          </div>
+          <div class="sync-status" id="deleteLogStatus" role="status"></div>
+        </section>
       </main>
 
       <footer class="popup-footer" id="popupFooter" hidden>

@@ -402,6 +402,14 @@ body {
 }
 #lastTabHint { padding: 4px 12px 8px; }
 
+#deleteLogHint, #deleteLogStatus:not(:empty) { padding: 2px 12px 4px; }
+.delete-log-actions {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding: 0 2px;
+}
+
 /* Footer */
 .popup-footer {
   display: grid;

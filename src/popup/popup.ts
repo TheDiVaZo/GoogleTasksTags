@@ -13,6 +13,8 @@ import {
 import { SettingsStore } from '../settings/SettingsStore';
 import { SYNC_STATUS_KEY, type SyncStatus } from '../settings/SettingsRepository';
 import { accountSender, currentAccountId, scopedKey } from '../shared/account';
+import { DELETE_DIAGNOSTICS } from '../shared/deleteDiagnostics';
+import { bindDeleteDiagnostics } from './DeleteDiagnostics';
 import { PopupAccount } from './PopupAccount';
 import { DefaultListSetting } from './DefaultListSetting';
 import { TabSettings } from './TabSettings';
@@ -118,6 +120,8 @@ class PopupController {
   }
 
   private bindEvents(): void {
+    if (DELETE_DIAGNOSTICS) bindDeleteDiagnostics(this.send);
+
     this.languageSelect?.addEventListener('change', () => {
       const value = this.languageSelect?.value;
       if (isLanguageSetting(value)) {
