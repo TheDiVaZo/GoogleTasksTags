@@ -159,8 +159,8 @@
         <p>
           Renaming, merging, or deleting a tag affects parent tasks across all lists,
           regardless of the current board or filters, including
-          completed and archived tasks. Renaming a tag updates matching <code>:tags:</code> entries
-          in Google Tasks when you press Enter or leave the field. Merging tags and deleting a tag
+          completed and archived tasks. Saving a new name in the sidebar dialog, column header,
+          or settings updates matching <code>:tags:</code> entries in Google Tasks. Merging tags and deleting a tag
           require confirmation. TaskTags can use a recent count for the preview. It checks the
           affected tasks again with Google before applying the change and asks for confirmation
           again if the set of tasks changed. These actions preserve the tasks and leave subtask
@@ -277,7 +277,7 @@
           <li>
             <strong>Changes across devices.</strong> Settings files include an installation
             identifier, version information, and deletion markers so TaskTags can combine changes
-            from different devices. A marker can retain the name of a tag whose color you cleared.
+            from different devices. A marker can retain a tag name after you delete the tag or clear its color.
             TaskTags writes a new copy before removing the older copies it merged. If cleanup fails,
             older copies may remain in Drive.
           </li>
@@ -305,9 +305,14 @@
           <li>
             <strong>Tag names.</strong> The extension automatically caches discovered tag names and the time of the last scan in
             <code>chrome.storage.local</code> so the settings panel can open quickly. These names
-            come from your descriptions and may contain personal information. Names remain in the
+            can come from your descriptions or the sidebar and may contain personal information. Names remain in the
             catalog even after the last task using them disappears, until you rename or delete the
-            tag in settings or on a board, or clear the extension’s local data.
+            tag in the sidebar, settings, or a board, or clear the extension’s local data.
+          </li>
+          <li>
+            <strong>Tags created in the sidebar.</strong> TaskTags saves the name, optional color,
+            and a flag that keeps the tag available when no task uses it. These preferences sync
+            to Google Drive if enabled. Creating a tag or changing its color leaves task descriptions unchanged.
           </li>
           <li>
             <strong>Custom tag order.</strong> The same tag order applies to the sidebar, Tags
@@ -372,7 +377,7 @@
           <li>
             <strong>Groups within columns.</strong> TaskTags uses the selected sort fields, including
             tags, to group tasks locally. Group headings can show task titles, list names, tags,
-            scheduled dates, deadlines, star status, and counts. The extension keeps group values and your choice of which groups
+            scheduled dates, deadlines, completion status, star status, and counts. The extension keeps group values and your choice of which groups
             to collapse in tab memory until you reload or close the page. Filtering, sorting, and
             grouping change only the display. They do not change your tasks or their order in Google Tasks.
           </li>
@@ -432,9 +437,9 @@
             remain available.
           </li>
           <li>
-            Under <strong>Tags</strong>, reset an individual color or select the trash icon to delete
+            In the sidebar or under <strong>Tags</strong> in settings, reset an individual color or select the trash icon to delete
             a tag. Confirming removes the tag from matching task descriptions and, after successful
-            completion, from this device’s catalog and the saved colors.
+            completion, from this device’s catalog and the saved tag preferences.
           </li>
           <li>
             Removing TaskTags from Chrome clears its local cache and unsent changes on this device.
