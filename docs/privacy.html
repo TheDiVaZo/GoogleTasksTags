@@ -232,6 +232,13 @@
             the draft, reloading the page, or closing the tab clears unsaved changes.
           </li>
           <li>
+            <strong>Subtasks on boards.</strong> When you move a subtask on a TaskTags board,
+            TaskTags immediately queues the change for Google Tasks. It sends the list, parent
+            and subtask IDs, the subtask’s version identifier, and the preceding subtask’s ID
+            if there is one. TaskTags remembers which tasks you collapse separately for each
+            board, using list and task IDs in tab memory until you reload or close the page.
+          </li>
+          <li>
             <strong>Uploaded files.</strong> Files you select or drop and images you paste stay in
             the draft until you choose <strong>Create</strong> or <strong>Save</strong>. After saving
             the task, TaskTags uploads them to the regular, private <code>TaskTags/Attachments</code>
