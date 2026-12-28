@@ -38,10 +38,12 @@ export function createAccountServices(
     await broadcastChanges({ type: 'TASKS_PATCHED', changed: [update] }, senderTabId);
   }
 
-  async function deleteTask(listId: string, taskId: string, etag?: string, senderTabId?: number): Promise<void> {
-    await apiClient.deleteTask(listId, taskId, etag);
-    tagManager.recordDeletion(listId, taskId);
-    void broadcastChanges({ type: 'TASK_DELETED', listId, taskId }, senderTabId);
+  function deleteTask(listId: string, taskId: string, etag?: string, senderTabId?: number): Promise<void> {
+    return deletions.run(listId, async () => {
+      await apiClient.deleteTask(listId, taskId, etag);
+      tagManager.recordDeletion(listId, taskId);
+      void broadcastChanges({ type: 'TASK_DELETED', listId, taskId }, senderTabId);
+    });
   }
 
   async function handleRequest(message: BackgroundRequest, senderTabId?: number): Promise<BackgroundResponse> {
