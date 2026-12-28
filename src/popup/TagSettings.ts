@@ -1,18 +1,13 @@
 import { TagParser } from '../domain/TagParser';
 import { i18n, t } from '../i18n/i18n';
-import { cachedTagNames, isTagColor, TAG_NAMES_KEY, TagProperty, TagMetadata } from '../settings/TagMetadata';
+import { cachedTagNames, TAG_NAMES_KEY, TagProperty, TagMetadata } from '../settings/TagMetadata';
 import { TagOrderStore } from '../settings/TagOrderStore';
 import { accountSender, currentAccountId, scopedKey } from '../shared/account';
 import type { BackgroundRequest, TagChangeResult } from '../shared/messages';
 import { Icons } from '../ui/icons';
 import { bindTagReorder, createTagGrip } from '../ui/tabReorder';
-import { changedTagColors, tagForeground, watchTagMetadata } from '../ui/tagColors';
-
-const PALETTE = [
-  '#D50000', '#E67C73', '#F4511E', '#F6BF26', '#33B679', '#0B8043',
-  '#039BE5', '#4285F4', '#3F51B5', '#7986CB', '#8E24AA', '#616161',
-  '#F28B82', '#FDD663', '#81C995', '#8AB4F8', '#C58AF9', '#FBA9D6',
-];
+import { createTagColorPicker } from '../ui/TagColorPicker';
+import { changedTagColors, watchTagMetadata } from '../ui/tagColors';
 
 function button(title: string, action: () => void, icon?: SVGSVGElement): HTMLButtonElement {
   const element = document.createElement('button');
@@ -396,61 +391,15 @@ export class TagSettings {
 
   private chooseColor(tag: string, current?: string): void {
     if (this.changing.has(tag)) return;
-    const body = document.createElement('div');
-    const palette = document.createElement('div');
-    palette.className = 'tag-palette';
-    const custom = document.createElement('div');
-    custom.className = 'tag-custom';
-    const picker = document.createElement('input');
-    picker.type = 'color';
-    picker.name = 'tagColor';
-    picker.setAttribute('aria-label', t('tags.custom'));
-    const hex = document.createElement('input');
-    hex.className = 'tag-input';
-    hex.name = 'tagHex';
-    hex.setAttribute('aria-label', t('tags.hex'));
-    hex.placeholder = '#4285F4';
-    hex.spellcheck = false;
     const save = (color: string | null): void => {
       this.dialog.close();
       void this.saveColor(tag, color);
     };
-    const apply = button(t('tags.apply'), () => save(picker.value));
-    const select = (value: string): void => {
-      hex.value = value.toUpperCase();
-      picker.value = value;
-      apply.disabled = false;
-      hex.removeAttribute('aria-invalid');
-      for (const swatch of palette.querySelectorAll('button')) {
-        swatch.setAttribute('aria-pressed', String(swatch.title === hex.value));
-      }
-    };
-    for (const value of PALETTE) {
-      const swatch = button(value, () => select(value));
-      swatch.className = 'tag-swatch';
-      swatch.setAttribute('aria-label', value);
-      swatch.title = value;
-      swatch.textContent = '';
-      swatch.style.backgroundColor = value;
-      swatch.style.color = tagForeground(value);
-      palette.append(swatch);
-    }
-    picker.oninput = () => select(picker.value);
-    hex.oninput = () => {
-      const color = '#' + hex.value.trim().replace(/^#/, '');
-      if (isTagColor(color)) select(color);
-      else {
-        hex.setAttribute('aria-invalid', 'true');
-        apply.disabled = true;
-      }
-    };
-    hex.title = t('tags.error.color');
-    hex.onkeydown = event => {
+    const controls = createTagColorPicker(current ?? '#4285F4', () => { apply.disabled = !controls.valid; });
+    const apply = button(t('tags.apply'), () => save(controls.color));
+    controls.hex.onkeydown = event => {
       if (event.key === 'Enter' && !apply.disabled) apply.click();
     };
-    select(current ?? '#4285F4');
-    custom.append(picker, hex);
-    body.append(palette, custom);
-    this.showDialog(t('tags.pick', { tag }), body, apply, button(t('tags.default'), () => save(null)));
+    this.showDialog(t('tags.pick', { tag }), controls.body, apply, button(t('tags.default'), () => save(null)));
   }
 }

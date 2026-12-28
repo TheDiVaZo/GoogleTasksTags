@@ -5,6 +5,7 @@ import { TAG_METADATA_KEY as key, TAG_NAMES_KEY } from '../settings/TagMetadata'
 import { TAG_ORDER_KEY } from '../settings/tagOrder';
 import type { BackgroundRequest, BackgroundResponse } from '../shared/messages';
 import * as tabReorder from '../ui/tabReorder';
+import { createTagColorPicker } from '../ui/TagColorPicker';
 import { watchTagColors } from '../ui/tagColors';
 
 type Listener = (changes: Record<string, chrome.storage.StorageChange>, area: string) => void;
@@ -69,6 +70,7 @@ class ElementStub extends EventTarget {
   }
   click() { if (!this.disabled) this.dispatchEvent(new Event('click')); }
   setAttribute(key: string, value: string) { this.attrs.set(key, value); }
+  getAttribute(key: string) { return this.attrs.get(key) ?? null; }
   removeAttribute(key: string) { this.attrs.delete(key); }
   focus() {}
   select() {}
@@ -120,6 +122,33 @@ async function popup() {
 }
 
 afterEach(() => vi.unstubAllGlobals());
+
+describe('shared color picker', () => {
+  it('distinguishes no color from an invalid value and keeps the palette and hex input in sync', () => {
+    vi.stubGlobal('document', { createElement: () => new ElementStub() });
+    const changed = vi.fn();
+    const picker = createTagColorPicker(null, changed);
+    expect(picker.valid).toBe(true);
+    expect(picker.color).toBeNull();
+    const swatch = picker.body.children[0]!.children[0] as HTMLButtonElement;
+    swatch.click();
+    expect(picker.color).toBe(swatch.title);
+    expect(picker.hex.value).toBe(swatch.title);
+    expect(swatch.getAttribute('aria-pressed')).toBe('true');
+    picker.hex.value = 'xyz';
+    picker.hex.dispatchEvent(new Event('input'));
+    expect(picker.valid).toBe(false);
+    picker.hex.value = '12abcd';
+    picker.hex.dispatchEvent(new Event('input'));
+    expect(picker.valid).toBe(true);
+    expect(picker.color).toBe('#12ABCD');
+    expect(swatch.getAttribute('aria-pressed')).toBe('false');
+    picker.reset();
+    expect(picker.valid).toBe(true);
+    expect(picker.color).toBeNull();
+    expect(changed).toHaveBeenCalledTimes(4);
+  });
+});
 
 describe('popup tag order', () => {
   it('moves cached and synced tags during discovery, keeps pending colors and restores alphabetical order', async () => {
