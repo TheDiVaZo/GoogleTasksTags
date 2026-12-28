@@ -356,7 +356,7 @@ describe('stored board preferences', () => {
     expect(parseBoardSettings({
       ...invalid,
       sorting: [
-        { field: 'status', direction: 'asc' },
+        { field: 'notes', direction: 'asc' },
         { field: 'due', direction: 'desc' },
         { field: 'due', direction: 'asc' },
         { field: 'title', direction: 'invalid' },

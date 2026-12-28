@@ -5,7 +5,7 @@ import { compileBoardSort } from './BoardSorting';
 import { TaskSearchService } from './TaskSearchService';
 
 export const SORT_FIELDS = [
-  'title', 'due', 'deadline', 'updated', 'completed', 'list', 'tags', 'tagCount', 'subtaskCount', 'starred',
+  'title', 'status', 'due', 'deadline', 'updated', 'completed', 'list', 'tags', 'tagCount', 'subtaskCount', 'starred',
 ] as const;
 
 const TEXT_OPERATORS = ['contains', 'equals', 'startsWith', 'endsWith', 'empty'] as const;

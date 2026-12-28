@@ -47,7 +47,7 @@ function select<T extends string>(
 
 function directionLabel(field: SortField, direction: SortRule['direction']): string {
   if (field === 'tags' || field === 'list' || field === 'title') return t(`board.text.${direction}`);
-  if (field === 'starred') return t(`board.starred.${direction}`);
+  if (field === 'starred' || field === 'status') return t(`board.${field}.${direction}`);
   if (field === 'tagCount' || field === 'subtaskCount') return t(`board.number.${direction}`);
   return t(`board.date.${direction}`);
 }

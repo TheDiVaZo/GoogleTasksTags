@@ -63,6 +63,12 @@ describe('sort group headings', () => {
     expect(render(values, new Set(), 'tags:Work', 'Work').toggle.title).toContain(t('group.noOtherTags'));
   });
 
+  it.each([[0, 'group.incomplete'], [1, 'group.completed']] as const)('labels status %i in mixed groups', (value, label) => {
+    const { toggle } = render([{ field: 'status', value }, { field: 'title', value: 'Demo' }]);
+    expect(toggle.title).toContain(t('board.field.status') + ' — ' + t(label));
+    expect(toggle.children[1]?.children[0]?.children.at(-1)?.textContent).toBe(t(label));
+  });
+
   it('keeps a group collapsed on redraw only in the corresponding column and view', () => {
     const values: SortGroupValue[] = [{ field: 'due', value: null }];
     const state = new Set<string>();

@@ -29,6 +29,7 @@ function sortValue(
 ): SortValue {
   switch (field) {
     case 'title': return task.title.trim() || null;
+    case 'status': return Number(task.status === 'completed');
     case 'list': return task.listTitle.trim() || null;
     case 'tags': {
       const tags = new Set(task.tags);

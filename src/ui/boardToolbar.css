@@ -220,6 +220,11 @@
   background: var(--gtt-nav-active-bg);
 }
 
+.gtt-board-sort-row select {
+  width: auto;
+  flex-basis: auto;
+}
+
 .gtt-board-sort-row .gtt-board-grip {
   width: 24px;
   cursor: grab;

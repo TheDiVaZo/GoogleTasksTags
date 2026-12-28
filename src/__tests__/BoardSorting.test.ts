@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { sortColumn } from '../domain/BoardSorting';
-import { defaultBoardSettings, type BoardSettings, type SortField } from '../domain/BoardView';
+import { defaultBoardSettings, parseBoardSettings, type BoardSettings, type SortField } from '../domain/BoardView';
 import type { TaskItem, TaskTreeNode } from '../shared/types';
 
 function row(id: string, fields: Partial<TaskItem> = {}, subtasks: TaskItem[] = []): TaskTreeNode {
@@ -71,6 +71,28 @@ describe('sorting and grouping by tags', () => {
 });
 
 describe('column groups', () => {
+  it('orders and groups by the parent status independently of completion timestamps', () => {
+    const done = row('C', { status: 'completed' }, [row('C.1').task]);
+    const open = row('Z', { completed: '2026-12-01T10:00:00Z' });
+    const other = row('B', { status: 'completed', completed: '2026-12-01T10:00:00Z' });
+    const tasks = [done, open, other];
+    const prefs = by('status');
+    expect(sortColumn(tasks, prefs).groups?.map(g => g.nodes)).toEqual([[open], [done, other]]);
+    prefs.sorting[0]!.direction = 'desc';
+    expect(sortColumn(tasks, prefs).groups?.map(g => g.nodes)).toEqual([[done, other], [open]]);
+    expect(sortColumn(tasks, { ...by('status', 'title'), groupBySort: false }).nodes).toEqual([open, other, done]);
+    expect(sortColumn(tasks, by('title', 'status')).nodes).toEqual([other, done, open]);
+    expect(done.subtasks[0]?.id).toBe('C.1');
+  });
+
+  it('round-trips the status rule on all custom boards and keeps native sorting off', () => {
+    const prefs = by('status', 'completed');
+    for (const board of ['search', 'tags', 'starred', 'lists'] as const) {
+      expect(parseBoardSettings(prefs, board)).toEqual(prefs);
+    }
+    expect(parseBoardSettings(prefs, 'native').sorting).toEqual([]);
+  });
+
   it('groups equal deadlines, keeps undated tasks last in either direction and honors the scheduled date separately', () => {
     const first = row('A', { deadline: '2026-12-31', due: '2026-12-03' });
     const same = row('B', { deadline: '2026-12-31', due: '2026-12-02', status: 'completed' });

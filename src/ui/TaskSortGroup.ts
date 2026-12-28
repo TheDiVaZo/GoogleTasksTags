@@ -26,6 +26,10 @@ function groupLabel({ field, value }: SortGroupValue, columnTag?: string): Group
       if (field === 'completed') return { text: date ?? t('group.noCompleted'), icon: Icons.tasks(16) };
       return { text: date ?? t('group.noDue'), icon: Icons.calendar(16) };
     }
+    case 'status':
+      return value
+        ? { text: t('group.completed'), icon: Icons.checkboxChecked(17) }
+        : { text: t('group.incomplete'), icon: Icons.checkboxUnchecked(17) };
     case 'starred':
       return value
         ? { text: t('group.starred'), icon: Icons.starFilled(17) }
