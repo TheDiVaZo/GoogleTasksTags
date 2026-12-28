@@ -32,6 +32,7 @@ function renderBoard(
   function createElement() {
     const element = Object.assign(new EventTarget(), {
       className: '', classList: { add(name: string) { element.className += ' ' + name; } }, querySelector: () => null,
+      querySelectorAll: () => [],
       append(...nodes: { className?: string }[]) {
         for (const node of nodes) {
           if (this.className === 'gtt-column-actions' && node instanceof EventTarget) actions.push(node);

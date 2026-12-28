@@ -60,6 +60,7 @@ export class TaskCard {
 
     const subtaskFormSlot = document.createElement('div');
     subtaskFormSlot.className = 'gtt-subtask-form-slot';
+    subtaskFormSlot.dataset.gttSubtaskSlot = JSON.stringify([this.props.columnKey, node.task.listId, node.task.id]);
     const toggle = node.subtasks.length ? document.createElement('button') : undefined;
     let expand: (() => void) | undefined;
 
@@ -443,7 +444,7 @@ export class TaskCard {
     cancelBtn.className = 'gtt-btn gtt-btn-subtle gtt-btn-sm';
     cancelBtn.textContent = t('task.subtask.cancel');
     cancelBtn.addEventListener('click', () => {
-      slot.replaceChildren();
+      form.remove();
     });
 
     form.addEventListener('submit', async (event) => {
@@ -456,7 +457,7 @@ export class TaskCard {
       input.disabled = true;
       const res = await taskService.addSubtask(parentTask, title);
       if (res.ok) {
-        slot.replaceChildren();
+        form.remove();
       } else {
         submitBtn.disabled = false;
         input.disabled = false;
@@ -469,7 +470,7 @@ export class TaskCard {
 
     input.addEventListener('keydown', (event) => {
       if (event.key === 'Escape') {
-        slot.replaceChildren();
+        form.remove();
       }
     });
 

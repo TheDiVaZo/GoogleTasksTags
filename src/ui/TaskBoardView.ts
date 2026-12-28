@@ -224,12 +224,20 @@ export class TaskBoardView {
       fragment.append(column.render());
       bodies.set(key, column.body);
     }
+    // A move can finish after the user has started typing the next subtask.
+    // Keep each live form in the same copy of the parent across a redraw.
+    const active = document.activeElement as HTMLElement | null;
+    for (const form of this.boardHost.querySelectorAll<HTMLFormElement>('.gtt-subtask-form')) {
+      const key = form.parentElement?.dataset.gttSubtaskSlot;
+      if (key) fragment.querySelector(`[data-gtt-subtask-slot="${CSS.escape(key)}"]`)?.appendChild(form);
+    }
     // Keep moving the same child with repeated arrow keys in the same column.
-    const active = document.activeElement;
     const grip = active && this.boardHost.contains(active) && active.matches(':focus-visible')
       ? active.getAttribute('data-gtt-subtask-grip') : null;
     this.scroll.replace(fragment, bodies, resetScroll);
-    if (grip) {
+    if (active && this.boardHost.contains(active)) {
+      active.focus({ preventScroll: true });
+    } else if (grip) {
       const handle = this.boardHost.querySelector<HTMLElement>(`[data-gtt-subtask-grip="${CSS.escape(grip)}"]`);
       handle?.focus({ preventScroll: true });
       handle?.closest('.gtt-subtask-row')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
