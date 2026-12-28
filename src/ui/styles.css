@@ -820,7 +820,51 @@
 .gtt-subtask-toggle[aria-expanded="false"] svg { transform: rotate(-90deg); }
 .gtt-subtask-toggle[aria-expanded="false"] { color: var(--gtt-accent); }
 .gtt-subtask-toggle:is(:hover, :focus-visible) { background: var(--gtt-hover-bg); }
-.gtt-subtask-toggle:focus-visible { outline: 2px solid var(--gtt-accent); }
+.gtt-subtask-toggle:focus-visible,
+.gtt-subtask-row [data-gtt-subtask-grip]:focus-visible { outline: 2px solid var(--gtt-accent); }
+
+/* Use the existing indentation so the handle never shifts a checkbox or covers its label. */
+.gtt-subtask-row [data-gtt-subtask-grip] {
+  position: absolute;
+  left: -20px;
+  top: 6px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--gtt-card-bg);
+  color: var(--gtt-text-muted);
+  cursor: grab;
+}
+
+@media (hover: hover) {
+  .gtt-subtask-row:not(:hover, :focus-within) [data-gtt-subtask-grip] { opacity: 0; }
+}
+.gtt-subtask-row [data-gtt-subtask-grip]:hover { background: var(--gtt-row-hover-bg); }
+.gtt-subtask-row [data-gtt-subtask-grip]:active { cursor: grabbing; }
+.gtt-subtask-row[data-gtt-dragging] { opacity: .45; }
+/* During a drag, treat the indent, checkbox and actions as one drop target.
+   Crossing a nested button just before release can otherwise cancel the drop. */
+.gtt-subtasks-list:has(> [data-gtt-dragging]) .gtt-subtask-row::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 -1px -20px;
+  z-index: 3;
+}
+.gtt-subtask-row[data-gtt-drop]::after {
+  content: "";
+  position: absolute;
+  inset-inline: -6px 6px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--gtt-accent);
+  pointer-events: none;
+}
+.gtt-subtask-row[data-gtt-drop="before"]::after { top: -1px; }
+.gtt-subtask-row[data-gtt-drop="after"]::after { bottom: -1px; }
 
 .gtt-check-btn {
   position: relative;
@@ -1443,6 +1487,15 @@ button.gtt-due-chip:focus-visible {
 }
 
 @media (hover: hover) {
+  /* The action strip normally covers the title. Keep it readable while
+     choosing the row to move or the parent to collapse. */
+  .gtt-task-row:has(:is([data-gtt-subtask-grip], .gtt-subtask-toggle):is(:hover, :focus-visible)) .gtt-task-actions:not(:focus-within),
+  .gtt-subtasks-list:has(> [data-gtt-dragging]) .gtt-task-actions {
+    opacity: 0;
+    pointer-events: none;
+    transition: none;
+  }
+
   .gtt-task-row:not(:hover):not(:focus-within) .gtt-task-actions:has(.gtt-starred) .gtt-icon-btn:not(.gtt-starred) {
     display: none;
   }

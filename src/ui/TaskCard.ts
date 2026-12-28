@@ -16,6 +16,7 @@ import { renderHighlightedText } from './highlight';
 import { Icons } from './icons';
 import { openListPickerPopup } from './ListPicker';
 import { openTagPickerPopup } from './TagPicker';
+import { bindSubtaskReorder, createGrip } from './tabReorder';
 import type { SubtaskFolds } from './SubtaskFolds';
 
 let nextSubtaskList = 0;
@@ -85,7 +86,7 @@ export class TaskCard {
   }
 
   private appendSubtasks(card: HTMLElement, toggle: HTMLButtonElement): () => void {
-    const { node, forceExpandSubtasks, subtaskFolds } = this.props;
+    const { node, forceExpandSubtasks, subtaskFolds, taskService, onNotify } = this.props;
     const list = document.createElement('div');
     list.className = 'gtt-subtasks-list';
     list.id = 'gtt-subtasks-' + ++nextSubtaskList;
@@ -110,6 +111,12 @@ export class TaskCard {
       event.stopPropagation();
       show(list.hidden === true);
     });
+    if (total > 1) {
+      bindSubtaskReorder(list, async (from, to) => {
+        const result = await taskService.reorderSubtask(node, from, to);
+        if (!result.ok && result.message) onNotify(result.message, 'error');
+      });
+    }
     return () => { if (list.hidden) show(true); };
   }
 
@@ -135,6 +142,13 @@ export class TaskCard {
     row.className = isSubtask ? 'gtt-task-row gtt-subtask-row' : 'gtt-task-row';
     if (isCompleted) {
       row.classList.add('gtt-row-completed');
+    }
+
+    if (isSubtask && this.props.node.subtasks.length > 1) {
+      row.dataset.gttSubtask = task.id;
+      const grip = createGrip('subtask', t('editor.moveSubtask', { title: task.title || t('task.untitled') }));
+      grip.dataset.gttSubtaskGrip = JSON.stringify([this.props.columnKey, task.listId, task.id]);
+      row.appendChild(grip);
     }
 
     // 1. Completion checkbox

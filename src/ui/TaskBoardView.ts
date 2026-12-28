@@ -148,10 +148,10 @@ export class TaskBoardView {
   update(slot?: HTMLElement): void {
     // Settings can change behind a native tab. Hidden columns have no scroll range.
     if (!slot && this.root.isConnected && this.root.closest('[hidden]')) return;
-    // A sync or a pending task save can finish while the user is editing a name.
-    const input = this.boardHost.querySelector<HTMLInputElement>('.gtt-column-name-input:focus');
-    if (input) {
-      input.addEventListener('blur', this.updateAfterRename, { once: true });
+    // Keep an active drag or rename alive if a previous write finishes mid-interaction.
+    const editing = this.boardHost.querySelector('.gtt-column-name-input:focus, .gtt-subtask-row[data-gtt-dragging]');
+    if (editing) {
+      editing.addEventListener(editing.matches('input') ? 'blur' : 'dragend', this.updateAfterInteraction, { once: true });
       return;
     }
     const mounting = slot && slot.firstElementChild !== this.root;
@@ -224,10 +224,19 @@ export class TaskBoardView {
       fragment.append(column.render());
       bodies.set(key, column.body);
     }
+    // Keep moving the same child with repeated arrow keys in the same column.
+    const active = document.activeElement;
+    const grip = active && this.boardHost.contains(active) && active.matches(':focus-visible')
+      ? active.getAttribute('data-gtt-subtask-grip') : null;
     this.scroll.replace(fragment, bodies, resetScroll);
+    if (grip) {
+      const handle = this.boardHost.querySelector<HTMLElement>(`[data-gtt-subtask-grip="${CSS.escape(grip)}"]`);
+      handle?.focus({ preventScroll: true });
+      handle?.closest('.gtt-subtask-row')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
   }
 
-  private readonly updateAfterRename = (): void => {
+  private readonly updateAfterInteraction = (): void => {
     queueMicrotask(() => { if (this.root.isConnected) this.update(); });
   };
 

@@ -182,10 +182,15 @@ class GoogleTasksTagsApp {
       void this.loadTasks(true);
     };
 
-    const onEdit: TaskEditHandler = (task, trigger, target) => {
-      const selected = target === 'parent' ? this.store.getParentTask(task) : task;
-      if (selected) this.editor.open(selected, trigger);
-      else this.showToast(t('editor.parentUnavailable'), 'error');
+    const onEdit: TaskEditHandler = async (task, trigger, target) => {
+      // Drafts need confirmed positions. A failed drop already reports its error
+      // on the board, so open the restored order in that case.
+      const tab = this.navigation.getActiveTab();
+      await this.mutations.waitForSubtaskMoves(task).catch(() => undefined);
+      if (!this.isRouteMounted || tab !== this.navigation.getActiveTab()) return;
+      const selected = target === 'parent' ? this.store.getParentTask(task) : this.store.getTaskById(task.listId, task.id);
+      if (selected && !this.store.isPendingDelete(selected)) this.editor.open(selected, trigger);
+      else this.showToast(t(target === 'parent' ? 'editor.parentUnavailable' : 'editor.unavailable'), 'error');
     };
     const shared = {
       onEdit, onTagMove,

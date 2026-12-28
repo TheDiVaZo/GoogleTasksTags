@@ -48,7 +48,8 @@ function renderCard(canEditTitle = true, count = 1, subtaskFolds = new SubtaskFo
     .map(row => row.children.filter(button => /\bgtt-(open-parent|edit)-btn\b/.test(button.className)));
   const fold = parts.find(part => part.className === 'gtt-subtask-toggle');
   const list = parts.find(part => part.className === 'gtt-subtasks-list');
-  return { editors, task, child, onEdit, fold, list, parts };
+  const grips = () => parts.filter(part => part.dataset.gttSubtaskGrip);
+  return { editors, task, child, onEdit, fold, list, grips, parts };
 }
 
 afterEach(() => vi.unstubAllGlobals());
@@ -56,8 +57,9 @@ afterEach(() => vi.unstubAllGlobals());
 describe('subtasks on a board card', () => {
   it('only shows applicable controls for zero or one subtask', () => {
     expect(renderCard(true, 0).fold).toBeUndefined();
-    const { fold, list } = renderCard();
+    const { fold, list, grips } = renderCard();
     expect(fold?.attrs.get('aria-controls')).toBe(list?.id);
+    expect(grips()).toHaveLength(0);
     fold!.click();
     expect(list?.hidden).toBe(true);
     expect(fold?.attrs.get('aria-expanded')).toBe('false');
@@ -66,10 +68,12 @@ describe('subtasks on a board card', () => {
     expect(list?.childElementCount).toBe(1);
   });
 
-  it('reports progress even when collapsed', () => {
-    const { fold, list } = renderCard(true, 3);
+  it('marks completed and active rows as movable and reports progress even when collapsed', () => {
+    const { fold, list, grips } = renderCard(true, 3);
     expect(fold?.attrs.get('aria-expanded')).toBe('true');
     expect(fold?.title).toBe(t('task.subtask.collapse', { done: 1, total: 3 }));
+    expect(list?.children.map(row => row.dataset.gttSubtask)).toEqual(['child', 's1', 's2']);
+    expect(grips().map(grip => grip.attrs.get('aria-keyshortcuts'))).toEqual(Array(3).fill('ArrowUp ArrowDown'));
     fold!.click();
     expect(fold?.attrs.get('aria-label')).toBe(t('task.subtask.expand', { done: 1, total: 3 }));
   });
@@ -77,12 +81,12 @@ describe('subtasks on a board card', () => {
   it('renders folded rows on demand when adding a subtask after a redraw', () => {
     const folds = new SubtaskFolds();
     renderCard(true, 2, folds).fold!.click();
-    const { list, parts } = renderCard(true, 2, folds);
+    const { list, parts, grips } = renderCard(true, 2, folds);
     expect(list?.hidden).toBe(true);
     expect(list?.childElementCount).toBe(0);
     parts.find(part => part.title === t('task.subtask.add'))!.click();
     expect(list?.hidden).toBe(false);
-    expect(list?.childElementCount).toBe(2);
+    expect(grips()).toHaveLength(2);
   });
 });
 
