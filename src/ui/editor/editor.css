@@ -1,13 +1,13 @@
 dialog.gtt-editor {
   --gtt-editor-muted: color-mix(in srgb, var(--gtt-text) 67%, var(--gtt-card-bg));
   --gtt-editor-line: color-mix(in srgb, var(--gtt-text) 12%, var(--gtt-card-bg));
-  --gtt-editor-padding: clamp(22px, 6vw, 62px);
+  --gtt-editor-padding: clamp(22px, 4vw, 48px);
   position: fixed;
   inset: 0;
   width: min(858px, 94vw);
   height: fit-content;
   max-width: none;
-  max-height: 85dvh;
+  max-height: 96dvh;
   margin: auto;
   padding: 0;
   border: 1px solid var(--gtt-editor-line);
@@ -210,7 +210,7 @@ dialog.gtt-editor.gtt-editor-confirm {
 .gtt-editor-confirm .gtt-editor-actions { border-top: 0; padding: 8px 0 0; }
 
 @media (max-width: 540px) {
-  dialog.gtt-editor { max-height: 96dvh; --gtt-editor-padding: 16px; }
+  dialog.gtt-editor { --gtt-editor-padding: 16px; }
   .gtt-editor .gtt-editor-row { margin-inline-start: -12px; }
   .gtt-editor .gtt-editor-add { margin-inline-start: 12px; }
   .gtt-editor .gtt-editor-top, .gtt-editor .gtt-editor-actions { padding: 10px 12px; }
