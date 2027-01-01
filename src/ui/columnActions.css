@@ -6,10 +6,14 @@
   transition: opacity 110ms ease;
 }
 @media (hover: hover) {
-  .gtt-column-actions-host:not(:hover):not(:focus-within) .gtt-column-actions {
+  .gtt-column-actions-host:not(:hover):not(:focus-within) .gtt-column-actions:not(:has([aria-busy])) {
     opacity: 0;
     pointer-events: none;
   }
+}
+.gtt-column-actions .gtt-icon-btn[aria-busy] {
+  position: relative;
+  cursor: progress;
 }
 .gtt-column-actions-host:has(.gtt-column-name-input) .gtt-column-actions,
 .gtt-column-actions-host .gtt-column-renaming {

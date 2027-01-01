@@ -120,8 +120,8 @@
 }
 
 /* Cached opens clear aria-busy before paint. Only a pending lookup needs feedback. */
-[data-gtt-native-edit][aria-busy] > svg { visibility: hidden; }
-button[data-gtt-native-edit][aria-busy]::after {
+:is([data-gtt-native-edit], .gtt-column-actions .gtt-icon-btn)[aria-busy] > svg { visibility: hidden; }
+button:is([data-gtt-native-edit], .gtt-column-actions .gtt-icon-btn)[aria-busy]::after {
   content: "";
   position: absolute;
   inset: 6px;
@@ -132,7 +132,9 @@ button[data-gtt-native-edit][aria-busy]::after {
   opacity: 1;
 }
 @media (prefers-reduced-motion: no-preference) {
-  [data-gtt-native-edit][aria-busy]::after { animation: gtt-native-edit-wait .8s linear infinite; }
+  :is([data-gtt-native-edit], .gtt-column-actions .gtt-icon-btn)[aria-busy]::after {
+    animation: gtt-native-edit-wait .8s linear infinite;
+  }
 }
 @keyframes gtt-native-edit-wait { to { transform: rotate(1turn); } }
 

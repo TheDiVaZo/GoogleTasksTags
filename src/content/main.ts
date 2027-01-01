@@ -73,8 +73,8 @@ class GoogleTasksTagsApp {
     this.repository, this.mutations, this.themeAdapter, (message, tone) => this.showToast(message, tone),
   );
   private readonly nativeLists = new NativeListActions({
-    onRename: (id, title, next) => { void this.changeNativeList(id, title, next); },
-    onDelete: (id, title) => { void this.changeNativeList(id, title, null); },
+    onRename: (id, title, next) => this.changeNativeList(id, title, next),
+    onDelete: (id, title) => this.changeNativeList(id, title, null),
   });
   private readonly editor = new TaskEditor(
     this.store, this.repository, this.domBridge, this.themeAdapter, () => this.getKnownTags(),
@@ -602,15 +602,9 @@ class GoogleTasksTagsApp {
     }
   }
 
-  private async changeNativeList(id: string, title: string, next: string | null): Promise<void> {
-    let list = this.store.findListByDomId(id);
-    if (!list || list.title.trim() !== title || this.nativeChangedWhileAway) {
-      if (!await this.refreshForNativeAction()) return;
-      list = this.store.findListByDomId(id);
-    }
-    if (!this.isRouteMounted || this.navigation.getActiveTab()) return;
-    if (!list || list.title.trim() !== title) return this.showToast(t('column.listChanged'), 'error');
-    await this.columns.change({ ...list, kind: 'list' }, next);
+  private changeNativeList(id: string, title: string, next: string | null): Promise<void> {
+    return this.columns.changeNativeList(id, title, next, this.store.findListByDomId(id),
+      () => this.isRouteMounted && this.navigation.getActiveTab() === null);
   }
 
   private async handleNativeTask(

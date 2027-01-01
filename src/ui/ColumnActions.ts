@@ -6,14 +6,15 @@ interface ColumnOptions {
   kind: 'list' | 'tag';
   title: string;
   heading: HTMLElement;
-  onRename: (title: string) => void;
-  onDelete?: () => void;
+  onRename: (title: string) => void | Promise<void>;
+  onDelete?: () => void | Promise<void>;
   container?: HTMLElement;
 }
 
 /** The Google header and our columns use the same controls and keyboard behavior. */
 export function columnActions(options: ColumnOptions): HTMLElement {
   const { heading, title, kind, onRename, onDelete } = options;
+  let busy = false;
   const actions = options.container ?? document.createElement('div');
   actions.className = 'gtt-column-actions';
   const renameLabel = kind === 'tag' ? t('tags.rename', { tag: title }) : t('column.renameList', { title });
@@ -21,7 +22,7 @@ export function columnActions(options: ColumnOptions): HTMLElement {
   actions.append(edit);
   if (onDelete) {
     const label = kind === 'tag' ? t('tags.delete', { tag: title }) : t('column.deleteList', { title });
-    const trash = button('gtt-icon-btn gtt-icon-btn-danger', label, onDelete, Icons.trash(17));
+    const trash = button('gtt-icon-btn gtt-icon-btn-danger', label, () => submit(trash, onDelete), Icons.trash(17));
     trash.setAttribute('aria-haspopup', 'dialog');
     actions.append(trash);
   }
@@ -29,8 +30,22 @@ export function columnActions(options: ColumnOptions): HTMLElement {
     actions.addEventListener(type, event => event.stopPropagation());
   }
 
+  async function submit(trigger: HTMLButtonElement, run: () => void | Promise<void>): Promise<void> {
+    if (busy) return;
+    const pending = run();
+    if (!pending) return;
+    busy = true;
+    trigger.setAttribute('aria-busy', 'true');
+    try {
+      await pending;
+    } finally {
+      busy = false;
+      trigger.removeAttribute('aria-busy');
+    }
+  }
+
   function beginEdit(): void {
-    if (!heading.isConnected || heading.classList.contains('gtt-column-renaming')) return;
+    if (busy || !heading.isConnected || heading.classList.contains('gtt-column-renaming')) return;
     const input = element('input', 'gtt-column-name-input');
     input.value = title;
     input.spellcheck = false;
@@ -46,7 +61,7 @@ export function columnActions(options: ColumnOptions): HTMLElement {
       input.remove();
       if (!active) return;
       if (restoreFocus) edit.focus({ preventScroll: true });
-      if (save && changed !== title) onRename(changed);
+      if (save && changed !== title) void submit(edit, () => onRename(changed));
     }
     input.addEventListener('keydown', event => {
       event.stopPropagation();

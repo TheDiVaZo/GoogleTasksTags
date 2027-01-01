@@ -57,8 +57,10 @@ class Part extends EventTarget {
     return this.matches(selector) ? this : this.parentElement?.closest(selector) ?? null;
   }
   querySelectorAll(selector: string) { return this.children.filter(child => child.matches(selector)); }
-  hasAttribute() { return false; }
-  setAttribute() {}
+  attributes = new Map<string, string>();
+  hasAttribute(name: string) { return this.attributes.has(name); }
+  setAttribute(name: string, value: string) { this.attributes.set(name, value); }
+  removeAttribute(name: string) { this.attributes.delete(name); }
   focus = vi.fn();
   select = vi.fn();
   click() { this.dispatchEvent(new Event('click')); }
@@ -68,10 +70,15 @@ class Part extends EventTarget {
 
 function makeColumn(id: string, flags = {}, withMenu = true) {
   const column = new Part('column');
-  column.dataset = { taskListId: id, ...flags };
+  column.dataset = { taskListId: id };
+  // Google places list permissions one level above the header and below the ID.
+  const permissions = new Part('div');
+  permissions.className = 'ZXbQHf';
+  permissions.dataset = { ...flags };
+  column.append(permissions);
   const header = new Part('div');
   header.className = 'TlMQ8b';
-  column.append(header);
+  permissions.append(header);
   const heading = new Part('h2');
   heading.textContent = 'Project';
   const count = new Part('span');
@@ -174,6 +181,26 @@ describe('native list header actions', () => {
     saved.value = 'Saved';
     saved.blur();
     expect(onRename).toHaveBeenCalledExactlyOnceWith('a', 'Project', 'Saved');
+  });
+
+  it('marks the trash button busy immediately and ignores further clicks until confirmation finishes', async () => {
+    const { actions, onDelete, header, render } = setup('b', { canDeleteCurrentList: 'true' });
+    let finish!: () => void;
+    const pending = new Promise<void>(resolve => { finish = resolve; });
+    onDelete.mockReturnValueOnce(pending);
+    const [rename, trash] = actions()[0]!.children;
+    trash!.click();
+    expect(trash!.attributes.get('aria-busy')).toBe('true');
+    render();
+    for (let i = 0; i < 5; i++) trash!.click();
+    rename!.click();
+    expect(header.querySelectorAll('.gtt-column-name-input')).toHaveLength(0);
+    expect(onDelete).toHaveBeenCalledExactlyOnceWith('b', 'Project');
+    finish();
+    await pending;
+    expect(trash!.hasAttribute('aria-busy')).toBe(false);
+    trash!.click();
+    expect(onDelete).toHaveBeenCalledTimes(2);
   });
 
   it('rejects recycled columns and cancels editing when leaving All Tasks', () => {

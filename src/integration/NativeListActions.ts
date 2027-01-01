@@ -27,8 +27,8 @@ interface ConfirmedChange {
 }
 
 interface Options {
-  onRename: (domListId: string, title: string, next: string) => void;
-  onDelete: (domListId: string, title: string) => void;
+  onRename: (domListId: string, title: string, next: string) => void | Promise<void>;
+  onDelete: (domListId: string, title: string) => void | Promise<void>;
 }
 
 function listOf(heading: HTMLElement): List | undefined {
@@ -205,8 +205,8 @@ export class NativeListActions {
       };
       const actions: HTMLElement = columnActions({
         kind: 'list', title, heading, container: document.createElement(ACTIONS),
-        onRename: next => { if (valid()) this.options.onRename(id, title, next); },
-        onDelete: canDelete ? () => { if (valid()) this.options.onDelete(id, title); } : undefined,
+        onRename: next => { if (valid()) return this.options.onRename(id, title, next); },
+        onDelete: canDelete ? () => { if (valid()) return this.options.onDelete(id, title); } : undefined,
       });
       actions.dataset.gttListActions = '';
       header.classList.add(HOST);
