@@ -23,7 +23,7 @@
 
       <main class="doc-card">
         <h1>Privacy Policy</h1>
-        <p class="meta">Effective December 28, 2026</p>
+        <p class="meta">Effective January 1, 2027</p>
 
         <p>
           <strong>TaskTags Extension</strong> adds a task and subtask editor, attachments, tag
@@ -112,14 +112,6 @@
           retry with the same version. The hash stays on your device and is discarded after the operation.
         </p>
         <p>
-          Local builds with deletion diagnostics enabled keep the last 200 events per account in
-          <code>chrome.storage.session</code>. Each event records the time, a random operation ID,
-          the interface used, the processing step and, when available, the task type and HTTP error
-          code. The log excludes account and task IDs, task content and credentials. You can clear
-          it or download it as JSON in the extension popup. TaskTags does not send the log anywhere.
-          A downloaded copy stays on your device until you delete it.
-        </p>
-        <p>
           List column buttons use the Google Tasks API to rename or delete lists. Pressing Enter
           or leaving the name field saves a rename. In All Tasks, TaskTags reads list IDs, names,
           and permissions from the page. It looks up Google’s default list to protect it from
@@ -202,13 +194,39 @@
           </li>
           <li>
             <strong>Account identifiers.</strong> TaskTags uses your Google account ID to separate
-            local settings, pending changes, tag catalogs, and attachment metadata in
-            <code>chrome.storage.local</code>. TaskTags keeps the email address used for account
+            local settings, pending changes, tag catalogs, attachment metadata, and optional
+            diagnostics in Chrome storage. TaskTags keeps the email address used for account
             checks in memory only. It caches the result of a token check in worker memory for up to
             one minute. To reconnect a page to the worker, <code>chrome.storage.session</code> holds
             the account ID, a session identifier, and Chrome’s tab, frame, and document IDs. Chrome
             clears this session storage on browser restart or when you disable, reload, or update the
             extension.
+          </li>
+          <li>
+            <strong>Optional diagnostics.</strong> The log and problem recording are off by default.
+            You control them separately for each account in this browser. Events include a timestamp,
+            severity, operation, processing step, and a random ID that links related events. They may
+            also include the interface or board type, what triggered a load, a list's position
+            in a batch, elapsed time, a slow-operation flag, an HTTP
+            status code, and counts of tasks, lists, pages, or requests. Events exclude task text,
+            list and tag names, search terms, file names and contents, URLs, email addresses, Google
+            IDs, tokens, raw errors, and API responses. TaskTags does not capture your screen.
+          </li>
+          <li>
+            <strong>Log.</strong> If you enable <strong>Keep a log</strong>, TaskTags stores events at
+            your selected level and above in <code>chrome.storage.local</code>. The default level is
+            <code>WARN</code> (warnings and errors). The log holds the most recent 1,000 events by
+            default. You can also choose 200, 500, or 2,000. TaskTags removes events older than seven
+            days when it reads or updates the log and during periodic cleanup. Turning logging off stops
+            new entries. The extension keeps existing entries until they expire or you clear them.
+          </li>
+          <li>
+            <strong>Problem recording.</strong> Choosing <strong>Start</strong> under
+            <strong>Record a problem</strong> captures events at the most detailed level
+            (<code>TRACE</code>) for up to 15 minutes, even with the log off. You can stop sooner.
+            The last 2,000 events of this recording remain in <code>chrome.storage.session</code>
+            after recording stops. Clearing the recording, starting a new one, signing out of that
+            account, or ending the browser session removes the previous recording.
           </li>
           <li>
             <strong>Tag index.</strong> The background worker temporarily associates tag names
@@ -343,8 +361,8 @@
             <strong>Follow Google Tasks</strong>. The extension saves one sidebar tab identifier per
             account in <code>chrome.storage.local</code> on this device only when you choose
             <strong>Last opened tab</strong>. Each selection replaces the previous
-            identifier. The extension does not sync this identifier or keep a history of tab
-            selections. Changing the startup option or resetting preferences clears the
+            identifier. The extension does not sync this identifier. Optional diagnostics can
+            separately record board switches. Changing the startup option or resetting preferences clears the
             identifier. If you switch to another startup option on a different device while the
             extension is inactive here, the extension clears the identifier the next time it
             loads the updated settings.
@@ -402,7 +420,11 @@
 
         <h2>3. Data Sharing, Selling, and Tracking</h2>
         <ul>
-          <li>The extension does <strong>not</strong> collect analytics, telemetry, crash reports, or browsing history.</li>
+          <li>
+            TaskTags does <strong>not</strong> collect browsing history or transmit analytics,
+            telemetry, or crash reports. It does not send diagnostic events or settings to the
+            developer, Google Drive, or any other service.
+          </li>
           <li>
             TaskTags sends task changes directly to Google Tasks. It sends settings and file uploads
             to your Google Drive with separate permissions for each. It does <strong>not</strong>
@@ -474,6 +496,14 @@
             TaskTags or confirming <strong>Move to Google Drive trash</strong> takes effect
             immediately, even if you discard the task draft. Moving a file to the trash may break
             links in other tasks.
+          </li>
+          <li>
+            Under <strong>Diagnostics</strong>, select <strong>Log</strong> or
+            <strong>Recording</strong> to view, download, or clear that source. Clearing a recording
+            also stops it. A JSON or TXT download includes all events from the selected source
+            regardless of display filters, the extension version, export time, and summary counts.
+            Check the file before sharing it. Clearing diagnostics or uninstalling TaskTags leaves
+            downloaded files on your device until you delete them.
           </li>
         </ol>
 

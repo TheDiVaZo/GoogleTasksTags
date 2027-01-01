@@ -1,6 +1,6 @@
 # Terms of Service — TaskTags Extension
 
-**Effective December 26, 2026**
+**Effective January 1, 2027**
 
 By installing or using the **TaskTags Extension** Chrome extension ("the Extension"), you agree to these Terms of Service.
 
@@ -20,6 +20,8 @@ TaskTags Extension is an independent, unofficial tool and is not affiliated with
 ## 4. Privacy
 
 Your use of the Extension is also governed by our [Privacy Policy](./PRIVACY.md). The Extension stores a local tag catalog, cached settings, pending settings changes and attachment metadata in Chrome. If you allow sync, it saves your preferences, tag colors and order, saved board rules, and optional hidden-tag selections in its private Google Drive folder. Removing the Extension from Chrome leaves the Drive copy available for recovery. Files uploaded to My Drive remain there if you detach them, delete the task or uninstall the Extension. The Extension does not persist task records or OAuth tokens. Renaming, merging or deleting a tag can update multiple Google Tasks descriptions, including those of completed and archived tasks.
+
+Optional diagnostics are off by default. The Extension keeps the log, problem recording, and diagnostic settings locally for each account and never uploads them. You control any copies you download or share.
 
 ## 5. Disclaimer of Warranties
 
