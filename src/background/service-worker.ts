@@ -6,15 +6,35 @@ import { AccountSessions, isTasksDocument } from './AccountSessions';
 import { AuthError, resolveAccount } from './auth';
 import { STATE_KEY } from './SettingsBackend';
 import { installSettingsAlarms } from './SettingsSync';
+import { LOG_ENTRIES_KEY } from '../shared/LogTypes';
+import { watchRuntimeErrors } from '../shared/Logger';
+import { LogManager } from './LogManager';
 
 const sessions = new AccountSessions();
 const accounts = new Map<string, ReturnType<typeof createAccountServices>>();
+const logs = new Map<string, LogManager>();
 const validId = (id: string) => /^\d{16,24}$/.test(id);
+
+function logManager(id: string): LogManager {
+  let log = logs.get(id);
+  if (!log) {
+    log = new LogManager(id);
+    logs.set(id, log);
+  }
+  return log;
+}
+
+// Global exceptions with ambiguous ownership must not leak between accounts.
+if (typeof globalThis.addEventListener === 'function') {
+  watchRuntimeErrors(globalThis, () => accounts.size === 1 ? accounts.values().next().value?.logger : undefined);
+}
 
 function services(id: string) {
   let context = accounts.get(id);
   if (!context) {
-    context = createAccountServices(id, (event, except) => sessions.notify(id, event, except));
+    context = createAccountServices(id, (event, except) => sessions.notify(id, event, except), mode => {
+      void sessions.notify(id, { type: 'LOG_MODE_CHANGED', mode }).catch(() => {});
+    }, logManager(id));
     accounts.set(id, context);
   }
   return context;
@@ -24,17 +44,20 @@ function changed(): BackgroundResponse<never> {
   return { ok: false, code: 'ACCOUNT_CHANGED', error: t('auth.error.account_changed') };
 }
 
-async function knownIds(): Promise<Set<string>> {
-  const keys = chrome.storage.local.getKeys ? await chrome.storage.local.getKeys() :
-    Object.keys(await chrome.storage.local.get(null));
-  const prefix = STATE_KEY + '/gaia/';
-  return new Set(keys.filter(key => key.startsWith(prefix)).map(key => key.slice(prefix.length)).filter(validId));
+async function localKeys(): Promise<string[]> {
+  const storage = chrome.storage.local;
+  return storage.getKeys ? storage.getKeys() : Object.keys(await storage.get(null));
+}
+
+function accountIds(keys: string[], name: string): string[] {
+  const prefix = name + '/gaia/';
+  return keys.filter(key => key.startsWith(prefix)).map(key => key.slice(prefix.length)).filter(validId);
 }
 
 // If Google omits GAIA, first try previously connected accounts silently. A
 // token used to discover an ID never reaches Tasks, Drive or local storage.
 async function identify(request: BindRequest): Promise<string> {
-  for (const id of await knownIds()) {
+  for (const id of accountIds(await localKeys(), STATE_KEY)) {
     try {
       await services(id).auth.verifyPage(request.email, false);
       return id;
@@ -50,7 +73,14 @@ async function connect(request: BindRequest, sender: chrome.runtime.MessageSende
   const id = request.gaia ?? await identify(request);
   if (!validId(id)) return changed();
   const context = services(id);
-  await context.auth.verifyPage(request.email, request.interactive);
+  const trace = context.logger.startOperation('account.connect');
+  try {
+    await context.auth.verifyPage(request.email, request.interactive);
+    trace.finish();
+  } catch (error) {
+    trace.fail();
+    throw error;
+  }
   const binding = { accountId: id, sessionId: request.sessionId };
   if (accounts.get(id) !== context) return changed();
   await sessions.register(binding, sender);
@@ -75,6 +105,8 @@ async function route(message: AccountRequest, sender: chrome.runtime.MessageSend
     await sessions.remove(message.sessionId);
     return { ok: true, data: null };
   }
+  // Only the extension's own account-bound popup may read or configure a log.
+  if (message.type === 'DIAGNOSTICS' && sender.url !== chrome.runtime.getURL('popup.html')) return changed();
   const context = services(message.accountId);
   const tabId = sender.tab?.id;
   const progress = message.type === 'FETCH_ALL_TASKS' && message.progressId && tabId !== undefined
@@ -98,18 +130,30 @@ chrome.runtime.onMessage.addListener((message: AccountRequest, sender, sendRespo
   return true;
 });
 
-function syncAccounts(force = false): void {
-  void knownIds().then(ids => Promise.allSettled([...ids].map(id => services(id).sync.sync(force)))).catch(() => {});
+function syncAccounts(force = false, prune = false): void {
+  void localKeys().then(keys => {
+    const jobs = accountIds(keys, STATE_KEY).map(id => services(id).sync.sync(force));
+    if (prune) {
+      for (const id of accountIds(keys, LOG_ENTRIES_KEY)) jobs.push(logManager(id).prune());
+    }
+    return Promise.allSettled(jobs);
+  }).catch(() => {});
 }
 
-installSettingsAlarms(syncAccounts);
-chrome.runtime.onStartup.addListener(syncAccounts);
+function maintenance(): void {
+  syncAccounts(false, true);
+}
+installSettingsAlarms(maintenance);
+chrome.runtime.onStartup.addListener(maintenance);
 chrome.runtime.onInstalled.addListener(() => syncAccounts());
 chrome.tabs.onRemoved.addListener(id => { void sessions.removeTab(id); });
 chrome.identity.onSignInChanged.addListener(({ id }, signedIn) => {
   if (signedIn) return;
-  accounts.get(id)?.dispose();
+  const context = accounts.get(id);
+  if (context) context.dispose();
+  else logManager(id).dispose();
   accounts.delete(id);
+  logs.delete(id);
   void sessions.notify(id, { type: 'ACCOUNT_INVALIDATED' });
 });
 chrome.permissions.onRemoved.addListener(() => {

@@ -5,6 +5,8 @@ import { ThemeAdapter } from '../integration/ThemeAdapter';
 import { acceptsEvent, bindAccount, type AccountBinding, type BindRequest } from '../shared/account';
 import type { BackgroundResponse } from '../shared/messages';
 import { createAuthBanner } from '../ui/AuthBanner';
+import { startClientLogging } from '../shared/clientLogging';
+import { logger } from '../shared/Logger';
 
 interface App {
   start(): void;
@@ -18,10 +20,11 @@ export class AccountController {
   private readonly popups = new Set<chrome.runtime.Port>();
   private page?: PageAccount | null;
   private binding?: AccountBinding;
-  private firstOwner?: string;
+  private lastOwner?: string;
   private switched = false;
   private app?: App;
   private unbind?: () => void;
+  private stopLogging?: () => void;
   private dismiss?: () => void;
   private pending = false;
   private error?: string;
@@ -42,6 +45,8 @@ export class AccountController {
   }
 
   private activate(page: PageAccount | null, error?: string): void {
+    this.stopLogging?.();
+    this.stopLogging = undefined;
     this.unbind?.();
     this.unbind = undefined;
     this.app?.stop();
@@ -91,8 +96,11 @@ export class AccountController {
       this.unbind = bindAccount(reply.data, () => this.observer.isCurrent(page), error => {
         if (this.observer.isCurrent(page)) this.activate(page, error);
       });
-      this.firstOwner ??= this.binding.accountId;
-      this.switched ||= this.firstOwner !== this.binding.accountId;
+      this.stopLogging = startClientLogging('content');
+      const changed = this.lastOwner !== undefined && this.lastOwner !== this.binding.accountId;
+      logger.info(changed ? 'account.switch' : 'account.connect', 'ready');
+      this.lastOwner = this.binding.accountId;
+      this.switched ||= changed;
       this.app = this.createApp(this.switched);
       this.app.start();
     }

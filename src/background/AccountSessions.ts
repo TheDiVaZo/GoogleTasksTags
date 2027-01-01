@@ -1,8 +1,9 @@
 import type { AccountBinding } from '../shared/account';
 import type { BoardChangeEvent } from '../shared/messages';
+import type { LogMode } from '../shared/LogTypes';
 
 type Sender = chrome.runtime.MessageSender;
-type AccountEvent = BoardChangeEvent | { type: 'ACCOUNT_INVALIDATED' };
+type AccountEvent = BoardChangeEvent | { type: 'ACCOUNT_INVALIDATED' } | { type: 'LOG_MODE_CHANGED'; mode: LogMode };
 interface Client extends AccountBinding {
   tabId: number;
   documentId: string;
@@ -27,8 +28,16 @@ export class AccountSessions {
   private readonly clients = new Map<string, Client>();
   private restored?: Promise<void>;
 
+  private async readClients() {
+    const storage = chrome.storage.session;
+    // Resuming after suspension must not deserialize thousands of recorded events.
+    if (!storage.getKeys) return storage.get(null);
+    const keys = (await storage.getKeys()).filter(key => key.startsWith(PREFIX));
+    return keys.length ? storage.get(keys) : {};
+  }
+
   private restore(): Promise<void> {
-    return this.restored ??= chrome.storage.session.get(null).then(entries => {
+    return this.restored ??= this.readClients().then(entries => {
       for (const [key, value] of Object.entries(entries)) {
         const client = value as Client;
         if (key.startsWith(PREFIX) && key === PREFIX + client?.sessionId) {

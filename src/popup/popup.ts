@@ -13,8 +13,8 @@ import {
 import { SettingsStore } from '../settings/SettingsStore';
 import { SYNC_STATUS_KEY, type SyncStatus } from '../settings/SettingsRepository';
 import { accountSender, currentAccountId, scopedKey } from '../shared/account';
-import { DELETE_DIAGNOSTICS } from '../shared/deleteDiagnostics';
-import { bindDeleteDiagnostics } from './DeleteDiagnostics';
+import { startClientLogging } from '../shared/clientLogging';
+import { Diagnostics } from './Diagnostics';
 import { PopupAccount } from './PopupAccount';
 import { DefaultListSetting } from './DefaultListSetting';
 import { TabSettings } from './TabSettings';
@@ -43,6 +43,7 @@ const POPUP_DETECT_OPTIONS = { includePageLocale: false } as const;
 
 class PopupController {
   private readonly send = accountSender();
+  private readonly diagnostics = new Diagnostics(this.send);
   private readonly syncKey = scopedKey(SYNC_STATUS_KEY, currentAccountId());
   private readonly tags = new TagSettings(() => this.updateResetButton());
   private readonly store = new SettingsStore();
@@ -70,6 +71,12 @@ class PopupController {
   private unsubscribeStore: (() => void) | null = null;
 
   async init(): Promise<void> {
+    const stopLogging = startClientLogging('popup');
+    this.diagnostics.start(stopLogging.setMode);
+    window.addEventListener('pagehide', () => {
+      stopLogging();
+      this.diagnostics.stop();
+    }, { once: true });
     this.renderVersion();
     this.collectElements();
     this.bindEvents();
@@ -120,8 +127,6 @@ class PopupController {
   }
 
   private bindEvents(): void {
-    if (DELETE_DIAGNOSTICS) bindDeleteDiagnostics(this.send);
-
     this.languageSelect?.addEventListener('change', () => {
       const value = this.languageSelect?.value;
       if (isLanguageSetting(value)) {
@@ -220,6 +225,7 @@ class PopupController {
     document.title = t('popup.title');
     i18n.applyToDocument(document);
     this.tags.refreshLocale();
+    this.diagnostics.refreshLocale();
 
     if (this.languageOptionAuto) {
       this.languageOptionAuto.textContent = t('popup.language.auto', {

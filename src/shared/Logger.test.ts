@@ -3,6 +3,7 @@ import { Logger, logger, watchRuntimeErrors } from './Logger';
 import { DEFAULT_LOG_SETTINGS, LOG_LEVELS, type LogEntry, type LogLevel } from './LogTypes';
 import { sanitizeLogEntry } from './LogSanitizer';
 import { SLOW_MS } from './PerformanceTracker';
+import { deletionEvent, startDeleteTrace } from './deleteDiagnostics';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -77,6 +78,35 @@ describe('diagnostic event producer', () => {
     for (const field of ['operation', 'stage', 'time', 'level', 'id']) {
       expect(sanitizeLogEntry({ ...valid, [field]: 'private' })).toBeUndefined();
     }
+  });
+
+  it('retains the original deletion stages with an anonymous ID shared by page and worker', () => {
+    expect(startDeleteTrace('native')).toBeUndefined();
+    const entries: LogEntry[] = [];
+    const stop = logger.connect(entry => entries.push(entry), 'content');
+    try {
+      const trace = startDeleteTrace('native')!;
+      trace.event('preflight');
+      deletionEvent(logger, trace, 'http_error', 412, true);
+      trace.event('applied');
+      expect(entries.map(entry => entry.stage)).toEqual(['click', 'preflight', 'http_error', 'applied']);
+      expect(entries.every(entry => entry.id === trace.id && entry.source === 'native')).toBe(true);
+      expect(entries[2]).toMatchObject({ status: 412, subtask: true, level: 'ERROR' });
+    } finally { stop(); }
+  });
+
+  it('discards late deletion events after a switch, even when the previous teardown runs late', () => {
+    const first = vi.fn();
+    const second = vi.fn();
+    const stop = logger.connect(first, 'content');
+    const trace = startDeleteTrace('editor')!;
+    const disconnect = logger.connect(second, 'content');
+    try {
+      stop();
+      trace.event('applied');
+      expect(first).toHaveBeenCalledTimes(1);
+      expect(second).not.toHaveBeenCalled();
+    } finally { disconnect(); }
   });
 
   it('records unhandled errors without filename, exception message, stack or rejection value', () => {

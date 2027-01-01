@@ -402,12 +402,139 @@ body {
 }
 #lastTabHint { padding: 4px 12px 8px; }
 
-#deleteLogHint, #deleteLogStatus:not(:empty) { padding: 2px 12px 4px; }
-.delete-log-actions {
+/* Diagnostics */
+.diagnostics { padding: 5px 12px 8px; }
+.diagnostics .section-title, .diagnostics fieldset, .diagnostics p {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.diagnostics p { line-height: 1.45; }
+.diagnostics .setting-row { padding-inline: 0; }
+.diagnostics .reset-btn { padding-inline: 7px; }
+.log-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+.log-row > :first-child { margin-right: auto; }
+.log-selects {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+}
+.log-selects .setting-select { width: 100%; max-width: none; margin-top: 2px; }
+.log-record {
+  margin-block: 10px;
+  padding: 6px 9px 9px;
+  border-radius: 9px;
+  background: var(--surface-subtle);
+}
+#logRecord { font-weight: 600; }
+#logTimer {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--tag-danger);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+}
+#logTimer::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  background: currentColor;
+  border-radius: 50%;
+}
+.log-sources {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  padding: 2px;
+}
+.log-sources button {
+  border: none;
+  border-radius: inherit;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  padding: 6px 0;
+}
+.log-sources button:hover { background: var(--hover); }
+.log-sources [aria-pressed=true] {
+  color: var(--accent-on-soft);
+  background: var(--accent-soft);
+}
+.log-sources button:focus-visible, #logViewer summary:focus-visible,
+#logSearch:focus-visible, #logRows:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+#logTotals { justify-content: center; padding: 8px 0; font-variant-numeric: tabular-nums; }
+.log-stats {
+  display: flex;
+  justify-content: space-evenly;
+  margin-bottom: 5px;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+.log-stats strong { display: block; font-size: 14px; color: var(--text); }
+#logClear, #logProceed, #logRows [data-level=ERROR] { color: var(--tag-danger); }
+.log-confirm {
+  padding: 8px;
+  text-align: right;
+  font-size: 12px;
+  background: var(--surface-subtle);
+  border-radius: 8px;
+}
+#logQuestion { text-align: left; margin-bottom: 4px; }
+#logStatus:not(:empty) { margin-top: 6px; }
+#logViewer { margin-top: 7px; border-top: 1px solid var(--border); }
+#logViewer summary {
+  padding-block: 8px 4px;
+  cursor: pointer;
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 500;
+}
+#logSearch { width: 100%; margin-top: 6px; font-size: 12px; }
+#logRows {
+  margin: 3px 0;
+  padding: 0;
+  list-style: none;
+  max-height: 190px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  border-radius: 8px;
+  background: var(--surface-subtle);
+}
+#logRows li { padding: 7px 8px; font-size: 11px; }
+#logRows li + li { border-top: 1px solid var(--border); }
+#logRows li div {
   display: flex;
   justify-content: space-between;
-  flex-wrap: wrap;
-  padding: 0 2px;
+  color: var(--text-muted);
+  gap: 6px;
+  margin-bottom: 3px;
+}
+#logRows code {
+  display: block;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}
+#logRows code:last-child {
+  color: var(--text-muted);
+  user-select: all;
+  margin-top: 2px;
 }
 
 /* Footer */

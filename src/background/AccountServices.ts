@@ -10,8 +10,12 @@ import { AuthError, AccountAuth } from './auth';
 import { GoogleTasksApiClient, GoogleTasksApiError } from './googleTasksApi';
 import { TagManager } from './TagManager';
 import { TaskDeleteQueue } from './TaskDeleteQueue';
-import { DELETE_DIAGNOSTICS, type DeleteEvent } from '../shared/deleteDiagnostics';
-import { DeleteLog } from './DeleteLog';
+import { deletionEvent, type DeleteEvent } from '../shared/deleteDiagnostics';
+import { Logger, type LogOperationTrace } from '../shared/Logger';
+import { DEFAULT_LOG_SETTINGS, type LogMode } from '../shared/LogTypes';
+import { sanitizeLogEntry } from '../shared/LogSanitizer';
+import { LogManager } from './LogManager';
+import { requestOperation } from './requestLog';
 import { TaskListService } from './TaskListService';
 import { TaskLoadBatch } from './TaskLoadBatch';
 import { AttachmentBackend } from './AttachmentBackend';
@@ -19,14 +23,19 @@ import { AttachmentBackend } from './AttachmentBackend';
 /** All caches, confirmations, queued mutations and credentials share one immutable owner. */
 export function createAccountServices(
   id: string, broadcastChanges: (event: BoardChangeEvent, senderTabId?: number) => Promise<void>,
+  modeChanged?: (mode: LogMode) => void,
+  logs = new LogManager(id),
 ) {
+  const logger = new Logger();
+  const disconnect = logger.connect(entry => logs.record(entry), 'worker');
+  void logs.mode().then(mode => logger.setMode(mode)).catch(() =>
+    logger.setMode({ settings: DEFAULT_LOG_SETTINGS, recordingUntil: 0 }));
   const auth = new AccountAuth(id);
-  const apiClient = new GoogleTasksApiClient(auth);
+  const apiClient = new GoogleTasksApiClient(auth, logger);
   const taskLists = new TaskListService(apiClient);
   const deletions = new TaskDeleteQueue();
-  const log = DELETE_DIAGNOSTICS ? new DeleteLog(id) : undefined;
   const attachments = new AttachmentBackend(auth);
-  const sync = new SettingsSync(auth);
+  const sync = new SettingsSync(auth, logger);
   const tagManager = new TagManager(apiClient, broadcastChanges, new SettingsRepository([], sync.store, id));
 
   async function recordChange(
@@ -45,8 +54,8 @@ export function createAccountServices(
 
   function deleteTask(target: TaskDeleteTarget, senderTabId?: number): Promise<void> {
     const { listId, taskId, trace } = target;
-    const event: DeleteEvent | undefined = log && trace
-      ? (stage, status) => log.record(trace, stage, status, target.subtask)
+    const event: DeleteEvent | undefined = trace
+      ? (stage, status) => deletionEvent(logger, trace, stage, status, target.subtask)
       : undefined;
     event?.('queued');
     return deletions.run(listId, async () => {
@@ -64,6 +73,18 @@ export function createAccountServices(
   async function handleRequest(
     message: BackgroundRequest, senderTabId?: number, progress?: (batch: AllTasksPayload) => void,
   ): Promise<BackgroundResponse> {
+    const operation = requestOperation(message);
+    const trace = operation && logger.startOperation(operation, {}, message.traceId);
+    const response = await execute(message, senderTabId, progress, trace);
+    if (response.ok) trace?.finish();
+    else trace?.fail();
+    return response;
+  }
+
+  async function execute(
+    message: BackgroundRequest, senderTabId?: number, progress?: (batch: AllTasksPayload) => void,
+    trace?: LogOperationTrace,
+  ): Promise<BackgroundResponse> {
     try {
       // Preserve user activation for chrome.permissions.request, including clicks from a content script.
       if (message.type === 'ATTACHMENT' && message.action === 'authorize') {
@@ -75,14 +96,25 @@ export function createAccountServices(
         return { ok: true, data: { authenticated: true, drive } };
       }
       switch (message.type) {
-        case 'DELETE_LOG_EVENT':
-          log?.record(message.trace, message.stage);
+        case 'LOG_EVENTS':
+          if (Array.isArray(message.entries)) {
+            for (const raw of message.entries.slice(0, 100)) {
+              const entry = sanitizeLogEntry(raw);
+              if (entry) logs.record(entry);
+            }
+          }
           return { ok: true, data: null };
-        case 'GET_DELETE_LOG':
-          return { ok: true, data: log ? await log.read() : [] };
-        case 'CLEAR_DELETE_LOG':
-          await log?.clear();
-          return { ok: true, data: null };
+        case 'LOG_MODE':
+          return { ok: true, data: await logs.mode() };
+        case 'DIAGNOSTICS': {
+          const state = await logs.command(message);
+          if (message.action !== 'read') {
+            const mode = { settings: state.settings, recordingUntil: state.recordingUntil };
+            logger.setMode(mode);
+            modeChanged?.(mode);
+          }
+          return { ok: true, data: state };
+        }
         case 'ATTACHMENT':
           return { ok: true, data: await attachments.handle(message) };
         case 'AUTH_CHECK': {
@@ -116,7 +148,7 @@ export function createAccountServices(
             void taskLists.identifyDefault(data.lists).then(lists => progress({ ...data, lists }));
           });
           try {
-            const data = await tagManager.fetchVisibleTasks(message.force, batch?.add, message.traceId);
+            const data = await tagManager.fetchVisibleTasks(message.force, batch?.add, trace?.id);
             const lists = await taskLists.identifyDefault(data.lists);
             return { ok: true, data: { ...data, lists } };
           } finally {
@@ -176,7 +208,7 @@ export function createAccountServices(
           return { ok: true, data: { deleted: true } };
         }
         case 'SCHEDULE_TASK_DELETE': {
-          if (message.trace) log?.record(message.trace, 'pending', undefined, message.subtask);
+          if (message.trace) deletionEvent(logger, message.trace, 'pending', undefined, message.subtask);
           const deleted = await deletions.schedule(message.token, () => deleteTask(message, senderTabId));
           return { ok: true, data: { deleted } };
         }
@@ -242,11 +274,12 @@ export function createAccountServices(
 
   function dispose(): void {
     auth.invalidate();
-    void log?.clear().catch(() => {});
+    disconnect();
+    logs.dispose();
     sync.dispose();
     tagManager.invalidateAccount();
     attachments.reset();
   }
 
-  return { auth, sync, attachments, handleRequest, dispose };
+  return { auth, sync, attachments, logger, handleRequest, dispose };
 }

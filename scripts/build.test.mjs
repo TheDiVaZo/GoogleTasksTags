@@ -46,17 +46,6 @@ function archivedManifest(name) {
   ], { encoding: 'utf8' }));
 }
 
-it('enables deletion diagnostics only in an explicitly requested local build', () => {
-  writeFileSync(resolve(root, 'src/background/service-worker.ts'),
-    'if (__DELETE_DIAGNOSTICS__) console.log("diagnostics-on");');
-  for (const [args, enabled] of [
-    [[], false], [['--delete-diagnostics'], true], [['--web-store', '--delete-diagnostics'], false],
-  ]) {
-    run('build.mjs', ['--prod', ...args]);
-    expect(readFileSync(resolve(root, 'dist/background.js'), 'utf8').includes('diagnostics-on')).toBe(enabled);
-  }
-});
-
 it('uses only the local client ID and public key for unpacked and fixed-ID builds', () => {
   run('build.mjs');
   const local = JSON.parse(readFileSync(resolve(root, 'dist/manifest.json'), 'utf8'));

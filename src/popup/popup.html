@@ -330,15 +330,79 @@
           <div id="tagRows" class="tag-rows"></div>
         </section>
 
-        <section class="settings-card" id="deleteDiagnostics" aria-labelledby="downloadDeleteLog" hidden>
-          <div class="setting-desc" id="deleteLogHint" data-i18n="popup.deleteLog.hint"></div>
-          <div class="delete-log-actions">
-            <button type="button" class="reset-btn" id="downloadDeleteLog" aria-describedby="deleteLogHint"
-              data-i18n="popup.deleteLog.download"></button>
-            <button type="button" class="reset-btn" id="clearDeleteLog"
-              data-i18n="popup.deleteLog.clear" data-i18n-aria-label="popup.deleteLog.clearLabel"></button>
+        <section class="settings-card diagnostics" aria-labelledby="section-diagnostics">
+          <div class="log-row">
+            <h2 class="section-title" id="section-diagnostics" data-i18n="popup.section.diagnostics">Diagnostics</h2>
+            <button type="button" class="reset-btn" id="logRefresh" data-i18n="popup.log.refresh"></button>
           </div>
-          <div class="sync-status" id="deleteLogStatus" role="status"></div>
+          <p class="setting-desc" data-i18n="popup.log.privacy"></p>
+          <fieldset id="logSettings" disabled>
+            <label class="setting-row">
+              <span class="setting-text">
+                <span class="setting-label" data-i18n="popup.log.enabled"></span>
+                <span class="setting-desc" data-i18n="popup.log.retention"></span>
+              </span>
+              <span class="switch">
+                <input type="checkbox" id="logEnabled" />
+                <span class="switch-track"></span>
+              </span>
+            </label>
+            <div class="log-selects">
+              <label>
+                <span class="setting-desc" data-i18n="popup.log.level"></span>
+                <select id="logLevel" class="setting-select"></select>
+              </label>
+              <label>
+                <span class="setting-desc" data-i18n="popup.log.limit"></span>
+                <select id="logLimit" class="setting-select"></select>
+              </label>
+            </div>
+          </fieldset>
+          <div class="log-record">
+            <div class="log-row">
+              <span class="setting-label" data-i18n="popup.log.record"></span>
+              <span id="logTimer" role="timer" hidden></span>
+              <button type="button" class="reset-btn" id="logRecord" disabled></button>
+            </div>
+            <p class="setting-desc" id="logRecordHint"></p>
+          </div>
+          <div class="log-sources" role="group" data-i18n-aria-label="popup.log.source">
+            <button type="button" id="logMain" aria-pressed="true" data-i18n="popup.log.main"></button>
+            <button type="button" id="logRecording" aria-pressed="false" data-i18n="popup.log.recording"></button>
+          </div>
+          <div class="log-row setting-desc" id="logTotals"></div>
+          <div class="log-stats">
+            <div><strong id="logErrors">–</strong><span data-i18n="popup.log.errors"></span></div>
+            <div><strong id="logWarnings">–</strong><span data-i18n="popup.log.warnings"></span></div>
+            <div><strong id="logSlow">–</strong><span data-i18n="popup.log.slow"></span></div>
+          </div>
+          <div class="log-row">
+            <span class="setting-desc" data-i18n="popup.log.export"></span>
+            <button type="button" class="reset-btn" id="logJson" data-i18n-aria-label="popup.log.json" disabled>JSON</button>
+            <button type="button" class="reset-btn" id="logTxt" data-i18n-aria-label="popup.log.txt" disabled>TXT</button>
+            <button type="button" class="reset-btn" id="logClear" data-i18n="popup.log.clear" disabled></button>
+          </div>
+          <div class="log-confirm" id="logConfirm" hidden>
+            <div id="logQuestion" role="alert"></div>
+            <button type="button" class="reset-btn" id="logCancel" data-i18n="task.subtask.cancel"></button>
+            <button type="button" class="reset-btn" id="logProceed"></button>
+          </div>
+          <div id="logStatus" class="sync-status" role="status"></div>
+          <details id="logViewer">
+            <summary data-i18n="popup.log.viewer"></summary>
+            <div class="log-selects">
+              <select id="logFilterLevel" class="setting-select" data-i18n-aria-label="popup.log.filterLevel"></select>
+              <select id="logFilterOperation" class="setting-select" data-i18n-aria-label="popup.log.filterOperation"></select>
+            </div>
+            <input id="logSearch" class="tag-input" type="search" dir="ltr" autocomplete="off" spellcheck="false"
+              maxlength="36" data-i18n-placeholder="popup.log.id" data-i18n-aria-label="popup.log.id" />
+            <div class="log-row">
+              <span id="logMatches" class="setting-desc" role="status"></span>
+              <button type="button" class="reset-btn" id="logReset" data-i18n="popup.log.reset"></button>
+            </div>
+            <ol id="logRows" tabindex="0" data-i18n-aria-label="popup.log.viewer"></ol>
+            <button type="button" class="reset-btn" id="logMore" data-i18n="popup.log.more" hidden></button>
+          </details>
         </section>
       </main>
 

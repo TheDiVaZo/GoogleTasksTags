@@ -1,6 +1,7 @@
 import type { SettingsWrite } from '../settings/SettingsRepository';
 import type { AttachmentRequest } from './attachments';
-import type { DeleteTraceRef, DeleteStage } from './deleteDiagnostics';
+import type { DeleteTraceRef } from './deleteDiagnostics';
+import type { DiagnosticsRequest, LogEntry } from './LogTypes';
 import type { GoogleTaskList, GoogleTaskRaw, TaskStatus } from './types';
 
 export const TASK_DELETE_UNDO_MS = 5_000;
@@ -43,9 +44,10 @@ export interface TaskInsert {
 }
 
 export type BackgroundRequest = { traceId?: string } & (
+  | DiagnosticsRequest
+  | { type: 'LOG_MODE' }
+  | { type: 'LOG_EVENTS'; entries: LogEntry[] }
   | AttachmentRequest
-  | { type: 'DELETE_LOG_EVENT'; trace: DeleteTraceRef; stage: DeleteStage }
-  | { type: 'GET_DELETE_LOG' | 'CLEAR_DELETE_LOG' }
   | { type: 'SETTINGS_INIT' }
   | ({ type: 'SETTINGS_WRITE' } & SettingsWrite)
   | { type: 'SYNC_SETTINGS'; force?: boolean }
