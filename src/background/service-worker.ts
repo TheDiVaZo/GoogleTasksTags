@@ -1,6 +1,6 @@
 import { t } from '../i18n/i18n';
 import type { AccountBinding, AccountRequest, BindRequest } from '../shared/account';
-import type { BackgroundResponse } from '../shared/messages';
+import type { AllTasksPayload, BackgroundResponse } from '../shared/messages';
 import { createAccountServices } from './AccountServices';
 import { AccountSessions, isTasksDocument } from './AccountSessions';
 import { AuthError, resolveAccount } from './auth';
@@ -76,7 +76,17 @@ async function route(message: AccountRequest, sender: chrome.runtime.MessageSend
     return { ok: true, data: null };
   }
   const context = services(message.accountId);
-  const result = await context.handleRequest(message, sender.tab?.id);
+  const tabId = sender.tab?.id;
+  const progress = message.type === 'FETCH_ALL_TASKS' && message.progressId && tabId !== undefined
+    ? (data: AllTasksPayload) => {
+      // Only the initiating document may render an intermediate snapshot.
+      if (accounts.get(message.accountId) !== context || !sessions.matches(message, sender, false)) return;
+      void chrome.tabs.sendMessage(tabId, {
+        type: 'TASK_LISTS_READY', progressId: message.progressId, ...data,
+        accountId: message.accountId, sessionId: message.sessionId,
+      }, { documentId: sender.documentId }).catch(() => {});
+    } : undefined;
+  const result = await context.handleRequest(message, tabId, progress);
   if (!sessions.matches(message, sender, true) || accounts.get(message.accountId) !== context) return changed();
   return result;
 }

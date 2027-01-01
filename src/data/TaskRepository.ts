@@ -1,4 +1,7 @@
 import { accountSender } from '../shared/account';
+import { logger, type LogOperationTrace } from '../shared/Logger';
+import type { LoadReason } from '../shared/LogTypes';
+import { PerformanceTracker } from '../shared/PerformanceTracker';
 import { mapRawTask, mergeTaskUpdates } from './taskUpdates';
 import { t } from '../i18n/i18n';
 import { validSubtaskMove } from '../shared/messages';
@@ -6,11 +9,11 @@ import { deletionFingerprint } from '../shared/taskDeletion';
 import type { DeleteTraceRef } from '../shared/deleteDiagnostics';
 import type {
   AllTasksPayload, BackgroundErrorCode, BackgroundRequest, BackgroundResponse, BoardChangeEvent,
-  ListDeletionResult, TagChangeResult, TaskChangeEvent, TaskDeleteTarget, TaskInsert, TaskPatch,
+  ListDeletionResult, TagChangeResult, TaskChangeEvent, TaskDeleteTarget, TaskInsert, TaskLoadProgress, TaskPatch,
 } from '../shared/messages';
 import type { GoogleTaskList, GoogleTaskRaw, TaskItem } from '../shared/types';
 import { type DomBridge, matchesTaskInDomIdSet } from '../integration/DomBridge';
-import type { TaskStore } from './TaskStore';
+import { findListByDomId, type TaskStore } from './TaskStore';
 
 export class RepositoryError extends Error {
   constructor(
@@ -35,7 +38,16 @@ export async function deletionTarget(
 }
 
 export class TaskRepository {
-  private inFlightRefresh: { promise: Promise<boolean>; changes: BoardChangeEvent[] } | null = null;
+  private inFlightRefresh: {
+    promise: Promise<boolean>;
+    trace: LogOperationTrace;
+    changes: BoardChangeEvent[];
+    progressId?: string;
+    readyLists: Set<string>;
+    newerLists: Set<string>;
+  } | null = null;
+  private readonly listReads = new Set<BoardChangeEvent[]>();
+  private readonly nativeLoads = new Map<string, Promise<void>>();
   private pendingTransform?: (tasks: TaskItem[]) => TaskItem[];
 
   constructor(
@@ -50,8 +62,13 @@ export class TaskRepository {
 
   applyRemoteChanges(event: TaskChangeEvent): TaskItem[] {
     // A slow refresh may already have read this list before the other tab wrote it.
-    if (event.changed.length) this.inFlightRefresh?.changes.push(event);
+    if (event.changed.length) this.recordChange(event);
     return this.store.applyRemoteChanges(event);
+  }
+
+  private recordChange(event: BoardChangeEvent): void {
+    this.inFlightRefresh?.changes.push(event);
+    for (const changes of this.listReads) changes.push(event);
   }
 
   async checkAuth(): Promise<boolean> {
@@ -72,32 +89,110 @@ export class TaskRepository {
     }
   }
 
+  async listTaskLists(traceId?: string): Promise<GoogleTaskList[]> {
+    const response = await this.sendMessage<GoogleTaskList[]>({ type: 'FETCH_TASK_LISTS', ...(traceId && { traceId }) });
+    if (!response.ok) throw new RepositoryError(response.error, response.code);
+    return response.data;
+  }
+
   /**
    * Loads all task lists and tasks from Google Tasks API v1 and hydrates starred state from DOM.
    * Deduplicates concurrent calls to minimize API traffic.
    */
-  async refreshAll(force = false): Promise<void> {
+  async refreshAll(
+    force = false, progressive = false, reason: LoadReason = force ? 'forced' : 'refresh', traceId?: string,
+  ): Promise<void> {
     if (!force && this.inFlightRefresh) {
+      this.inFlightRefresh.trace.step('reused', { reason });
       await this.inFlightRefresh.promise;
       return;
     }
 
+    const olderReads = new Set(this.listReads);
+    if (force) {
+      this.listReads.clear();
+      this.nativeLoads.clear();
+    }
     const changes: BoardChangeEvent[] = [];
-    const pending = this.sendMessage<AllTasksPayload>({ type: 'FETCH_ALL_TASKS', force })
+    const newerLists = new Set<string>();
+    const progressId = progressive && !force && !this.store.getSnapshot().lastSyncedAt
+      ? crypto.randomUUID() : undefined;
+    const trace = logger.startOperation('board.load', { source: 'content', reason }, traceId);
+    const pending: Promise<boolean> = this.sendMessage<AllTasksPayload>({
+      type: 'FETCH_ALL_TASKS', force, ...(progressId && { progressId }), ...(trace.id && { traceId: trace.id }),
+    })
       .then(response => {
-        if (this.inFlightRefresh?.promise !== pending) return false;
+        if (this.inFlightRefresh?.promise !== pending) {
+          trace.step('stale');
+          trace.cancel();
+          // A user can save from one of the first lists. All callers waiting
+          // on the initial read must wait for the missing lists after a write.
+          if (progressId && !this.store.getSnapshot().lastSyncedAt) {
+            return this.refreshAll(false, true, 'retry', trace.id).then(() => true);
+          }
+          return false;
+        }
         if (!response.ok) throw new RepositoryError(response.error, response.code);
-        this.applyRefresh(response.data, changes);
+        for (const older of olderReads) this.listReads.delete(older);
+        trace.step('ready', { lists: response.data.lists.length });
+        this.applyRefresh(response.data, changes, newerLists, false, trace);
+        trace.finish({ tasks: this.store.getSnapshot().tasks.length, lists: response.data.lists.length });
         return true;
       })
+      .catch(error => { trace.fail(); throw error; })
       .finally(() => {
         if (this.inFlightRefresh?.promise === pending) this.inFlightRefresh = null;
       });
-    this.inFlightRefresh = { promise: pending, changes };
+    this.inFlightRefresh = { promise: pending, trace, changes, progressId, readyLists: new Set(), newerLists };
     const applied = await pending;
     // The editor relies on a forced read before retrying an unconfirmed POST.
     // A discarded snapshot cannot establish that the insert never reached Google.
     if (force && !applied) throw new RepositoryError(t('service.error.sync_tasks'), 'API_ERROR');
+  }
+
+  applyProgress(event: TaskLoadProgress): void {
+    const active = this.inFlightRefresh;
+    if (!active?.progressId || event.progressId !== active.progressId) return;
+    for (const id of Object.keys(event.tasksByList)) active.readyLists.add(id);
+    active.trace.step('progress', { lists: active.readyLists.size });
+    this.applyRefresh(event, active.changes, active.newerLists, true, active.trace);
+  }
+
+  /** A native click needs one complete family, even if another list has
+   * thousands of pages. Resolve the real list ID before making the request. */
+  refreshNativeList(domId: string, traceId?: string): Promise<void> {
+    const existing = this.nativeLoads.get(domId);
+    if (existing) return existing;
+    const pending = this.readNativeList(domId, traceId).finally(() => {
+      if (this.nativeLoads.get(domId) === pending) this.nativeLoads.delete(domId);
+    });
+    this.nativeLoads.set(domId, pending);
+    return pending;
+  }
+
+  private async readNativeList(domId: string, traceId?: string): Promise<void> {
+    const concurrent = this.inFlightRefresh;
+    const changes: BoardChangeEvent[] = [];
+    this.listReads.add(changes);
+    try {
+      let lists = this.store.getSnapshot().lists;
+      let list = findListByDomId(lists, domId);
+      if (!list) {
+        lists = await this.listTaskLists(traceId);
+        list = findListByDomId(lists, domId);
+      }
+      if (!list || !this.listReads.has(changes)) throw new RepositoryError(t('editor.unavailable'), 'CONFLICT');
+      const { id } = list;
+      const response = await this.sendMessage<GoogleTaskRaw[]>({
+        type: 'FETCH_LIST_TASKS', listId: id, ...(traceId && { traceId }),
+      });
+      if (!response.ok) throw new RepositoryError(response.error, response.code);
+      if (!this.listReads.has(changes)) throw new RepositoryError(t('editor.conflict'), 'CONFLICT');
+      this.applyRefresh({ lists, tasksByList: { [id]: response.data } }, changes, new Set(), true);
+      if (concurrent && this.inFlightRefresh === concurrent) concurrent.newerLists.add(id);
+    } finally {
+      this.listReads.delete(changes);
+    }
   }
 
   async getTask(task: TaskItem): Promise<TaskItem> {
@@ -198,45 +293,52 @@ export class TaskRepository {
     return response.data.cancelled;
   }
 
-  async createTag(tag: string, color: string | null): Promise<void> {
-    const response = await this.sendMessage<null>({ type: 'CREATE_TAG', tag, color });
+  async createTag(tag: string, color: string | null, traceId?: string): Promise<void> {
+    const response = await this.sendMessage<null>({ type: 'CREATE_TAG', tag, color, ...(traceId && { traceId }) });
     if (!response.ok) throw new RepositoryError(response.error, response.code);
   }
 
-  async setTagColor(tag: string, color: string | null): Promise<void> {
-    const response = await this.sendMessage<null>({ type: 'SET_TAG_COLOR', tag, color });
+  async setTagColor(tag: string, color: string | null, traceId?: string): Promise<void> {
+    const response = await this.sendMessage<null>({ type: 'SET_TAG_COLOR', tag, color, ...(traceId && { traceId }) });
     if (!response.ok) throw new RepositoryError(response.error, response.code);
   }
 
-  async changeTag(from: string, to: string | null, confirmation?: string): Promise<TagChangeResult> {
-    const response = await this.sendMessage<TagChangeResult>({ type: 'CHANGE_TAG', from, to, confirmation });
-    if (!response.ok) throw new RepositoryError(response.error, response.code);
-    return response.data;
-  }
-
-  async renameList(list: GoogleTaskList, nextTitle: string): Promise<void> {
-    const updated = await this.write<GoogleTaskList>({
-      type: 'RENAME_TASK_LIST', listId: list.id, title: list.title, nextTitle,
+  async changeTag(from: string, to: string | null, confirmation?: string, traceId?: string): Promise<TagChangeResult> {
+    const response = await this.sendMessage<TagChangeResult>({
+      type: 'CHANGE_TAG', from, to, confirmation, ...(traceId && { traceId }),
     });
-    this.applyRemovalOrRename({ type: 'LIST_RENAMED', list: updated });
-  }
-
-  async deleteList(listId: string, confirmation?: string): Promise<ListDeletionResult> {
-    const response = await this.sendMessage<ListDeletionResult>({ type: 'DELETE_TASK_LIST', listId, confirmation });
     if (!response.ok) throw new RepositoryError(response.error, response.code);
-    if (response.data.kind === 'done') this.applyRemovalOrRename({ type: 'LIST_DELETED', listId });
     return response.data;
   }
 
-  applyRemovalOrRename(event: Exclude<BoardChangeEvent, TaskChangeEvent>): void {
-    this.inFlightRefresh?.changes.push(event);
+  async renameList(list: GoogleTaskList, nextTitle: string, traceId?: string): Promise<void> {
+    const updated = await this.write<GoogleTaskList>({
+      type: 'RENAME_TASK_LIST', listId: list.id, title: list.title, nextTitle, ...(traceId && { traceId }),
+    });
+    this.applyRemovalOrRename({ type: 'LIST_RENAMED', list: updated }, list);
+  }
+
+  async deleteList(
+    listId: string, confirmation?: string, previous?: GoogleTaskList, traceId?: string,
+  ): Promise<ListDeletionResult> {
+    const response = await this.sendMessage<ListDeletionResult>({
+      type: 'DELETE_TASK_LIST', listId, confirmation, ...(traceId && { traceId }),
+    });
+    if (!response.ok) throw new RepositoryError(response.error, response.code);
+    if (response.data.kind === 'done') this.applyRemovalOrRename({ type: 'LIST_DELETED', listId }, previous);
+    return response.data;
+  }
+
+  applyRemovalOrRename(event: Exclude<BoardChangeEvent, TaskChangeEvent>, fallback?: GoogleTaskList): void {
+    this.recordChange(event);
     if (event.type === 'TASK_DELETED') {
       this.domBridge.cancelPendingStar(event.taskId);
       this.store.removeTask(event.listId, event.taskId);
       return;
     }
     const listId = event.type === 'LIST_RENAMED' ? event.list.id : event.listId;
-    const previous = this.store.getSnapshot().lists.find(list => list.id === listId);
+    const previous = this.store.getSnapshot().lists.find(list => list.id === listId) ??
+      (fallback?.id === listId ? fallback : undefined);
     if (event.type === 'LIST_RENAMED') {
       this.store.updateList(event.list);
     } else {
@@ -288,13 +390,35 @@ export class TaskRepository {
   private async write<T>(request: BackgroundRequest): Promise<T> {
     const response = await this.sendMessage<T>(request);
     if (!response.ok) throw new RepositoryError(response.error, response.code);
-    // A snapshot already in flight may predate this write. Ignore its result
-    // and let the next explicit refresh start a new request immediately.
-    this.inFlightRefresh = null;
+    // On the first load keep the already complete, locally edited list and
+    // still accept the other lists. A move across lists or an insert into an
+    // unloaded list needs a new snapshot, as do ordinary (non-initial) reads.
+    const active = this.inFlightRefresh;
+    if (active?.progressId && 'listId' in request &&
+        (active.readyLists.has(request.listId) || active.newerLists.has(request.listId))) {
+      active.newerLists.add(request.listId);
+    } else {
+      this.inFlightRefresh = null;
+    }
+    this.listReads.clear();
+    this.nativeLoads.clear();
     return response.data;
   }
 
-  private applyRefresh({ lists, tasksByList }: AllTasksPayload, changes: BoardChangeEvent[]): void {
+  private applyRefresh(
+    { lists, tasksByList }: AllTasksPayload, changes: BoardChangeEvent[], newerLists: Set<string>, partial = false,
+    trace?: LogOperationTrace,
+  ): void {
+    const processing = trace?.id && new PerformanceTracker();
+    const previous = this.store.getSnapshot();
+    if (partial || newerLists.size) {
+      // Partial responses may provide the list picker before the slow lists
+      // finish. Preserve verified metadata and rows already loaded separately.
+      const incoming = new Set(lists.map(list => list.id));
+      const keep = previous.lists.filter(list => partial || newerLists.has(list.id));
+      const known = new Map(keep.map(list => [list.id, list]));
+      lists = lists.map(list => ({ ...list, ...known.get(list.id) })).concat(keep.filter(list => !incoming.has(list.id)));
+    }
     const starredIds = this.domBridge.collectStarredTaskIds();
     const allTasks: TaskItem[] = [];
 
@@ -305,7 +429,12 @@ export class TaskRepository {
         lists = lists.map(list => list.id === event.list.id ? { ...list, ...event.list } : list);
       }
     }
+    const retained = new Set<string>();
     for (const list of lists) {
+      if (newerLists.has(list.id) || (partial && !Object.hasOwn(tasksByList, list.id))) {
+        retained.add(list.id);
+        continue;
+      }
       const rawTasks = tasksByList[list.id] ?? [];
       for (const raw of rawTasks) {
         const isStarred = matchesTaskInDomIdSet(raw.id, raw.webViewLink, starredIds);
@@ -322,7 +451,10 @@ export class TaskRepository {
         tasks = mergeTaskUpdates(tasks, event).tasks;
       }
     }
-    this.store.replaceAll(lists, this.pendingTransform?.(tasks) ?? tasks);
+    if (retained.size) tasks = tasks.concat(previous.tasks.filter(task => retained.has(task.listId)));
+    tasks = this.pendingTransform?.(tasks) ?? tasks;
+    if (processing) trace?.step('parse', { durationMs: processing.elapsed(), tasks: tasks.length });
+    this.store.replaceAll(lists, tasks, !partial);
   }
 
   private readonly sendMessage = accountSender(<T>(request: BackgroundRequest): Promise<BackgroundResponse<T>> => {

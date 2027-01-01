@@ -7,6 +7,8 @@ import { mapRawTask } from '../data/taskUpdates';
 import { newSubtask, newTask, taskDraft } from '../domain/TaskEditorDraft';
 import { DomBridge } from '../integration/DomBridge';
 import type { BackgroundRequest, BackgroundResponse } from '../shared/messages';
+import { logger } from '../shared/Logger';
+import type { LogEntry } from '../shared/LogTypes';
 
 const list = { id: 'list', title: 'Tasks' };
 const task = { id: 'task', title: 'Original', status: 'needsAction' as const, etag: '"v1"' };
@@ -34,6 +36,194 @@ function setup() {
 
 describe('TaskRepository refresh ordering', () => {
   afterEach(() => vi.unstubAllGlobals());
+
+  it('records why a load was started or reused, with one anonymous ID for the entire read', async () => {
+    const { repository, requests, respond } = setup();
+    const entries: LogEntry[] = [];
+    const stop = logger.connect(entry => entries.push(entry), 'content');
+    try {
+      const read = repository.refreshAll(false, true, 'initial');
+      const duplicate = repository.refreshAll(false, true, 'tab');
+      respond(0, 'Private title');
+      await Promise.all([read, duplicate]);
+      expect(requests).toHaveLength(1);
+      const id = requests[0]!.traceId;
+      expect(id).toBeTruthy();
+      expect(entries).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id, stage: 'start', reason: 'initial' }),
+        expect.objectContaining({ id, stage: 'reused', reason: 'tab' }),
+        expect.objectContaining({ id, stage: 'finish', reason: 'initial', tasks: 1 }),
+      ]));
+      expect(JSON.stringify(entries)).not.toContain('Private title');
+    } finally { stop(); }
+  });
+
+  it('hydrates complete families early without treating a partial board as fully synced', async () => {
+    const { repository, requests, reads, store, dom } = setup();
+    const other = { id: 'later', title: 'Large list' };
+    const lists = [other, list];
+    const child = { ...task, id: 'child', parent: task.id, status: 'completed' as const };
+    const tasksByList = { list: [task, child] };
+    const full = repository.refreshAll(false, true);
+    const request = requests[0]!;
+    if (request.type !== 'FETCH_ALL_TASKS' || !request.progressId) throw new Error('Missing progress id');
+    const progress = { type: 'TASK_LISTS_READY' as const, lists, tasksByList, progressId: request.progressId };
+    repository.applyProgress({ ...progress, progressId: 'stale' });
+    expect(store.getSnapshot().tasks).toEqual([]);
+    repository.applyProgress(progress);
+    const partial = store.getSnapshot();
+    expect(partial.lists).toEqual(lists);
+    expect(partial.lastSyncedAt).toBe(0);
+    const parent = store.findNativeTaskById({ domListId: list.id, domTaskId: task.id })!;
+    vi.spyOn(dom, 'editorStar').mockReturnValue(false);
+    const service = new TaskEditorService(repository, store, dom);
+    const edit = service.prepareEdit(parent, {} as HTMLElement);
+    expect(edit.draft.subtasks.map(row => row.original?.id)).toEqual([child.id]);
+    expect(requests).toHaveLength(1);
+    const many = Array.from({ length: 2500 }, (_, i) => ({ ...task, id: String(i) }));
+    reads[0]!({ ok: true, data: { lists, tasksByList: { ...tasksByList, later: many } } });
+    await full;
+    expect(store.getSnapshot().lastSyncedAt).toBeGreaterThan(0);
+    expect(store.getSnapshot().tasks).toHaveLength(many.length + 2);
+    expect(edit.matches(store.getTaskById(list.id, task.id)!)).toBe(true);
+    repository.applyProgress({ ...progress, tasksByList: { list: [] } });
+    expect(store.getTaskById(list.id, child.id)).toBeDefined();
+  });
+
+  it('opens a cold native list by exact ID before an unrelated slow board and keeps the newer family', async () => {
+    const { repository, requests, reads, writes, store } = setup();
+    const domId = '1234567890abcdef';
+    const selected = { ...list, id: btoa(domId).replace(/=+$/, '') };
+    const lists = [list, selected];
+    const full = repository.refreshAll(false, true);
+    const local = repository.refreshNativeList(domId);
+    expect(requests[1]).toEqual({ type: 'FETCH_TASK_LISTS' });
+    writes[0]!({ ok: true, data: lists });
+    await vi.waitFor(() => expect(writes.length).toBe(2), { interval: 1 });
+    expect(requests[2]).toEqual({ type: 'FETCH_LIST_TASKS', listId: selected.id });
+    const current = { ...task, title: 'Reopened', etag: '"fresh"' };
+    const child = { ...task, id: 'child', parent: task.id };
+    writes[1]!({ ok: true, data: [current, child] });
+    await local;
+    expect(store.findNativeTaskById({ domListId: domId, domTaskId: task.id })).toMatchObject(current);
+    expect(store.getSnapshot().tasks).toHaveLength(2);
+    const older = { lists: [list, { ...selected, isDefault: false }], tasksByList: {
+      list: [{ ...task, id: 'other' }], [selected.id]: [{ ...task, status: 'completed' }],
+    } };
+    reads[0]!({ ok: true, data: older });
+    await full;
+    expect(store.getTaskById(selected.id, task.id)).toMatchObject(current);
+    expect(store.getTaskById(selected.id, child.id)).toBeDefined();
+    expect(store.getTaskById(list.id, 'other')).toBeDefined();
+    expect(store.findListByDomId(domId)?.isDefault).toBe(false);
+  });
+
+  it('does not choose between ambiguous IDs or fall back to a title for a scoped read', async () => {
+    const { repository, requests, writes } = setup();
+    const local = repository.refreshNativeList('alias');
+    writes[0]!({ ok: true, data: [{ ...list, id: 'alias' }, { ...list, id: btoa('alias') }] });
+    await expect(local).rejects.toMatchObject({ code: 'CONFLICT' });
+    expect(requests).toEqual([{ type: 'FETCH_TASK_LISTS' }]);
+  });
+
+  it('requires an unambiguous list even for globally unique task IDs in a partial snapshot', () => {
+    const { store } = setup();
+    const row = mapRawTask(task, list.id, list.title, false);
+    const lookup = { domTaskId: task.id };
+    store.replaceAll([list], [row], false);
+    expect(store.findNativeTaskById(lookup)).toBeUndefined();
+    expect(store.findNativeTaskById({ ...lookup, domListId: '~default' })).toBeUndefined();
+    expect(store.findNativeTaskById({ ...lookup, domListId: list.id })).toBe(row);
+    store.replaceAll([{ ...list, isDefault: true }, { ...list, id: btoa(list.id) }], [row], false);
+    expect(store.findNativeTaskById({ ...lookup, domListId: list.id })).toBeUndefined();
+    expect(store.findNativeTaskById({ ...lookup, domListId: '~default' })).toBe(row);
+  });
+
+  it('merges remaining lists after an early edit without making a second full request', async () => {
+    const { repository, store, requests, reads, writes } = setup();
+    const other = { ...list, id: 'later' };
+    const lists = [list, other];
+    const full = repository.refreshAll(false, true);
+    const request = requests[0]!;
+    if (request.type !== 'FETCH_ALL_TASKS' || !request.progressId) throw new Error('Missing progress id');
+    repository.applyProgress({
+      type: 'TASK_LISTS_READY', progressId: request.progressId, lists, tasksByList: { list: [task] },
+    });
+    const edit = repository.patchTask(list.id, list.title, task.id, { title: 'Edited' }, task.etag);
+    writes[0]!({ ok: true, data: { ...task, title: 'Edited', etag: '"fresh"' } });
+    store.upsertTask(await edit);
+    reads[0]!({ ok: true, data: { lists, tasksByList: { list: [task], later: [task] } } });
+    await full;
+    expect(store.getTaskById(list.id, task.id)?.title).toBe('Edited');
+    expect(store.getTaskById(other.id, task.id)?.title).toBe(task.title);
+    expect(reads).toHaveLength(1);
+  });
+
+  it('keeps all initial readers waiting for a replacement after a write to an unloaded list', async () => {
+    const { repository, reads, writes, respond } = setup();
+    const initial = repository.refreshAll(false, true);
+    const joined = repository.refreshAll(false, true);
+    const insert = repository.createTask(list, { title: 'New' });
+    writes[0]!({ ok: true, data: task });
+    await insert;
+    respond(0);
+    await vi.waitFor(() => expect(reads).toHaveLength(2), { interval: 1 });
+    reads[1]!({ ok: false, code: 'API_ERROR', error: 'Offline' });
+    await expect(initial).rejects.toThrow('Offline');
+    await expect(joined).rejects.toThrow('Offline');
+  });
+
+  it('shares simultaneous editor reads and drops their stale response after a newer board finishes', async () => {
+    const { store, repository, requests, writes, reads } = setup();
+    store.replaceAll([list], []);
+    const first = repository.refreshNativeList(list.id);
+    expect(repository.refreshNativeList(list.id)).toBe(first);
+    const latest = repository.refreshAll();
+    reads[0]!({ ok: true, data: { lists: [], tasksByList: {} } });
+    await latest;
+    writes[0]!({ ok: true, data: [task] });
+    await expect(first).rejects.toMatchObject({ code: 'CONFLICT' });
+    expect(store.getSnapshot().lists).toEqual([]);
+    expect(requests.map(request => request.type)).toEqual(['FETCH_LIST_TASKS', 'FETCH_ALL_TASKS']);
+  });
+
+  it('keeps other lists and replays remote changes over a slow single-list response', async () => {
+    const { repository, requests, writes, store } = setup();
+    const other = { ...list, id: 'untouched' };
+    const saved = mapRawTask(task, other.id, other.title, true);
+    store.replaceAll([list, other], [saved]);
+    const local = repository.refreshNativeList(list.id);
+    expect(requests).toEqual([{ type: 'FETCH_LIST_TASKS', listId: list.id }]);
+    repository.applyRemovalOrRename({ type: 'LIST_RENAMED', list: { ...list, title: 'Updated' } });
+    repository.applyRemovalOrRename({ type: 'TASK_DELETED', listId: list.id, taskId: 'gone' });
+    writes[0]!({ ok: true, data: [task, { ...task, id: 'gone' }, { ...task, id: 'orphan', parent: 'gone' }] });
+    await local;
+    expect(store.getSnapshot().tasks).toHaveLength(2);
+    expect(store.getTaskById(list.id, task.id)?.listTitle).toBe('Updated');
+    expect(store.getTaskById(other.id, task.id)).toBe(saved);
+  });
+
+  it('does not bring back a list removed while a native edit was loading', async () => {
+    const { repository, store, writes } = setup();
+    store.replaceAll([list], []);
+    const local = repository.refreshNativeList(list.id);
+    repository.applyRemovalOrRename({ type: 'LIST_DELETED', listId: list.id });
+    writes[0]!({ ok: true, data: [task] });
+    await local;
+    expect(store.getSnapshot()).toMatchObject({ lists: [], tasks: [] });
+  });
+
+  it('rejects a stale single-list read after a confirmed write instead of undoing it', async () => {
+    const { repository, store, writes } = setup();
+    store.replaceAll([list], []);
+    const local = repository.refreshNativeList(list.id);
+    const change = repository.renameList(list, 'Updated');
+    writes[1]!({ ok: true, data: { ...list, title: 'Updated' } });
+    await change;
+    writes[0]!({ ok: true, data: [task] });
+    await expect(local).rejects.toMatchObject({ code: 'CONFLICT' });
+    expect(store.getSnapshot().lists[0]?.title).toBe('Updated');
+  });
 
   it('recovers a native completion missing from the list only from a confirmed individual read', async () => {
     const { store, repository, requests, writes } = setup();

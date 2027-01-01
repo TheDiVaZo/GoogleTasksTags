@@ -2,7 +2,8 @@ import { t } from '../i18n/i18n';
 import { SettingsSync } from './SettingsSync';
 import { SettingsRepository } from '../settings/SettingsRepository';
 import {
-  validSubtaskMove, type BackgroundRequest, type BackgroundResponse, type BoardChangeEvent, type TaskDeleteTarget, type TaskUpdate,
+  validSubtaskMove, type AllTasksPayload, type BackgroundRequest, type BackgroundResponse,
+  type BoardChangeEvent, type TaskDeleteTarget, type TaskUpdate,
 } from '../shared/messages';
 import type { GoogleTaskRaw } from '../shared/types';
 import { AuthError, AccountAuth } from './auth';
@@ -12,6 +13,7 @@ import { TaskDeleteQueue } from './TaskDeleteQueue';
 import { DELETE_DIAGNOSTICS, type DeleteEvent } from '../shared/deleteDiagnostics';
 import { DeleteLog } from './DeleteLog';
 import { TaskListService } from './TaskListService';
+import { TaskLoadBatch } from './TaskLoadBatch';
 import { AttachmentBackend } from './AttachmentBackend';
 
 /** All caches, confirmations, queued mutations and credentials share one immutable owner. */
@@ -59,7 +61,9 @@ export function createAccountServices(
     });
   }
 
-  async function handleRequest(message: BackgroundRequest, senderTabId?: number): Promise<BackgroundResponse> {
+  async function handleRequest(
+    message: BackgroundRequest, senderTabId?: number, progress?: (batch: AllTasksPayload) => void,
+  ): Promise<BackgroundResponse> {
     try {
       // Preserve user activation for chrome.permissions.request, including clicks from a content script.
       if (message.type === 'ATTACHMENT' && message.action === 'authorize') {
@@ -94,14 +98,30 @@ export function createAccountServices(
         case 'SYNC_SETTINGS':
           void sync.sync(message.force);
           return { ok: true, data: null };
-        case 'FETCH_TASK_LISTS':
-          return { ok: true, data: await apiClient.listTaskLists() };
+        case 'FETCH_TASK_LISTS': {
+          taskLists.preloadDefault();
+          return { ok: true, data: await taskLists.identifyDefault(await apiClient.listTaskLists()) };
+        }
+        case 'FETCH_LIST_TASKS': {
+          const rows = await apiClient.listTasks(message.listId, false, undefined, message.traceId);
+          return { ok: true, data: rows };
+        }
         case 'FETCH_ALL_TASKS': {
           // Native list operations bypass the worker's write handlers.
           if (message.force) tagManager.invalidateListMembership();
-          const data = await tagManager.fetchVisibleTasks(message.force);
-          const lists = await taskLists.identifyDefault(data.lists);
-          return { ok: true, data: { ...data, lists } };
+          taskLists.preloadDefault();
+          const batch = progress && new TaskLoadBatch(data => {
+            // The picker and the default-list alias need the same verified
+            // metadata as the final board, even while other lists paginate.
+            void taskLists.identifyDefault(data.lists).then(lists => progress({ ...data, lists }));
+          });
+          try {
+            const data = await tagManager.fetchVisibleTasks(message.force, batch?.add, message.traceId);
+            const lists = await taskLists.identifyDefault(data.lists);
+            return { ok: true, data: { ...data, lists } };
+          } finally {
+            batch?.stop();
+          }
         }
         case 'GET_TASK':
           return { ok: true, data: await apiClient.getTask(message.listId, message.taskId) };

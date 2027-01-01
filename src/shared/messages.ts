@@ -42,7 +42,7 @@ export interface TaskInsert {
   completed?: string;
 }
 
-export type BackgroundRequest =
+export type BackgroundRequest = { traceId?: string } & (
   | AttachmentRequest
   | { type: 'DELETE_LOG_EVENT'; trace: DeleteTraceRef; stage: DeleteStage }
   | { type: 'GET_DELETE_LOG' | 'CLEAR_DELETE_LOG' }
@@ -52,7 +52,8 @@ export type BackgroundRequest =
   | { type: 'AUTH_CHECK' }
   | { type: 'AUTH_SIGN_IN' }
   | { type: 'FETCH_TASK_LISTS' }
-  | { type: 'FETCH_ALL_TASKS'; force?: boolean }
+  | { type: 'FETCH_ALL_TASKS'; force?: boolean; progressId?: string }
+  | { type: 'FETCH_LIST_TASKS'; listId: string }
   | { type: 'GET_TASK'; listId: string; taskId: string }
   | { type: 'GET_TAGS'; refresh?: boolean }
   | { type: 'MOVE_TAG'; from: string; to: string; names: string[] }
@@ -98,11 +99,17 @@ export type BackgroundRequest =
   | {
       type: 'CREATE_TASK_LIST';
       title: string;
-    };
+    });
 
 export interface AllTasksPayload {
   lists: GoogleTaskList[];
   tasksByList: Record<string, GoogleTaskRaw[]>;
+}
+
+/** During initial load each included list is complete, including all of its subtasks. */
+export interface TaskLoadProgress extends AllTasksPayload {
+  type: 'TASK_LISTS_READY';
+  progressId: string;
 }
 
 export type TagChangeResult =

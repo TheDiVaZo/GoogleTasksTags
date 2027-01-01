@@ -25,6 +25,38 @@ function tasksApi() {
 }
 
 describe('account routing through the installed service worker', () => {
+  it('sends complete lists only to the requesting document and serves native clicks during pagination', async () => {
+    const api = tasksApi();
+    let finish!: (response: Response) => void;
+    const waiting = new Promise<Response>(resolve => { finish = resolve; });
+    const worker = await accountWorker(async (url, init) => {
+      const path = new URL(String(url)).pathname;
+      if (path.endsWith('/lists')) return Response.json({ items: [
+        { id: 'list', title: 'alpha' }, { id: 'slow', title: 'Archive' },
+      ] });
+      if (path.endsWith('/slow/tasks')) return waiting;
+      return api(url, init);
+    });
+    const page = await worker.connect(1);
+    await worker.connect(2, B);
+    await worker.connect(3);
+    const progressId = crypto.randomUUID();
+    const full = page.send({ type: 'FETCH_ALL_TASKS', progressId });
+    try {
+      await vi.waitFor(() => expect(worker.broadcast).toHaveBeenCalledOnce(), { timeout: 2000 });
+      expect(worker.broadcast).toHaveBeenCalledWith(1, {
+        ...page.binding, type: 'TASK_LISTS_READY', progressId,
+        lists: [{ id: 'list', title: 'alpha', isDefault: true }, { id: 'slow', title: 'Archive', isDefault: false }],
+        tasksByList: { list: [expect.objectContaining({ title: 'alpha' })] },
+      }, { documentId: 'document-1' });
+      expect(await page.send({ type: 'FETCH_LIST_TASKS', listId: 'list' }))
+        .toMatchObject({ ok: true, data: [{ title: 'alpha' }] });
+    } finally {
+      finish(Response.json({ items: [] }));
+    }
+    expect(await full).toMatchObject({ ok: true, data: { tasksByList: { list: [{ title: 'alpha' }], slow: [] } } });
+  });
+
   it('isolates overlapping IDs, catalog, tag metadata and notifications, even after the worker sleeps', async () => {
     const worker = await accountWorker(tasksApi());
     const [a, b, same] = await Promise.all([worker.connect(1), worker.connect(2, B), worker.connect(3)]);

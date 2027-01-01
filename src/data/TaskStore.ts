@@ -58,6 +58,13 @@ function matchesDomId(apiId: string, domId: string): boolean {
   return false;
 }
 
+/** A title cannot disambiguate aliases for two different lists. */
+export function findListByDomId(lists: GoogleTaskList[], domId: string): GoogleTaskList | undefined {
+  const matching = lists.filter(list =>
+    domId === '~default' ? list.isDefault : matchesDomId(list.id, domId));
+  return matching.length === 1 ? matching[0] : undefined;
+}
+
 /** Keep row positions so a title, tag or ETag patch always returns the current object. */
 class NativeTaskIndex {
   private source?: TaskItem[];
@@ -287,8 +294,13 @@ export class TaskStore {
     const listId = lookup.domListId?.trim();
     if (!taskId) return undefined;
 
+    // A globally unique ID cannot be inferred from just the first few lists.
+    // Even the default-list alias needs a positively identified list here.
+    const partialList = !this.lastSyncedAt && listId ? this.findListByDomId(listId) : undefined;
+    if (!this.lastSyncedAt && !partialList) return undefined;
     let match: TaskItem | undefined;
     for (const task of this.nativeTasks.matches(this.tasks, taskId)) {
+      if (partialList && task.listId !== partialList.id) continue;
       // Google uses an alias for the default list, so its task ID must be unique globally.
       if (listId && listId !== '~default' && !matchesDomId(task.listId, listId)) continue;
       if (match) return undefined;
@@ -428,11 +440,11 @@ export class TaskStore {
     return this.tasks.find((item) => item.id === taskId);
   }
 
-  replaceAll(lists: GoogleTaskList[], tasks: TaskItem[]): void {
+  replaceAll(lists: GoogleTaskList[], tasks: TaskItem[], complete = true): void {
     this.lists = lists;
     this.updateListLayout();
     this.tasks = tasks;
-    this.lastSyncedAt = Date.now();
+    if (complete) this.lastSyncedAt = Date.now();
     this.emit();
   }
 
@@ -486,9 +498,7 @@ export class TaskStore {
 
   /** Destructive actions must never resolve an ambiguous list by its display name. */
   findListByDomId(domId: string): GoogleTaskList | undefined {
-    const matching = this.lists.filter(list =>
-      domId === '~default' ? list.isDefault : matchesDomId(list.id, domId));
-    return matching.length === 1 ? matching[0] : undefined;
+    return findListByDomId(this.lists, domId);
   }
 
   updateList(list: GoogleTaskList): void {
