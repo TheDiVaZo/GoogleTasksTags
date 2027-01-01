@@ -14,6 +14,8 @@ import { nativeDeleteTarget, NativeTaskActions } from '../integration/NativeTask
 import { Navigation } from '../integration/Navigation';
 import { acceptsEvent, accountSender, type AccountBinding } from '../shared/account';
 import { startDeleteTrace } from '../shared/deleteDiagnostics';
+import { logger } from '../shared/Logger';
+import type { LoadReason } from '../shared/LogTypes';
 import { AccountController } from './AccountController';
 import { ThemeAdapter } from '../integration/ThemeAdapter';
 import { BoardStore } from '../settings/BoardStore';
@@ -21,7 +23,7 @@ import type { ExtensionSettings } from '../settings/settingsSchema';
 import { SettingsStore } from '../settings/SettingsStore';
 import { TagOrderStore } from '../settings/TagOrderStore';
 import type { ExtensionTab, TagFilterItem, TaskEditTarget } from '../shared/types';
-import type { BackgroundRequest, BoardChangeEvent } from '../shared/messages';
+import type { BackgroundRequest, BoardChangeEvent, TaskLoadProgress } from '../shared/messages';
 import { watchTagColors } from '../ui/tagColors';
 import { createAuthBanner } from '../ui/AuthBanner';
 import type { BoardToolbarOptions } from '../ui/BoardToolbar';
@@ -114,7 +116,7 @@ class GoogleTasksTagsApp {
   private wasHidden = false;
   private lastTagSettingsChange = 0;
   private nativeChangedWhileAway = false;
-  private readonly nativeActions = new NativeTaskActions(() => this.refreshForNativeAction());
+  private readonly nativeActions = new NativeTaskActions((id, traceId) => this.refreshForNativeAction(id, traceId));
 
   constructor(switched: boolean) {
     this.repository.setPendingTransform(tasks => this.mutations.overlay(tasks));
@@ -179,18 +181,25 @@ class GoogleTasksTagsApp {
       this.showToast(message, tone);
     };
     const handleRefresh = () => {
-      void this.loadTasks(true);
+      void this.loadTasks(true, 'manual');
     };
 
     const onEdit: TaskEditHandler = async (task, trigger, target) => {
+      const opening = logger.startOperation('editor.open', { source: 'board' });
       // Drafts need confirmed positions. A failed drop already reports its error
       // on the board, so open the restored order in that case.
       const tab = this.navigation.getActiveTab();
       await this.mutations.waitForSubtaskMoves(task).catch(() => undefined);
-      if (!this.isRouteMounted || tab !== this.navigation.getActiveTab()) return;
+      if (!this.isRouteMounted || tab !== this.navigation.getActiveTab()) return opening.cancel();
       const selected = target === 'parent' ? this.store.getParentTask(task) : this.store.getTaskById(task.listId, task.id);
-      if (selected && !this.store.isPendingDelete(selected)) this.editor.open(selected, trigger);
-      else this.showToast(t(target === 'parent' ? 'editor.parentUnavailable' : 'editor.unavailable'), 'error');
+      if (selected && !this.store.isPendingDelete(selected)) {
+        opening.step('cache_hit');
+        this.editor.open(selected, trigger);
+        opening.finish({ subtask: !!selected.parent });
+      } else {
+        opening.fail();
+        this.showToast(t(target === 'parent' ? 'editor.parentUnavailable' : 'editor.unavailable'), 'error');
+      }
     };
     const shared = {
       onEdit, onTagMove,
@@ -378,8 +387,12 @@ class GoogleTasksTagsApp {
     }
   }
 
-  private readonly handleTaskChange = (event: BoardChangeEvent & AccountBinding): void => {
+  private readonly handleTaskChange = (event: (BoardChangeEvent | TaskLoadProgress) & AccountBinding): void => {
     if (!this.isRouteMounted || !acceptsEvent(event)) return;
+    if (event.type === 'TASK_LISTS_READY') {
+      this.repository.applyProgress(event);
+      return;
+    }
     if (event.type === 'TASK_DELETED') {
       this.deletions.confirmExternal(event.listId, event.taskId);
       return;
@@ -481,16 +494,14 @@ class GoogleTasksTagsApp {
       !usesTaskDates(this.boards.getSettings('native'))
     ) return;
     this.nativeChangedWhileAway = false;
-    void this.repository.refreshAll().catch(() => { this.nativeChangedWhileAway = true; });
+    void this.repository.refreshAll(false, false, 'native').catch(() => { this.nativeChangedWhileAway = true; });
   }
 
   private async trySilentInitialLoad(): Promise<void> {
     try {
-      await this.repository.refreshAll();
+      await this.repository.refreshAll(false, true, 'initial');
       this.hasLoadedOnce = true;
       this.appState = { status: 'ready' };
-      this.syncSidebarTags();
-      this.nativeTagRenderer.scheduleSync();
     } catch {
       // Non-interactive background preload: silently fall back to DOM-discovered tags
       // until the user opens a custom tab and explicitly signs in.
@@ -517,7 +528,8 @@ class GoogleTasksTagsApp {
   private syncSidebarTags(): void {
     const counts = new Map<string, number>();
 
-    if (this.hasLoadedOnce) {
+    const snapshot = this.store.getSnapshot();
+    if (snapshot.lastSyncedAt || snapshot.tasks.length) {
       for (const [tag, count] of this.store.getAllTagCounts()) {
         counts.set(tag, count);
       }
@@ -579,24 +591,31 @@ class GoogleTasksTagsApp {
     });
   }
 
-  private async refreshNativeData(): Promise<void> {
+  private async refreshNativeData(domListId?: string, traceId?: string): Promise<void> {
+    // Special Google views can combine tasks from different lists.
+    const scoped = domListId && domListId !== '~starred';
+    const read = () => scoped ? this.repository.refreshNativeList(domListId, traceId)
+      : this.repository.refreshAll(false, false, 'native', traceId);
     try {
-      await this.repository.refreshAll();
+      await read();
     } catch (error) {
       if (!(error instanceof RepositoryError) || error.code !== 'AUTH_REQUIRED') throw error;
       await this.repository.signIn();
-      await this.repository.refreshAll();
+      await read();
     }
+    if (scoped) return;
     this.hasLoadedOnce = true;
     this.nativeChangedWhileAway = false;
     this.appState = { status: 'ready' };
   }
 
-  private async refreshForNativeAction(): Promise<boolean> {
+  private async refreshForNativeAction(domListId?: string, traceId?: string): Promise<boolean> {
+    const log = logger.capture();
     try {
-      await this.refreshNativeData();
+      await this.refreshNativeData(domListId, traceId);
       return true;
     } catch (error) {
+      log.emit('ERROR', 'list.load', 'refresh_failed', { source: 'native' }, traceId);
       this.showToast(error instanceof Error ? error.message : t('service.error.sync_tasks'), 'error');
       return false;
     }
@@ -611,9 +630,11 @@ class GoogleTasksTagsApp {
     lookup: NativeTaskLookup, trigger: HTMLButtonElement, action: TaskEditTarget | 'delete',
   ): Promise<void> {
     const trace = action === 'delete' ? startDeleteTrace('native') : undefined;
+    const opening = action !== 'delete' ? logger.startOperation('editor.open', { source: 'native' }) : undefined;
     const pending = this.nativeActions.begin(lookup, action);
     if (!pending) {
       trace?.event('duplicate');
+      opening?.cancel();
       return;
     }
     try {
@@ -628,14 +649,20 @@ class GoogleTasksTagsApp {
       };
       const source = this.store.findNativeTaskById(lookup);
       let task = resolveTarget(source);
+      opening?.step(task ? 'cache_hit' : 'cache_miss');
       // The DOM changes before the debounced observer runs. Don't open a
       // stale checkbox or allow an edit against its pre-completion ETag.
       const statusChanged = source && (source.parent || action === 'delete') &&
         this.nativeTagRenderer.completionChanged(trigger, source);
-      if (!task || statusChanged || (action === 'delete' && this.nativeChangedWhileAway)) {
+      const needsRead = !task || statusChanged || (action === 'delete' && this.nativeChangedWhileAway);
+      if (needsRead) {
         trace?.event('refresh');
-        if (!await this.nativeActions.refresh()) {
+        opening?.step('refresh');
+        const read = this.nativeActions.refresh(lookup.domListId, opening?.id ?? trace?.id);
+        const ready = action === 'delete' ? await read : await this.editor.waitForTask(read);
+        if (!ready) {
           trace?.event('refresh_failed');
+          opening?.cancel();
           return;
         }
         if (!pending.active()) {
@@ -652,23 +679,27 @@ class GoogleTasksTagsApp {
       }
       if (!pending.matches(trigger)) {
         trace?.event('target_lost');
+        opening?.step('target_lost');
         if (action === 'delete') this.showToast(t('task.delete.conflict'), 'error');
         return;
       }
       if (!task) {
         trace?.event('unavailable');
+        opening?.fail();
         this.showToast(t(action === 'parent' ? 'editor.parentUnavailable' : 'editor.unavailable'), 'error');
         return;
       }
       if (action !== 'delete') {
         // A change elsewhere on the page shouldn't block a known card on a full sync.
         const { listId, id } = task;
-        const refresh = this.nativeChangedWhileAway ? async () => {
-          await this.refreshNativeData();
+        const refresh = !needsRead && this.nativeChangedWhileAway ? async () => {
+          await this.refreshNativeData(lookup.domListId, opening?.id);
           // Revalidate the actual open editor, independently of Google's trigger row.
           return action === 'parent' ? this.store.getTopLevelTask(listId, id) : resolveTarget();
         } : undefined;
+        opening?.step('render');
         this.editor.open(task, trigger, { refresh });
+        opening?.finish({ subtask: !!task.parent });
       } else {
         const target = nativeDeleteTarget(source, task);
         if (!target || this.nativeTagRenderer.completionChanged(trigger, task)) {
@@ -680,7 +711,11 @@ class GoogleTasksTagsApp {
           if (!result.ok && this.isRouteMounted) this.showToast(result.message ?? t('service.error.delete_task'), 'error');
         });
       }
+    } catch (error) {
+      opening?.fail();
+      throw error;
     } finally {
+      opening?.cancel();
       pending.finish();
     }
   }
@@ -691,7 +726,7 @@ class GoogleTasksTagsApp {
     tag: string,
   ): Promise<boolean> {
     const res = await this.taskService.changeNativeTag(
-      lookup, mode, tag, this.nativeChangedWhileAway, () => this.refreshForNativeAction(),
+      lookup, mode, tag, this.nativeChangedWhileAway, () => this.nativeActions.refresh(lookup.domListId),
     );
 
     if (res.message) {
@@ -721,14 +756,26 @@ class GoogleTasksTagsApp {
       // Its color or bulk change was already applied. Refresh after actual tab switches.
       if (!switchedTabs && !this.nativeChangedWhileAway &&
           Date.now() - this.lastTagSettingsChange < 15_000) return;
-      void this.loadTasks(false);
+      void this.loadTasks(false, 'focus');
     } else {
       this.refreshNativeDates();
     }
   };
 
   private handleTabChange(tab: ExtensionTab): void {
+    const switching = logger.startOperation('board.switch', { board: tab ?? 'native' });
+    try {
+      this.switchBoard(tab);
+      switching.finish();
+    } catch (error) {
+      switching.fail();
+      throw error;
+    }
+  }
+
+  private switchBoard(tab: ExtensionTab): void {
     this.nativeActions.cancel();
+    this.editor.cancelLoading();
     this.nativeLists.setEnabled(tab === null && this.settingsStore.get().tabActions.all.showColumnActions);
     closeAllFloatingPopups();
     if (tab === null) {
@@ -742,7 +789,7 @@ class GoogleTasksTagsApp {
 
     if (!this.hasLoadedOnce || this.nativeChangedWhileAway) {
       this.nativeChangedWhileAway = false;
-      void this.loadTasks(false);
+      void this.loadTasks(false, 'tab');
     } else {
       this.repository.syncStarredFromDom();
       this.renderActiveView();
@@ -853,7 +900,7 @@ class GoogleTasksTagsApp {
     this.loadingBarEl = null;
   }
 
-  private async loadTasks(showLoadingToast: boolean): Promise<void> {
+  private async loadTasks(showLoadingToast: boolean, reason: LoadReason): Promise<void> {
     if (this.loadingBarEl) {
       this.loadingBarEl.hidden = false;
     }
@@ -863,9 +910,13 @@ class GoogleTasksTagsApp {
     }
 
     try {
-      await this.repository.refreshAll();
+      await this.repository.refreshAll(false, !this.hasLoadedOnce, reason);
       this.hasLoadedOnce = true;
+      const hadBanner = this.appState.status !== 'ready' && this.appState.status !== 'loading';
       this.appState = { status: 'ready' };
+      // replaceAll has already notified the active board. Only a previous
+      // error banner needs replacing after the status changes.
+      if (hadBanner) this.renderActiveView();
       if (showLoadingToast) {
         this.showToast(t('service.toast.synced'), 'info');
       }
@@ -884,18 +935,18 @@ class GoogleTasksTagsApp {
           message: error instanceof Error ? error.message : t('service.error.load_tasks'),
         };
       }
+      this.renderActiveView();
     } finally {
       if (this.loadingBarEl) {
         this.loadingBarEl.hidden = true;
       }
-      this.renderActiveView();
     }
   }
 
   private async handleSignIn(): Promise<void> {
     try {
       await this.repository.signIn();
-      await this.loadTasks(false);
+      await this.loadTasks(false, 'sign_in');
     } catch (error) {
       const msg = error instanceof Error ? error.message : t('service.error.sign_in');
       this.showToast(msg, 'error');
@@ -920,7 +971,7 @@ class GoogleTasksTagsApp {
           void this.handleSignIn();
         },
         onRetry: () => {
-          void this.loadTasks(false);
+          void this.loadTasks(false, 'retry');
         },
       });
       this.viewSlotEl.replaceChildren(banner);

@@ -16,9 +16,9 @@ export function nativeDeleteTarget(source: TaskItem | undefined, current: TaskIt
 export class NativeTaskActions {
   private readonly pending = new Map<string, symbol>();
   private editor?: symbol;
-  private refreshing?: Promise<boolean>;
+  private readonly refreshing = new Map<string | undefined, Promise<boolean>>();
 
-  constructor(private readonly load: () => Promise<boolean>) {}
+  constructor(private readonly load: (domListId?: string, traceId?: string) => Promise<boolean>) {}
 
   begin(lookup: NativeTaskLookup, action: TaskEditTarget | 'delete') {
     const key = JSON.stringify([lookup.domListId, lookup.domTaskId]);
@@ -40,9 +40,13 @@ export class NativeTaskActions {
     };
   }
 
-  refresh(): Promise<boolean> {
-    // Include the optional sign-in and retry in the shared operation.
-    return this.refreshing ??= this.load().finally(() => { this.refreshing = undefined; });
+  refresh(domListId?: string, traceId?: string): Promise<boolean> {
+    // Include sign-in and retry, but don't queue an unrelated list behind this one.
+    const pending = this.refreshing.get(domListId);
+    if (pending) return pending;
+    const read = this.load(domListId, traceId).finally(() => this.refreshing.delete(domListId));
+    this.refreshing.set(domListId, read);
+    return read;
   }
 
   cancel(): void {

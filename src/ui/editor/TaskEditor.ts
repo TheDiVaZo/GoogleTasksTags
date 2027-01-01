@@ -10,6 +10,7 @@ import {
 import { t } from '../../i18n/i18n';
 import type { DomBridge } from '../../integration/DomBridge';
 import type { ThemeAdapter } from '../../integration/ThemeAdapter';
+import { logger } from '../../shared/Logger';
 import type { TaskItem } from '../../shared/types';
 import { Icons } from '../icons';
 import { closeAllFloatingPopups } from '../popupManager';
@@ -34,6 +35,7 @@ export class TaskEditor {
   private readonly attachments = new AttachmentService();
   private readonly modals: ModalManager;
   private readonly service: TaskEditorService;
+  private cancelWait?: () => void;
 
   constructor(
     private readonly store: TaskStore,
@@ -62,12 +64,44 @@ export class TaskEditor {
     this.show(source.draft, trigger, { kind: 'edit', source, refresh: options.refresh, focusAttachments });
   }
 
+  /** Slow native lookups can be cancelled without interrupting other readers
+   * of the same list. Never build an editable draft from an incomplete family. */
+  async waitForTask(read: Promise<boolean>): Promise<boolean> {
+    if (this.modals.active || this.cancelWait) return false;
+    let dialog: HTMLDialogElement | undefined;
+    const cancelled = new Promise<false>(resolve => { this.cancelWait = () => resolve(false); });
+    const timer = setTimeout(() => {
+      if (this.modals.active || !this.cancelWait) return;
+      closeAllFloatingPopups();
+      dialog = element('dialog', 'gtt-editor gtt-editor-confirm');
+      dialog.setAttribute('aria-label', t('editor.loading'));
+      const actions = element('footer', 'gtt-editor-actions');
+      actions.append(button('gtt-editor-secondary', t('task.subtask.cancel'), this.cancelWait));
+      dialog.append(element('p', '', t('editor.loading')), actions);
+      this.modals.show(dialog, this.cancelWait);
+    }, 180);
+    try {
+      return await Promise.race([read, cancelled]);
+    } finally {
+      clearTimeout(timer);
+      this.cancelWait = undefined;
+      if (dialog) this.modals.dismiss(dialog);
+    }
+  }
+
+  cancelLoading(): void {
+    this.cancelWait?.();
+  }
+
   dispose(): void {
+    this.cancelLoading();
     this.modals.dispose();
   }
 
   private show(draft: TaskEditorDraft, trigger: HTMLButtonElement, mode: EditorMode): void {
     const { task, subtasks } = draft;
+    const operation = mode.kind === 'create' ? 'editor.create' : 'editor.save';
+    const fields = () => ({ source: 'editor' as const, subtask: task.isSubtask, subtasks: subtasks.length });
     const initial = copyDraft(task);
     const dialog = element('dialog', 'gtt-editor');
     const label = t(mode.kind === 'create' ? 'editor.createTask' : task.isSubtask ? 'editor.editSubtask' : 'editor.editTask');
@@ -148,8 +182,12 @@ export class TaskEditor {
       : editorChanged(draft, initial) || properties.hasPendingTag || !!children?.hasPendingTitle;
     const cancel = () => {
       if (busy) return;
-      if (hasChanges()) this.modals.confirmDiscard(dismiss);
-      else dismiss();
+      const discard = () => {
+        logger.info(operation, 'cancelled', fields());
+        dismiss();
+      };
+      if (hasChanges()) this.modals.confirmDiscard(discard);
+      else discard();
     };
     const saveText = () => t(mode.kind === 'child' ? 'editor.done' : !task.original ? 'editor.create' : 'editor.save');
     const submit = button('gtt-editor-primary', saveText(), () => void save());
@@ -211,7 +249,11 @@ export class TaskEditor {
       }
     };
     const save = async (afterSave: () => void | Promise<void> = dismiss) => {
-      if (busy || submit.disabled || !properties.flush()) return;
+      if (busy || submit.disabled) return;
+      if (!properties.flush()) {
+        logger.debug(operation, 'invalid', fields());
+        return;
+      }
       children?.flush();
       importDirectives();
       for (const row of [task, ...subtasks]) {
@@ -220,6 +262,7 @@ export class TaskEditor {
           taskNotes(row).length + row.pendingFiles.length * minimumLink.length > 8192
           ? 'attachment.error.limit' : null);
         if (!problem) continue;
+        logger.debug(operation, 'invalid', fields());
         const reason = t(problem);
         showError(row === task ? reason : t('editor.invalidChild', {
           title: row.title || t('task.untitled'), reason,
@@ -233,35 +276,49 @@ export class TaskEditor {
       if (mode.kind === 'child') {
         dismiss();
         mode.apply(task);
+        logger.debug(operation, 'applied', fields());
         return;
       }
+      const trace = logger.startOperation(operation, fields());
       setBusy(true);
       error.hidden = true;
+      let saved = false;
       try {
         const pending = [task, ...subtasks].filter(row => !row.deleted).flatMap(row => row.pendingFiles);
         if (pending.length) {
           // Start the optional host request within the Save button's user gesture.
+          trace.step('upload', { count: pending.length });
           await this.attachments.authorize();
-          if (!dialog.isConnected) return;
+          if (!dialog.isConnected) return trace.cancel();
         }
-        if (checkLatest && (!await checkLatest() || !dialog.isConnected)) return;
+        if (checkLatest) {
+          trace.step('preflight');
+          const valid = await checkLatest();
+          if (!dialog.isConnected) return trace.cancel();
+          if (!valid) return trace.fail();
+        }
         const progress: UploadProgress = (id, loaded, total) => {
           attachments.progress(id, loaded, total);
           const index = pending.findIndex(item => item.id === id);
           const percent = Math.floor(100 * (index + (total ? loaded / total : 1)) / pending.length);
           submit.textContent = t('attachment.uploading', { percent });
         };
-        if (mode.kind === 'create') {
-          const created = await this.service.create(draft, progress);
-          if (dialog.isConnected) {
-            dismiss();
-            mode.onSaved(created);
-          }
-        } else {
-          await this.service.save(draft, progress);
-          if (dialog.isConnected) await afterSave();
-        }
+        trace.step('requested');
+        const created = mode.kind === 'create' ? await this.service.create(draft, progress)
+          : await this.service.save(draft, progress);
+        // Opening the parent or notifying a board is outside the save latency.
+        saved = true;
+        trace.finish();
+        if (!dialog.isConnected) return;
+        if (mode.kind === 'create' && created) {
+          dismiss();
+          mode.onSaved(created);
+        } else await afterSave();
       } catch (cause) {
+        if (!saved) {
+          if (cause instanceof EditorConflictError) trace.step('conflict');
+          trace.fail();
+        }
         attachments.refresh();
         children?.refresh();
         showError(cause instanceof Error ? cause.message : t('editor.saveFailed'), cause instanceof EditorConflictError);
@@ -315,6 +372,7 @@ export class TaskEditor {
       checkLatest = () => pendingCheck ??= refresh().then(latest => {
         if (!dialog.isConnected) return false;
         if (!latest || latest.id !== original.id || latest.listId !== original.listId) {
+          logger.warn(operation, 'unavailable', fields());
           submit.disabled = true;
           showError(t('editor.unavailable'));
           return false;
@@ -324,6 +382,7 @@ export class TaskEditor {
         // Keep typing, uncommitted inputs and any nested dialog intact. Never rebase
         // a draft onto a newer ETag without the user's explicit reload.
         if (edited || busy || (document.activeElement !== title && document.activeElement !== attachments.element)) {
+          logger.warn(operation, 'conflict', fields());
           submit.disabled = true;
           showError(t('editor.conflict'), true);
           return false;

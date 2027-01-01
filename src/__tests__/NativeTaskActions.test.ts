@@ -6,6 +6,20 @@ const a = { domListId: 'list', domTaskId: 'a' };
 const b = { ...a, domTaskId: 'b' };
 
 describe('native task clicks during a task refresh', () => {
+  it('lets the editor read a small list while another list is still loading', async () => {
+    let finish!: (ok: boolean) => void;
+    const slow = new Promise<boolean>(resolve => { finish = resolve; });
+    const load = vi.fn(async (id?: string) => id === 'archive' ? slow : true);
+    const actions = new NativeTaskActions(load);
+    const background = actions.refresh('archive');
+    const current = actions.refresh('today');
+    expect(actions.refresh('today')).toBe(current);
+    await expect(current).resolves.toBe(true);
+    expect(load).toHaveBeenCalledTimes(2);
+    finish(true);
+    await background;
+  });
+
   it('keeps the click snapshot for content verification and rejects a different deletion target', () => {
     const source = mapRawTask({ id: 'a', status: 'needsAction', parent: 'p' }, 'list', 'Home', false);
     const latest = { ...source, notes: 'Edited during lookup', etag: 'new' };
