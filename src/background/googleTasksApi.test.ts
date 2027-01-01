@@ -4,6 +4,8 @@ import { mapRawTask } from '../data/taskUpdates';
 import type { GoogleTaskRaw } from '../shared/types';
 import { AccountAuth } from './auth';
 import { GoogleTasksApiClient } from './googleTasksApi';
+import { Logger } from '../shared/Logger';
+import type { LogEntry } from '../shared/LogTypes';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -130,6 +132,30 @@ describe('conditional top-level deletion', () => {
 });
 
 describe('Google Tasks list requests', () => {
+  it('includes body time, reports invalid JSON as an error and identifies lists by ordinal only', async () => {
+    const events: LogEntry[] = [];
+    const log = new Logger();
+    log.connect(event => events.push(event), 'worker');
+    let ms = 0;
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => ms);
+    const id = crypto.randomUUID();
+    const auth = { getAuthToken: async () => 'secret-token', invalidateAuthToken: vi.fn() };
+    const api = new GoogleTasksApiClient(auth, log);
+    const response = Response.json({});
+    vi.spyOn(response, 'text').mockImplementation(async () => { ms += 2001; return '{}'; });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(response).mockResolvedValueOnce(new Response('secret-body')));
+    try {
+      await api.listTasks('secret-list', false, undefined, id, 4);
+      await expect(api.listTasks('secret-list', false, undefined, id, 5)).rejects.toThrow();
+      expect(events.filter(event => event.operation === 'api.request' && event.stage !== 'start')).toEqual([
+        expect.objectContaining({ id, listIndex: 4, level: 'WARN', slow: true, durationMs: 2001, status: 200 }),
+        expect.objectContaining({ id, listIndex: 5, level: 'ERROR', stage: 'failed', status: 200 }),
+      ]);
+      expect(events).toContainEqual(expect.objectContaining({ id, listIndex: 4, stage: 'page' }));
+      expect(JSON.stringify(events)).not.toContain('secret');
+    } finally { clock.mockRestore(); }
+  });
+
   it('requests web completions on every page without adding archived or deleted rows to boards', async () => {
     const child = { id: 'child', parent: 'parent', status: 'completed' };
     const { api, requests } = fixture(
@@ -142,8 +168,75 @@ describe('Google Tasks list requests', () => {
       const { searchParams } = new URL(request.url);
       expect(searchParams.get('showCompleted')).toBe('true');
       expect(searchParams.get('showHidden')).toBe('true');
-      expect(searchParams.has('fields')).toBe(false);
+      expect(searchParams.get('fields')).toBe(
+        'nextPageToken,items(id,etag,title,notes,status,due,deadline,completed,parent,position,updated,deleted,hidden,webViewLink)',
+      );
     }
+  });
+
+  it('retries only the page with an unsupported field and remembers the fallback for visible requests', async () => {
+    const { api, requests } = fixture(
+      Response.json({ items: [{ id: 'one' }], nextPageToken: 'p+2/=' }),
+      Response.json({ error: { message: 'Invalid field selection deadline' } }, { status: 400 }),
+      Response.json({ items: [{ id: 'two' }], nextPageToken: 'p3' }),
+      Response.json({ items: [{ id: 'three' }] }),
+      Response.json({}),
+      Response.json({}),
+    );
+    expect(await api.listTasks('list')).toEqual([{ id: 'one' }, { id: 'two' }, { id: 'three' }]);
+    await api.listTasks('other');
+    await api.listTasks('other', true);
+    const params = requests.map(request => new URL(request.url).searchParams);
+    expect(params.map(p => p.get('pageToken'))).toEqual([null, 'p+2/=', 'p+2/=', 'p3', null, null]);
+    expect(params.map(p => p.has('fields'))).toEqual([true, true, false, false, false, true]);
+    params[1]!.delete('fields');
+    expect(params[2]!.toString()).toBe(params[1]!.toString());
+    expect(params[5]!.get('showAssigned')).toBe('true');
+  });
+
+  it.each([
+    [400, 'Invalid page token', false],
+    [403, 'Invalid field selection', false],
+    [400, 'Invalid field selection', true],
+  ] as const)('does not retry unrelated errors or archived requests (%s, %s, %s)', async (status, message, archived) => {
+    const { api, requests } = fixture(Response.json({ error: { message } }, { status }));
+    await expect(api.listTasks('list', archived)).rejects.toMatchObject({ status });
+    expect(requests).toHaveLength(1);
+  });
+
+  it('reports complete visible lists in completion order while preserving the original list order', async () => {
+    const lists = [{ id: 'slow', title: 'Large' }, { id: 'fast', title: 'Empty' }];
+    const parent = { id: 'one', status: 'needsAction' };
+    const child = { id: 'two', parent: 'one', status: 'completed' };
+    let finish!: (response: Response) => void;
+    const lastPage = new Promise<Response>(resolve => { finish = resolve; });
+    const { api } = fixture();
+    vi.stubGlobal('fetch', async (uri: string) => {
+      const { pathname, searchParams } = new URL(uri);
+      if (pathname.endsWith('/@me/lists')) return Response.json({ items: lists });
+      if (pathname.endsWith('/fast/tasks')) return Response.json({});
+      if (searchParams.get('pageToken') === 'more') return lastPage;
+      return Response.json({ items: [parent], nextPageToken: 'more' });
+    });
+    const progress = vi.fn();
+    const pending = api.fetchAllTasks(false, progress);
+    await vi.waitFor(() => expect(progress).toHaveBeenCalledExactlyOnceWith(lists[1], [], lists));
+    finish(Response.json({ items: [child] }));
+    expect(await pending).toEqual({ lists, tasksByList: { slow: [parent, child], fast: [] } });
+    expect(progress).toHaveBeenCalledTimes(2);
+    expect(progress).toHaveBeenLastCalledWith(lists[0], [parent, child], lists);
+  });
+
+  it('never sends partial or archived lists to the visible board', async () => {
+    const list = { id: 'one', title: 'Work' };
+    const lists = () => Response.json({ items: [list] });
+    const firstPage = () => Response.json({ items: [{ id: 'parent' }], nextPageToken: 'more' });
+    const { api } = fixture(lists(), firstPage(), new Response(null, { status: 503 }),
+      lists(), firstPage(), Response.json({ items: [{ id: 'hidden', hidden: true }] }));
+    const progress = vi.fn();
+    await expect(api.fetchAllTasks(false, progress)).rejects.toMatchObject({ status: 503 });
+    expect((await api.fetchAllTasks(true, progress)).tasksByList.one).toHaveLength(2);
+    expect(progress).not.toHaveBeenCalled();
   });
 
   it('never sends a second write when the replacement token after a 401 belongs to another account', async () => {

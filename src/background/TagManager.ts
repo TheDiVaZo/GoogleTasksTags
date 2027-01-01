@@ -13,7 +13,7 @@ import {
 import { changeTagOrder, moveTag, orderedTags, parseTagOrder, TAG_ORDER_KEY } from '../settings/tagOrder';
 import type { AllTasksPayload, TagChangeEvent, TagChangeResult } from '../shared/messages';
 import type { GoogleTaskRaw } from '../shared/types';
-import type { GoogleTasksApiClient } from './googleTasksApi';
+import type { GoogleTasksApiClient, TaskListProgress } from './googleTasksApi';
 import { TagIndex, type TagTarget } from './TagIndex';
 
 const LAST_SCAN_KEY = 'gtt_tag_scan_v1';
@@ -40,7 +40,8 @@ class SharedRead<T> {
 
   run(operation: (current: () => boolean) => Promise<T>, force: boolean): Promise<T> {
     if (this.pending && !force) return this.pending;
-    const pending: Promise<T> = operation(() => this.pending === pending).finally(() => {
+    // Install the shared promise before the operation can emit progress.
+    const pending: Promise<T> = Promise.resolve().then(() => operation(() => this.pending === pending)).finally(() => {
       if (this.pending === pending) this.pending = undefined;
     });
     this.pending = pending;
@@ -121,13 +122,17 @@ export class TagManager {
     if (tags.length) await this.remember(tags).catch(() => {});
   }
 
-  async fetchVisibleTasks(force = false): Promise<AllTasksPayload> {
+  async fetchVisibleTasks(force = false, onList?: TaskListProgress, traceId?: string): Promise<AllTasksPayload> {
     // A read started mid-batch could bring already updated tasks back into the index.
     await this.mutations.idle;
     return this.visible.run(async current => {
       const revision = this.revision;
       const index = this.index;
-      const data = await this.api.fetchAllTasks();
+      const data = onList || traceId
+        ? await this.api.fetchAllTasks(false, (list, rows, lists) => {
+          if (current() && revision === this.revision) onList?.(list, rows, lists);
+        }, traceId)
+        : await this.api.fetchAllTasks();
       if (revision !== this.revision) return this.fetchVisibleTasks();
       if (!current() || index !== this.index) return data;
 

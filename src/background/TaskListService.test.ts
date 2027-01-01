@@ -25,6 +25,29 @@ function confirmation(result: ListDeletionResult): string {
 }
 
 describe('TaskListService', () => {
+  it('shares an early system list request with the final snapshot', async () => {
+    const { service, api } = fixture();
+    let finish!: (list: typeof system) => void;
+    api.getTaskList.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    service.preloadDefault();
+    service.preloadDefault();
+    expect(api.getTaskList).toHaveBeenCalledExactlyOnceWith('@default');
+    const identified = service.identifyDefault([work, system]);
+    finish(system);
+    expect(await identified).toEqual([{ ...work, isDefault: false }, { ...system, isDefault: true }]);
+    expect(api.getTaskList).toHaveBeenCalledTimes(1);
+  });
+
+  it('handles a failed preload before task pages finish and retries on the next snapshot', async () => {
+    const { service, api } = fixture();
+    api.getTaskList.mockRejectedValueOnce(new Error('offline'));
+    service.preloadDefault();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(await service.identifyDefault([work, system])).toEqual([work, system]);
+    expect((await service.identifyDefault([work, system]))[0]!.isDefault).toBe(false);
+    expect(api.getTaskList).toHaveBeenCalledTimes(2);
+  });
+
   it('only marks lists as deletable after matching the system list, retrying failed lookups', async () => {
     const { service, api } = fixture();
     const lists = [work, system];

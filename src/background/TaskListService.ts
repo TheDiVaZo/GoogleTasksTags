@@ -6,15 +6,21 @@ import type { GoogleTasksApiClient } from './googleTasksApi';
 type ListApi = Pick<GoogleTasksApiClient, 'getTaskList' | 'renameTaskList' | 'deleteTaskList' | 'listTaskIds'>;
 
 export class TaskListService {
-  private defaultList?: Promise<string>;
+  private defaultList?: Promise<string | undefined>;
 
   constructor(private readonly api: ListApi) {}
+
+  /** Resolve the system list while task pages are loading. Deletion always rechecks it. */
+  preloadDefault(): void {
+    this.defaultList ??= this.api.getTaskList('@default').then(list => list.id).catch(() => undefined);
+  }
 
   /** Google's system list is independent of the user's preferred destination for new tasks. */
   async identifyDefault(lists: GoogleTaskList[]): Promise<GoogleTaskList[]> {
     if (!lists.length) return lists;
-    const pending = this.defaultList ??= this.api.getTaskList('@default').then(list => list.id);
-    const id = await pending.catch(() => undefined);
+    this.preloadDefault();
+    const pending = this.defaultList;
+    const id = await pending;
     if (!id || !lists.some(list => list.id === id)) {
       if (this.defaultList === pending) this.defaultList = undefined;
       return lists;

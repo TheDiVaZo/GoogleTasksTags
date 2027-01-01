@@ -73,7 +73,7 @@ function fixture() {
       { id: '5', status: 'completed', notes: ':tags:a' },
     ],
   };
-  const fetchAllTasks = vi.fn(async () => ({ lists: [], tasksByList }));
+  const fetchAllTasks = vi.fn<GoogleTasksApiClient['fetchAllTasks']>(async () => ({ lists: [], tasksByList }));
   const patchTask = vi.fn(async (list: string, id: string, patch: { notes?: string }) => {
     const task = tasksByList[list]!.find(item => item.id === id)!;
     Object.assign(task, patch);
@@ -430,6 +430,47 @@ describe('tag catalog and metadata', () => {
     expect(fetchAllTasks).toHaveBeenCalledTimes(1);
     await Promise.all([manager.fetchVisibleTasks(), manager.fetchVisibleTasks(true)]);
     expect(fetchAllTasks).toHaveBeenCalledTimes(3);
+  });
+
+  it('reports list progress only for the initiating tab of a shared visible read', async () => {
+    const { manager, fetchAllTasks } = fixture();
+    const list = { id: 'list', title: 'Work' };
+    const rows = [{ id: 'task', status: 'needsAction' } as const];
+    const result = { lists: [list], tasksByList: { list: rows } };
+    const first = vi.fn();
+    const other = vi.fn();
+    fetchAllTasks.mockImplementationOnce(async (archive, onList) => {
+      expect(archive).toBe(false);
+      onList?.(list, rows, result.lists);
+      return result;
+    });
+    expect(await Promise.all([manager.fetchVisibleTasks(false, first), manager.fetchVisibleTasks(false, other)]))
+      .toEqual([result, result]);
+    expect(fetchAllTasks).toHaveBeenCalledTimes(1);
+    expect(first).toHaveBeenCalledExactlyOnceWith(list, rows, result.lists);
+    expect(other).not.toHaveBeenCalled();
+  });
+
+  it.each(['write', 'force'])('ignores late progress from a read superseded by %s', async reason => {
+    const { manager, fetchAllTasks } = fixture();
+    const started = signal();
+    const release = signal();
+    const list = { id: 'list', title: 'Work' };
+    const progress = vi.fn();
+    fetchAllTasks.mockImplementationOnce(async (_, onList) => {
+      started.resolve();
+      await release.promise;
+      onList?.(list, [], [list]);
+      return { lists: [list], tasksByList: { list: [] } };
+    });
+    const pending = manager.fetchVisibleTasks(false, progress);
+    await started.promise;
+    if (reason === 'write') manager.recordDeletion(list.id, 'task');
+    else await manager.fetchVisibleTasks(true);
+    release.resolve();
+    await pending;
+    expect(progress).not.toHaveBeenCalled();
+    expect(fetchAllTasks.mock.calls[1]).toEqual([]);
   });
 
   it('preserves unused names, filters children/deleted tasks and avoids repeated scans', async () => {
