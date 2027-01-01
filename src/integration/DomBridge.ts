@@ -11,6 +11,50 @@ const QUICK_DATE_PRESET_PATTERN = /^(сегодня|завтра|today|tomorrow)
 const NON_DATE_BUTTON_JSNAMES = new Set(['vR0ALe', 'uMAeE', 'pzCKEc']);
 const EXTENSION_NODE_SELECTOR =
   '[data-gtt-native-tags], [data-gtt-native-edit], [data-gtt-native-delete], [data-gtt-native-column-count], [data-gtt-list-actions], [data-gtt-native-lists-toolbar], [data-gtt-tag-picker], [data-gtt-list-picker], [data-gtt-due-picker], [data-gtt-nav-list], [data-gtt-nav-item], [data-gtt-tags-section], .gtt-root, .gtt-editor';
+const TRANSIENT_UI = `${EXTENSION_NODE_SELECTOR}, [role="menu"], [role="tooltip"]`;
+const NATIVE_ROWS = '[data-task-id], [data-task-list-id]';
+const LIST_LABELS = 'h2, [jsname="K4r5Ff"]';
+const TASK_FIELDS =
+  '[jsname="GYcwYe"], [jsname="NorrI"], .tpCEjc, .lRTrVc, [jsname="o1L2mb"], [jsname="LM4p8e"], [data-first-date-el]';
+
+/** Google also rebuilds links, textareas and menu controls on hover/focus.
+ * Only changes to rows and their data should invalidate a full API snapshot. */
+function changesNativeData(record: MutationRecord): boolean {
+  const target = record.target instanceof Element ? record.target : record.target.parentElement;
+  if (!target) return false;
+  const attr = record.attributeName;
+  if (attr === 'class') {
+    // Completion can change in place without replacing the button or row.
+    if (!target.matches('[data-task-id]')) return false;
+    const completed = /(?:^|\s)(?:meoBpd|hH0tic)(?:\s|$)/;
+    if (completed.test(record.oldValue ?? '') === target.matches('.meoBpd, .hH0tic')) return false;
+  }
+  if (target.closest(TRANSIENT_UI)) return false;
+  if (attr) {
+    if (target.getAttribute(attr) === record.oldValue) return false;
+    if (attr === 'data-task-id' || attr === 'data-task-list-id') return true;
+    return !!target.closest(attr === 'data-title' ? '[data-task-list-id]' : '[data-task-id]');
+  }
+
+  const inTask = !!target.closest('[data-task-id]');
+  const inList = !inTask && !!target.closest('[data-task-list-id]');
+  // The rendered value is authoritative. Repainting the links or mounting an
+  // inline editor inside that field does not mean its text has changed.
+  if (inTask && target.closest('[data-rendered-value]')) return false;
+  const inField = (inTask && !!target.closest(TASK_FIELDS)) || (inList && !!target.closest(LIST_LABELS));
+  if (record.type !== 'childList') return inField;
+
+  // New/deleted cards and columns often arrive inside a detached wrapper.
+  const fields = inTask ? `${TASK_FIELDS}, [data-rendered-value], [aria-pressed], [aria-checked]` :
+    inList ? LIST_LABELS : '';
+  const selector = fields ? `${NATIVE_ROWS}, ${fields}` : NATIVE_ROWS;
+  const changed = (node: Node) => node instanceof Element
+    ? !node.matches(TRANSIENT_UI) && (inField || node.matches(selector) || !!node.querySelector(selector))
+    : inField;
+  for (const node of record.addedNodes) if (changed(node)) return true;
+  for (const node of record.removedNodes) if (changed(node)) return true;
+  return false;
+}
 
 export function isDateTimeDialogButtonLabel(ariaLabel: string, text: string): boolean {
   const trimmedAria = ariaLabel.trim();
@@ -496,10 +540,8 @@ export class DomBridge {
   observeNativeChanges(onChange: () => void, isExtensionTabActive: () => boolean): () => void {
     let debounceTimer: number | null = null;
 
-    const schedule = () => {
-      if (isExtensionTabActive()) {
-        return;
-      }
+    const observer = new MutationObserver((mutations) => {
+      if (isExtensionTabActive() || !mutations.some(changesNativeData)) return;
       if (debounceTimer !== null) {
         window.clearTimeout(debounceTimer);
       }
@@ -507,26 +549,6 @@ export class DomBridge {
         debounceTimer = null;
         onChange();
       }, 1500);
-    };
-
-    const isExtensionNode = (node: Node): boolean =>
-      node instanceof Element && node.matches(EXTENSION_NODE_SELECTOR);
-
-    const observer = new MutationObserver((mutations) => {
-      for (const mutation of mutations) {
-        const target = mutation.target as Element | null;
-        if (target?.closest?.(EXTENSION_NODE_SELECTOR)) {
-          continue;
-        }
-        if (mutation.type === 'childList') {
-          const nodes = [...Array.from(mutation.addedNodes), ...Array.from(mutation.removedNodes)];
-          if (nodes.length > 0 && nodes.every(isExtensionNode)) {
-            continue;
-          }
-        }
-        schedule();
-        break;
-      }
     });
 
     const targetRoot =
@@ -534,8 +556,13 @@ export class DomBridge {
     observer.observe(targetRoot, {
       childList: true,
       subtree: true,
+      characterData: true,
       attributes: true,
-      attributeFilter: ['aria-pressed', 'aria-checked', 'data-rendered-value'],
+      attributeOldValue: true,
+      attributeFilter: [
+        'aria-pressed', 'aria-checked', 'data-starred', 'data-is-starred', 'data-rendered-value',
+        'data-task-id', 'data-task-list-id', 'data-parent-task-id', 'data-is-subtask', 'data-title', 'class',
+      ],
     });
 
     return () => {

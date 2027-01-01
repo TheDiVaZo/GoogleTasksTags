@@ -1,9 +1,128 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   collectCandidateDomIds,
+  DomBridge,
   isDateTimeDialogButtonLabel,
   matchesTaskInDomIdSet,
 } from '../integration/DomBridge';
+
+class NativeElement {
+  private readonly children: NativeElement[] = [];
+  constructor(readonly selectors: string[], readonly parentElement?: NativeElement) {
+    parentElement?.children.push(this);
+  }
+  matches(selector: string) {
+    return selector.split(', ').some(part => this.selectors.includes(part));
+  }
+  closest(selector: string): NativeElement | undefined {
+    return this.matches(selector) ? this : this.parentElement?.closest(selector);
+  }
+  querySelector(selector: string): NativeElement | undefined {
+    return this.children.find(child => child.matches(selector) || child.querySelector(selector));
+  }
+  getAttribute = vi.fn(() => 'new');
+}
+
+function observe() {
+  vi.useFakeTimers();
+  vi.stubGlobal('window', globalThis);
+  vi.stubGlobal('Element', NativeElement);
+  const body = new NativeElement([]);
+  vi.stubGlobal('document', { body, querySelector: () => null });
+  let notify!: (records: object[]) => void;
+  let options!: MutationObserverInit;
+  vi.stubGlobal('MutationObserver', class {
+    constructor(callback: typeof notify) { notify = callback; }
+    observe(_target: unknown, init: MutationObserverInit) { options = init; }
+    disconnect() {}
+  });
+  const changed = vi.fn();
+  const active = vi.fn(() => false);
+  const stop = new DomBridge().observeNativeChanges(changed, active);
+  const column = new NativeElement(['[data-task-list-id]'], body);
+  const task = new NativeElement(['[data-task-id]'], column);
+  const children = (target: NativeElement, addedNodes: object[], removedNodes: object[] = []) =>
+    ({ type: 'childList', target, addedNodes, removedNodes });
+  const attribute = (target: NativeElement, attributeName: string, oldValue = 'old') => {
+    expect(options.attributeFilter).toContain(attributeName);
+    expect(options.attributeOldValue).toBe(true);
+    return { type: 'attributes', target, attributeName, oldValue };
+  };
+  return { body, column, task, changed, active, notify, children, attribute, stop };
+}
+
+describe('DomBridge.observeNativeChanges', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it('ignores menus, tooltips, hover repaints and extension controls on a page observed from body', () => {
+    const { task, column, body, notify, changed, children, attribute } = observe();
+    const menu = new NativeElement(['[role="menu"]']);
+    const option = new NativeElement(['[data-task-list-id]'], menu);
+    const field = new NativeElement(['[jsname="NorrI"]', '[data-rendered-value]'], task);
+    const editor = new NativeElement(['.gtt-editor'], body);
+    const toolbar = new NativeElement(['[data-gtt-list-actions]'], column);
+    const toggle = new NativeElement(['[aria-pressed]'], toolbar);
+    notify([
+      children(body, [new NativeElement(['[role="tooltip"]'])]),
+      children(column, [menu]), children(column, [], [menu]), attribute(option, 'aria-checked'),
+      children(new NativeElement(['html-blob'], field), [new NativeElement(['a'])]),
+      children(field, [new NativeElement(['textarea'])]),
+      children(task, [new NativeElement(['[data-gtt-native-edit]'])]),
+      children(column, [toolbar]), attribute(toggle, 'aria-pressed'),
+      children(editor, [new NativeElement(['[data-task-id]'])]),
+      attribute(task, 'class', 'KYeDle og1JP'), attribute(field, 'data-rendered-value', 'new'),
+    ]);
+    vi.runAllTimers();
+    expect(changed).not.toHaveBeenCalled();
+  });
+
+  it('recognizes in-place edits, completion, parent and list changes, and new or removed rows', () => {
+    const { task, column, body, notify, changed, children, attribute } = observe();
+    const button = new NativeElement([], task);
+    const wrapper = new NativeElement([]);
+    new NativeElement(['[data-task-id]'], wrapper);
+    const heading = new NativeElement(['h2'], column);
+    const records = [
+      attribute(button, 'aria-pressed'), attribute(button, 'aria-checked'),
+      attribute(task, 'class', 'KYeDle meoBpd'), attribute(task, 'data-parent-task-id'),
+      attribute(new NativeElement(['[jsname="GYcwYe"]'], task), 'data-rendered-value'),
+      attribute(column, 'data-title'), attribute(column, 'data-task-list-id'),
+      { type: 'characterData', target: { parentElement: heading } },
+      children(new NativeElement(['[jsname="o1L2mb"]'], task), [new NativeElement([])]),
+      children(body, [column]), children(body, [], [column]), children(column, [], [wrapper]),
+    ];
+    for (const [i, record] of records.entries()) {
+      notify([record]);
+      vi.runAllTimers();
+      expect(changed).toHaveBeenCalledTimes(i + 1);
+    }
+  });
+
+  it('debounces mixed bursts without letting UI noise delay real edits and cancels on disconnect', () => {
+    const { active, notify, changed, body, task, children, attribute, stop } = observe();
+    const noise = children(body, [new NativeElement([])]);
+    const edit = attribute(task, 'data-task-id');
+    active.mockReturnValueOnce(true);
+    notify([edit]);
+    vi.runAllTimers();
+    expect(changed).not.toHaveBeenCalled();
+    notify([noise, edit]);
+    vi.advanceTimersByTime(1000);
+    notify([edit]);
+    vi.advanceTimersByTime(1000);
+    expect(changed).not.toHaveBeenCalled();
+    notify([noise]);
+    vi.advanceTimersByTime(500);
+    expect(changed).toHaveBeenCalledTimes(1);
+    notify([edit]);
+    stop();
+    vi.runAllTimers();
+    expect(changed).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe('collectCandidateDomIds', () => {
   it('decodes unpadded Base64 Google Tasks API IDs to raw 16-char DOM IDs', () => {
