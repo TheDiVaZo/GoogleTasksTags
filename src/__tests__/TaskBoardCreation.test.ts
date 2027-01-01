@@ -4,6 +4,8 @@ import { TaskStore } from '../data/TaskStore';
 import type { BoardGrouping, BoardId } from '../domain/BoardDefinitions';
 import { defaultBoardSettings } from '../domain/BoardView';
 import type { TaskCreationContext } from '../domain/TaskCreation';
+import { logger } from '../shared/Logger';
+import type { LogEntry } from '../shared/LogTypes';
 import { TaskBoardView } from '../ui/TaskBoardView';
 
 vi.mock('../ui/BoardToolbar', () => ({
@@ -91,6 +93,34 @@ function clickCreateButtons(id: BoardId, grouping: BoardGrouping, hideEmpty = tr
 
 describe('task creation buttons', () => {
   afterEach(() => vi.unstubAllGlobals());
+
+  it('times populated and empty renders, counting one card per column without recording query or labels', () => {
+    const secret = 'private-tag';
+    const { view, store } = renderBoard('tags', 'tags', true, 'Test', true, [secret, 'other']);
+    const events: LogEntry[] = [];
+    const disconnect = logger.connect(entry => events.push(entry), 'content');
+    let ms = 0;
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => ms);
+    const read = store.getTaskTree.bind(store);
+    vi.spyOn(store, 'getTaskTree').mockImplementationOnce(hidden => {
+      ms = 301;
+      return read(hidden);
+    });
+    try {
+      view.update();
+      store.replaceAll([], []);
+      view.update();
+      const renders = events.filter(entry => entry.operation === 'board.render' && entry.stage === 'finish');
+      expect(renders).toMatchObject([
+        { board: 'tags', source: 'board', tasks: 2, columns: 2, durationMs: 301, level: 'WARN', slow: true },
+        { board: 'tags', tasks: 0, columns: 0, durationMs: 0, level: 'DEBUG' },
+      ]);
+      expect(JSON.stringify(events)).not.toMatch(/private-tag|Test|Work/);
+    } finally {
+      clock.mockRestore();
+      disconnect();
+    }
+  });
 
   it.each(['lists', 'starred'] as const)('uses list IDs on %s, including empty columns with duplicate titles', boardId => {
     expect(clickCreateButtons(boardId, 'lists', false)).toEqual([

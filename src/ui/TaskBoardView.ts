@@ -6,6 +6,7 @@ import { sortColumn } from '../domain/BoardSorting';
 import type { TaskCreationContext } from '../domain/TaskCreation';
 import { TaskGroupingService } from '../domain/TaskGroupingService';
 import { t } from '../i18n/i18n';
+import { logger } from '../shared/Logger';
 import { V1_TASK_CAPABILITIES, type TaskTreeNode } from '../shared/types';
 import { BoardToolbar, type BoardToolbarOptions } from './BoardToolbar';
 import { BoardScroll } from './BoardScroll';
@@ -154,6 +155,16 @@ export class TaskBoardView {
       editing.addEventListener(editing.matches('input') ? 'blur' : 'dragend', this.updateAfterInteraction, { once: true });
       return;
     }
+    const render = logger.startOperation('board.render', { source: 'board', board: this.props.board.id });
+    try {
+      render.finish(this.renderBoard(slot));
+    } catch (error) {
+      render.fail();
+      throw error;
+    }
+  }
+
+  private renderBoard(slot?: HTMLElement): { columns: number; tasks: number } {
     const mounting = slot && slot.firstElementChild !== this.root;
     if (!mounting) this.scroll.capture();
     this.controls.update();
@@ -187,7 +198,7 @@ export class TaskBoardView {
       }
       empty.append(this.createTaskButton());
       this.scroll.replace(empty, new Map(), true);
-      return;
+      return { columns: 0, tasks: 0 };
     }
 
     const availableTags = Array.from(store.getAllTagCounts().keys());
@@ -197,8 +208,11 @@ export class TaskBoardView {
     const bodies = new Map<string, HTMLElement>();
     const reorderTags = (board.id === 'tags' || board.id === 'starred') &&
       columns.filter(column => column.tag !== undefined).length > 1;
+    // A task in multiple tag columns produces a card in each of them.
+    let cards = 0;
     for (const group of columns) {
       const { key, title, tag, nodes } = group;
+      cards += nodes.length;
       const column = new TaskColumn({
         columnKey: board.id + ':' + this.display.grouping + ':' + key,
         title, tag, reorderTags, hiddenTitle: group.hiddenTitle,
@@ -242,6 +256,7 @@ export class TaskBoardView {
       handle?.focus({ preventScroll: true });
       handle?.closest('.gtt-subtask-row')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }
+    return { columns: columns.length, tasks: cards };
   }
 
   private readonly updateAfterInteraction = (): void => {

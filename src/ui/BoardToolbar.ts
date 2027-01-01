@@ -5,6 +5,7 @@ import {
 } from '../domain/BoardView';
 import { i18n, t } from '../i18n/i18n';
 import type { BoardId } from '../domain/BoardDefinitions';
+import { logger } from '../shared/Logger';
 import type { GoogleTaskList } from '../shared/types';
 import { BoardRuleEditor } from './BoardRuleEditor';
 import { Icons } from './icons';
@@ -236,6 +237,9 @@ export class BoardToolbar {
             hideEmpty: this.options.singleColumn ? latest.hideEmpty : draft.hideEmpty,
           };
       popup.hidePopover();
+      logger.info(kind === 'sort' ? 'board.sort' : 'board.filter', 'applied', {
+        board: this.options.id, source: this.options.id === 'native' ? 'native' : 'board',
+      });
       this.options.onApply({ ...latest, ...changes });
       this.update();
     });

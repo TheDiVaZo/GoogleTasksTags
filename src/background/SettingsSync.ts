@@ -1,4 +1,5 @@
 import { scopedKey } from '../shared/account';
+import type { Logger } from '../shared/Logger';
 import { SYNC_STATUS_KEY, type SyncStatus } from '../settings/SettingsRepository';
 import { type AccountAuth, AuthError, hasDriveOrigin } from './auth';
 import { DriveError, GoogleDriveSettingsStorage } from './GoogleDriveSettingsStorage';
@@ -72,7 +73,7 @@ export class SettingsSync {
   private debounce?: ReturnType<typeof setTimeout>;
   private edits = 0;
 
-  constructor(private readonly auth: AccountAuth) {
+  constructor(private readonly auth: AccountAuth, private readonly logger?: Logger) {
     this.store = new LocalSettingsBackend(() => this.changed(), auth.id);
     this.statusKey = scopedKey(SYNC_STATUS_KEY, auth.id);
     this.scheduleKey = scopedKey(SCHEDULE, auth.id);
@@ -114,6 +115,7 @@ export class SettingsSync {
       return this.running;
     }
     this.running = this.run(force, edited).catch(() => {
+      this.logger?.error('settings.sync', 'failed');
       // A local storage failure must not prevent the extension from serving Tasks.
       return this.status('error').catch(() => {});
     }).finally(() => {
@@ -138,9 +140,13 @@ export class SettingsSync {
       if (this.disposed || generation !== this.driveGeneration) throw new Error('Account changed');
     };
     const before = this.edits;
+    const trace = this.logger?.startOperation('settings.sync');
     try {
       await this.store.ready();
-      if (!await hasDriveOrigin()) return this.status('local', done);
+      if (!await hasDriveOrigin()) {
+        trace?.cancel();
+        return this.status('local', done);
+      }
       for (let attempt = 0; attempt < 2; attempt++) {
         check();
         const token = await this.auth.getDriveToken();
@@ -151,18 +157,28 @@ export class SettingsSync {
           const pending = await exchangeSettings(this.store, new GoogleDriveSettingsStorage(token), check);
           check();
           await this.status(pending || this.edits !== before ? 'pending' : 'synced', done);
+          trace?.finish();
           if (pending) this.again ??= 'edited';
           return;
         } catch (error) {
           if (!(error instanceof DriveError && error.status === 401)) throw error;
           check();
           await this.auth.invalidateAuthToken(token);
-          if (attempt === 1) return this.status('local', done);
+          if (attempt === 1) {
+            trace?.fail({ status: 401 });
+            return this.status('local', done);
+          }
+          trace?.step('retry', { status: 401 });
         }
       }
     } catch (error) {
       if (this.disposed || generation !== this.driveGeneration) return;
-      if (error instanceof AuthError) return this.status('local', done);
+      if (error instanceof AuthError) {
+        trace?.step('auth');
+        trace?.cancel();
+        return this.status('local', done);
+      }
+      trace?.fail(error instanceof DriveError ? { status: error.status } : {});
       const failures = Math.min((schedule?.failures ?? 0) + 1, 7);
       const retryAt = Date.now() + Math.min(30_000 * 2 ** (failures - 1), 30 * 60_000);
       await this.status('error', { ...done, failures, retryAt });
